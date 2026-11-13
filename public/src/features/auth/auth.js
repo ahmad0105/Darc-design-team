@@ -1,3 +1,4 @@
+export const AUTH_VERSION = '6.8.5';
 import { state } from '../../core/state.js';
 import { api, invalidateBootstrapEtag } from '../../core/api.js';
 import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator } from '../../core/utils.js';
