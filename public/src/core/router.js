@@ -55,6 +55,10 @@ export function renderApp() {
     }
   }
 
+  if (typeof window !== 'undefined' && typeof window.cleanupTurnstile === 'function') {
+    window.cleanupTurnstile();
+  }
+
   document.body.classList.add('in-app');
   document.body.classList.toggle('is-ltr', state.lang === 'en');
   document.documentElement.lang = state.lang;

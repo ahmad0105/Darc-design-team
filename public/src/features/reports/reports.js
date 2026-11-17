@@ -1,5 +1,5 @@
 import { state } from '../../core/state.js';
-import { choose, esc, icon, avatar, statusText, t, can, isAdmin, roleName, sanitizeForSpreadsheet, formatReportDate, formatReportTime, dateLabel, isOverdue, parseEndOfDay, getDaysOverdue, getCompanyBranding, exportXLS } from '../../core/utils.js';
+import { choose, esc, icon, avatar, statusText, t, can, isAdmin, roleName, sanitizeForSpreadsheet, formatReportDate, formatReportTime, dateLabel, isOverdue, parseEndOfDay, getDaysOverdue, getCompanyBranding, exportXLS, runInWorker } from '../../core/utils.js';
 import { showToast } from '../../shared/ui.js';
 
 export { getDaysOverdue } from '../../core/utils.js';
@@ -912,7 +912,7 @@ function renderDrawingsSubmittalsTab(filteredDocs, filteredProjects) {
   `;
 }
 
-export function exportDisciplinesExcel() {
+export async function exportDisciplinesExcel() {
   if (!can('export_reports') && !isAdmin()) {
     showToast(t('permissionDenied'), true);
     return;
@@ -934,40 +934,54 @@ export function exportDisciplinesExcel() {
     ? choose('كافة مشاريع المحفظة', 'All Portfolio Projects')
     : projects.find(p => p.id === projectFilter)?.nameAr || projectFilter;
 
-  const html = `
-    <table>
-      <tr><th colspan="6" class="title">${sanitizeForSpreadsheet(branding.displayName)} - ${choose('تقرير تحليل التخصصات الهندسية والمخرجات', 'Engineering Disciplines & Deliverables Report')}</th></tr>
-      <tr><td colspan="6" class="subtitle">${choose('نطاق المشروع:', 'Project Scope:')} ${sanitizeForSpreadsheet(projectName)} | ${choose('الفترة:', 'Timeframe:')} ${sanitizeForSpreadsheet(timeframeFilter)}</td></tr>
-      <tr><td colspan="6" class="meta">${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}</td></tr>
-      <tr>
-        <th class="header">${choose('التخصص الهندسي', 'Engineering Discipline')}</th>
-        <th class="header">${choose('إجمالي المخرجات', 'Total Deliverables')}</th>
-        <th class="header">${choose('المكتمل', 'Done')}</th>
-        <th class="header">${choose('نسبة الإنجاز', 'Completion Rate')}</th>
-        <th class="header">${choose('الحصة من المهام', 'Share')}</th>
-        <th class="header">${choose('المهام المتأخرة', 'Overdue Tasks')}</th>
-      </tr>
-      ${disciplines.map(d => {
-        const share = filteredTasks.length ? Math.round((d.total / filteredTasks.length) * 100) : 0;
-        return `
+  const exportPayload = {
+    title: `${sanitizeForSpreadsheet(branding.displayName)} - ${choose('تقرير تحليل التخصصات الهندسية والمخرجات', 'Engineering Disciplines & Deliverables Report')}`,
+    subtitle: `${choose('نطاق المشروع:', 'Project Scope:')} ${sanitizeForSpreadsheet(projectName)} | ${choose('الفترة:', 'Timeframe:')} ${sanitizeForSpreadsheet(timeframeFilter)}`,
+    meta: `${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}`,
+    headers: [
+      choose('التخصص الهندسي', 'Engineering Discipline'),
+      choose('إجمالي المخرجات', 'Total Deliverables'),
+      choose('المكتمل', 'Done'),
+      choose('نسبة الإنجاز', 'Completion Rate'),
+      choose('الحصة من المهام', 'Share'),
+      choose('المهام المتأخرة', 'Overdue Tasks')
+    ],
+    rows: disciplines.map(d => {
+      const share = filteredTasks.length ? Math.round((d.total / filteredTasks.length) * 100) : 0;
+      return [
+        { val: sanitizeForSpreadsheet(d.name) },
+        { val: d.total, style: 'text-align:center;' },
+        { val: d.done, style: 'text-align:center;' },
+        { val: `${d.percentage}%`, style: 'text-align:center;' },
+        { val: `${share}%`, style: 'text-align:center;' },
+        { val: d.overdue, style: `text-align:center;color:${d.overdue > 0 ? '#dc2626' : '#16a34a'};` }
+      ];
+    })
+  };
+
+  const html = await runInWorker((payload) => {
+    return `
+      <table>
+        <tr><th colspan="${payload.headers.length}" class="title">${payload.title}</th></tr>
+        <tr><td colspan="${payload.headers.length}" class="subtitle">${payload.subtitle}</td></tr>
+        <tr><td colspan="${payload.headers.length}" class="meta">${payload.meta}</td></tr>
+        <tr>
+          ${payload.headers.map(h => `<th class="header">${h}</th>`).join('')}
+        </tr>
+        ${payload.rows.map(row => `
           <tr>
-            <td>${sanitizeForSpreadsheet(d.name)}</td>
-            <td style="text-align:center;">${d.total}</td>
-            <td style="text-align:center;">${d.done}</td>
-            <td style="text-align:center;">${d.percentage}%</td>
-            <td style="text-align:center;">${share}%</td>
-            <td style="text-align:center;color:${d.overdue > 0 ? '#dc2626' : '#16a34a'};">${d.overdue}</td>
+            ${row.map(cell => `<td style="${cell.style || ''}">${cell.val}</td>`).join('')}
           </tr>
-        `;
-      }).join('')}
-    </table>
-  `;
+        `).join('')}
+      </table>
+    `;
+  }, exportPayload);
 
   exportXLS(`DARC_Disciplines_${Date.now()}`, html);
   showToast(choose('تم تصدير تقرير التخصصات بنجاح.', 'Disciplines report exported successfully.'));
 }
 
-export function exportTeamWorkloadExcel() {
+export async function exportTeamWorkloadExcel() {
   if (!can('export_reports') && !isAdmin()) {
     showToast(t('permissionDenied'), true);
     return;
@@ -986,39 +1000,53 @@ export function exportTeamWorkloadExcel() {
 
   const branding = getCompanyBranding();
 
-  const html = `
-    <table>
-      <tr><th colspan="7" class="title">${sanitizeForSpreadsheet(branding.displayName)} - ${choose('تقرير أداء وحمولة فريق العمل الهندسي', 'Engineering Team Workload & Capacity Report')}</th></tr>
-      <tr><td colspan="7" class="subtitle">${choose('إجمالي أعضاء الفريق:', 'Total Members:')} ${teamWorkload.length} | ${choose('المهام الإجمالية:', 'Total Tasks:')} ${filteredTasks.length}</td></tr>
-      <tr><td colspan="7" class="meta">${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}</td></tr>
-      <tr>
-        <th class="header">${choose('عضو الفريق', 'Member Name')}</th>
-        <th class="header">${choose('المسمى الوظيفي', 'Job Title')}</th>
-        <th class="header">${choose('إجمالي المهام', 'Total Tasks')}</th>
-        <th class="header">${choose('المهام النشطة', 'Active')}</th>
-        <th class="header">${choose('المكتملة', 'Completed')}</th>
-        <th class="header">${choose('المتأخرة', 'Overdue')}</th>
-        <th class="header">${choose('حالة الحمولة', 'Capacity')}</th>
-      </tr>
-      ${teamWorkload.map(row => `
+  const exportPayload = {
+    title: `${sanitizeForSpreadsheet(branding.displayName)} - ${choose('تقرير أداء وحمولة فريق العمل الهندسي', 'Engineering Team Workload & Capacity Report')}`,
+    subtitle: `${choose('إجمالي أعضاء الفريق:', 'Total Members:')} ${teamWorkload.length} | ${choose('المهام الإجمالية:', 'Total Tasks:')} ${filteredTasks.length}`,
+    meta: `${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}`,
+    headers: [
+      choose('عضو الفريق', 'Member Name'),
+      choose('المسمى الوظيفي', 'Job Title'),
+      choose('إجمالي المهام', 'Total Tasks'),
+      choose('المهام النشطة', 'Active'),
+      choose('المكتملة', 'Completed'),
+      choose('المتأخرة', 'Overdue'),
+      choose('حالة الحمولة', 'Capacity')
+    ],
+    rows: teamWorkload.map(row => [
+      { val: sanitizeForSpreadsheet(choose(row.user.name, row.user.nameEn || row.user.name)) },
+      { val: sanitizeForSpreadsheet(choose(row.user.jobTitleAr, row.user.jobTitleEn || row.user.jobTitleAr) || '—') },
+      { val: row.total, style: 'text-align:center;' },
+      { val: row.active, style: 'text-align:center;' },
+      { val: row.done, style: 'text-align:center;color:#16a34a;' },
+      { val: row.overdue, style: `text-align:center;color:${row.overdue > 0 ? '#dc2626' : '#16a34a'};` },
+      { val: sanitizeForSpreadsheet(row.capacityLabel), style: 'text-align:center;' }
+    ])
+  };
+
+  const html = await runInWorker((payload) => {
+    return `
+      <table>
+        <tr><th colspan="${payload.headers.length}" class="title">${payload.title}</th></tr>
+        <tr><td colspan="${payload.headers.length}" class="subtitle">${payload.subtitle}</td></tr>
+        <tr><td colspan="${payload.headers.length}" class="meta">${payload.meta}</td></tr>
         <tr>
-          <td>${sanitizeForSpreadsheet(choose(row.user.name, row.user.nameEn || row.user.name))}</td>
-          <td>${sanitizeForSpreadsheet(choose(row.user.jobTitleAr, row.user.jobTitleEn || row.user.jobTitleAr) || '—')}</td>
-          <td style="text-align:center;">${row.total}</td>
-          <td style="text-align:center;">${row.active}</td>
-          <td style="text-align:center;color:#16a34a;">${row.done}</td>
-          <td style="text-align:center;color:${row.overdue > 0 ? '#dc2626' : '#16a34a'};">${row.overdue}</td>
-          <td style="text-align:center;">${sanitizeForSpreadsheet(row.capacityLabel)}</td>
+          ${payload.headers.map(h => `<th class="header">${h}</th>`).join('')}
         </tr>
-      `).join('')}
-    </table>
-  `;
+        ${payload.rows.map(row => `
+          <tr>
+            ${row.map(cell => `<td style="${cell.style || ''}">${cell.val}</td>`).join('')}
+          </tr>
+        `).join('')}
+      </table>
+    `;
+  }, exportPayload);
 
   exportXLS(`DARC_Team_Workload_${Date.now()}`, html);
   showToast(choose('تم تصدير تقرير حمولة الفريق بنجاح.', 'Team workload report exported successfully.'));
 }
 
-export function exportRisksExcel() {
+export async function exportRisksExcel() {
   if (!can('export_reports') && !isAdmin()) {
     showToast(t('permissionDenied'), true);
     return;
@@ -1039,68 +1067,94 @@ export function exportRisksExcel() {
 
   const branding = getCompanyBranding();
 
-  const html = `
-    <table>
-      <tr><th colspan="7" class="title">${sanitizeForSpreadsheet(branding.displayName)} - ${choose('سجل المخاطر والتأخيرات الهندسية (Risk & Delay Register)', 'Engineering Risk & Delay Register')}</th></tr>
-      <tr><td colspan="7" class="meta">${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}</td></tr>
-      
-      <!-- Section 1: Overdue Tasks -->
-      <tr><th colspan="7" class="header" style="background:#fecaca;color:#991b1b;font-size:14px;">${choose('المهام والمخرجات المتأخرة عن موعدها', 'Overdue Deliverables & Tasks')} (${overdueTasks.length})</th></tr>
-      <tr>
-        <th class="header">${choose('المهمة / المخرج', 'Deliverable')}</th>
-        <th class="header">${choose('رمز المشروع', 'Project Code')}</th>
-        <th class="header">${choose('المشروع', 'Project Name')}</th>
-        <th class="header">${choose('المسؤول', 'Assignee')}</th>
-        <th class="header">${choose('الأولوية', 'Priority')}</th>
-        <th class="header">${choose('تاريخ الاستحقاق', 'Due Date')}</th>
-        <th class="header">${choose('أيام التأخير', 'Days Overdue')}</th>
-      </tr>
-      ${overdueTasks.map(t => {
-        const proj = projects.find(p => p.id === t.projectId);
-        const days = getDaysOverdue(t.dueDate);
-        const assignee = t.assignee ? choose(t.assignee.name, t.assignee.nameEn || t.assignee.name) : '—';
-        return `
-          <tr>
-            <td>${sanitizeForSpreadsheet(choose(t.titleAr, t.titleEn))}</td>
-            <td style="text-align:center;">${sanitizeForSpreadsheet(proj?.code || '—')}</td>
-            <td>${sanitizeForSpreadsheet(proj ? choose(proj.nameAr, proj.nameEn) : '—')}</td>
-            <td>${sanitizeForSpreadsheet(assignee)}</td>
-            <td style="text-align:center;">${sanitizeForSpreadsheet(statusText(t.priority || 'medium'))}</td>
-            <td style="text-align:center;">${dateLabel(t.dueDate, true)}</td>
-            <td style="text-align:center;color:#dc2626;font-weight:bold;">${days}</td>
-          </tr>
-        `;
-      }).join('')}
+  const exportPayload = {
+    title: `${sanitizeForSpreadsheet(branding.displayName)} - ${choose('سجل المخاطر والتأخيرات الهندسية (Risk & Delay Register)', 'Engineering Risk & Delay Register')}`,
+    exportDate: `${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}`,
+    section1Title: `${choose('المهام والمخرجات المتأخرة عن موعدها', 'Overdue Deliverables & Tasks')} (${overdueTasks.length})`,
+    headers1: [
+      choose('المهمة / المخرج', 'Deliverable'),
+      choose('رمز المشروع', 'Project Code'),
+      choose('المشروع', 'Project Name'),
+      choose('المسؤول', 'Assignee'),
+      choose('الأولوية', 'Priority'),
+      choose('تاريخ الاستحقاق', 'Due Date'),
+      choose('أيام التأخير', 'Days Overdue')
+    ],
+    rows1: overdueTasks.map(t => {
+      const proj = projects.find(p => p.id === t.projectId);
+      const days = getDaysOverdue(t.dueDate);
+      const assignee = t.assignee ? choose(t.assignee.name, t.assignee.nameEn || t.assignee.name) : '—';
+      return [
+        { val: sanitizeForSpreadsheet(choose(t.titleAr, t.titleEn)) },
+        { val: sanitizeForSpreadsheet(proj?.code || '—'), style: 'text-align:center;' },
+        { val: sanitizeForSpreadsheet(proj ? choose(proj.nameAr, proj.nameEn) : '—') },
+        { val: sanitizeForSpreadsheet(assignee) },
+        { val: sanitizeForSpreadsheet(statusText(t.priority || 'medium')), style: 'text-align:center;' },
+        { val: dateLabel(t.dueDate, true), style: 'text-align:center;' },
+        { val: days, style: 'text-align:center;color:#dc2626;font-weight:bold;' }
+      ];
+    }),
+    section2Title: `${choose('المشاريع ذات المخاطر والانحراف', 'Projects Requiring Management Escalation')} (${atRiskProjects.length})`,
+    headers2: [
+      choose('رمز المشروع', 'Project Code'),
+      choose('اسم المشروع', 'Project Name'),
+      choose('العميل', 'Client'),
+      choose('مدير المشروع', 'Manager'),
+      choose('الحالة', 'Status'),
+      choose('الإنجاز', 'Progress')
+    ],
+    rows2: atRiskProjects.map(p => [
+      { val: sanitizeForSpreadsheet(p.code), style: 'text-align:center;font-weight:bold;' },
+      { val: sanitizeForSpreadsheet(choose(p.nameAr, p.nameEn)), colspan: 2 },
+      { val: sanitizeForSpreadsheet(choose(p.clientAr, p.clientEn) || '—') },
+      { val: sanitizeForSpreadsheet(p.manager ? choose(p.manager.name, p.manager.nameEn || p.manager.name) : '—') },
+      { val: sanitizeForSpreadsheet(statusText(p.health)), style: `text-align:center;color:${p.health === 'off_track' ? '#dc2626' : '#d97706'};` },
+      { val: `${p.progress}%`, style: 'text-align:center;' }
+    ])
+  };
 
-      <!-- Section 2: At-Risk Projects -->
-      <tr><td colspan="7" style="height:16px;"></td></tr>
-      <tr><th colspan="7" class="header" style="background:#fed7aa;color:#9a3412;font-size:14px;">${choose('المشاريع ذات المخاطر والانحراف', 'Projects Requiring Management Escalation')} (${atRiskProjects.length})</th></tr>
-      <tr>
-        <th class="header">${choose('رمز المشروع', 'Project Code')}</th>
-        <th class="header" colspan="2">${choose('اسم المشروع', 'Project Name')}</th>
-        <th class="header">${choose('العميل', 'Client')}</th>
-        <th class="header">${choose('مدير المشروع', 'Manager')}</th>
-        <th class="header">${choose('الحالة', 'Status')}</th>
-        <th class="header">${choose('الإنجاز', 'Progress')}</th>
-      </tr>
-      ${atRiskProjects.map(p => `
+  const html = await runInWorker((payload) => {
+    return `
+      <table>
+        <tr><th colspan="7" class="title">${payload.title}</th></tr>
+        <tr><td colspan="7" class="meta">${payload.exportDate}</td></tr>
+        
+        <!-- Section 1: Overdue Tasks -->
+        <tr><th colspan="7" class="header" style="background:#fecaca;color:#991b1b;font-size:14px;">${payload.section1Title}</th></tr>
         <tr>
-          <td style="text-align:center;font-weight:bold;">${sanitizeForSpreadsheet(p.code)}</td>
-          <td colspan="2">${sanitizeForSpreadsheet(choose(p.nameAr, p.nameEn))}</td>
-          <td>${sanitizeForSpreadsheet(choose(p.clientAr, p.clientEn) || '—')}</td>
-          <td>${sanitizeForSpreadsheet(p.manager ? choose(p.manager.name, p.manager.nameEn || p.manager.name) : '—')}</td>
-          <td style="text-align:center;color:${p.health === 'off_track' ? '#dc2626' : '#d97706'};">${sanitizeForSpreadsheet(statusText(p.health))}</td>
-          <td style="text-align:center;">${p.progress}%</td>
+          ${payload.headers1.map(h => `<th class="header">${h}</th>`).join('')}
         </tr>
-      `).join('')}
-    </table>
-  `;
+        ${payload.rows1.map(row => `
+          <tr>
+            ${row.map(cell => `<td style="${cell.style || ''}">${cell.val}</td>`).join('')}
+          </tr>
+        `).join('')}
+
+        <!-- Section 2: At-Risk Projects -->
+        <tr><td colspan="7" style="height:16px;"></td></tr>
+        <tr><th colspan="7" class="header" style="background:#fed7aa;color:#9a3412;font-size:14px;">${payload.section2Title}</th></tr>
+        <tr>
+          <th class="header">${payload.headers2[0]}</th>
+          <th class="header" colspan="2">${payload.headers2[1]}</th>
+          <th class="header">${payload.headers2[2]}</th>
+          <th class="header">${payload.headers2[3]}</th>
+          <th class="header">${payload.headers2[4]}</th>
+          <th class="header">${payload.headers2[5]}</th>
+        </tr>
+        ${payload.rows2.map(row => `
+          <tr>
+            ${row.map(cell => `<td ${cell.colspan ? `colspan="${cell.colspan}"` : ''} style="${cell.style || ''}">${cell.val}</td>`).join('')}
+          </tr>
+        `).join('')}
+      </table>
+    `;
+  }, exportPayload);
 
   exportXLS(`DARC_Risks_Register_${Date.now()}`, html);
   showToast(choose('تم تصدير سجل المخاطر بنجاح.', 'Risk register exported successfully.'));
 }
 
-export function exportDrawingsExcel() {
+export async function exportDrawingsExcel() {
   if (!can('export_reports') && !isAdmin()) {
     showToast(t('permissionDenied'), true);
     return;
@@ -1122,38 +1176,52 @@ export function exportDrawingsExcel() {
     ? choose('كافة مشاريع المحفظة', 'All Portfolio Projects')
     : projects.find(p => p.id === projectFilter)?.nameAr || projectFilter;
 
-  const html = `
-    <table>
-      <tr><th colspan="6" class="title">${sanitizeForSpreadsheet(branding.displayName)} - ${choose('سجل المخططات والمستندات الهندسية (Drawings Register)', 'Drawings & Blueprints Submittals Register')}</th></tr>
-      <tr><td colspan="6" class="subtitle">${choose('نطاق المشروع:', 'Project Scope:')} ${sanitizeForSpreadsheet(projectName)} | ${choose('إجمالي المخططات:', 'Total Blueprints:')} ${filteredDocs.length}</td></tr>
-      <tr><td colspan="6" class="meta">${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}</td></tr>
-      <tr>
-        <th class="header">${choose('اسم المخطط / الملف', 'File / Blueprint Name')}</th>
-        <th class="header">${choose('رمز المشروع', 'Project Code')}</th>
-        <th class="header">${choose('اسم المشروع', 'Project Name')}</th>
-        <th class="header">${choose('الحالة', 'Status')}</th>
-        <th class="header">${choose('حجم الملف', 'Size')}</th>
-        <th class="header">${choose('تاريخ الرفع', 'Upload Date')}</th>
-      </tr>
-      ${filteredDocs.map(doc => {
-        const proj = projects.find(p => p.id === doc.projectId);
-        const sizeMB = doc.size > 1024 * 1024
-          ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB'
-          : Math.round((doc.size || 0) / 1024) + ' KB';
+  const exportPayload = {
+    title: `${sanitizeForSpreadsheet(branding.displayName)} - ${choose('سجل المخططات والمستندات الهندسية (Drawings Register)', 'Drawings & Blueprints Submittals Register')}`,
+    subtitle: `${choose('نطاق المشروع:', 'Project Scope:')} ${sanitizeForSpreadsheet(projectName)} | ${choose('إجمالي المخططات:', 'Total Blueprints:')} ${filteredDocs.length}`,
+    meta: `${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}`,
+    headers: [
+      choose('اسم المخطط / الملف', 'File / Blueprint Name'),
+      choose('رمز المشروع', 'Project Code'),
+      choose('اسم المشروع', 'Project Name'),
+      choose('الحالة', 'Status'),
+      choose('حجم الملف', 'Size'),
+      choose('تاريخ الرفع', 'Upload Date')
+    ],
+    rows: filteredDocs.map(doc => {
+      const proj = projects.find(p => p.id === doc.projectId);
+      const sizeMB = doc.size > 1024 * 1024
+        ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB'
+        : Math.round((doc.size || 0) / 1024) + ' KB';
 
-        return `
+      return [
+        { val: sanitizeForSpreadsheet(doc.originalName || doc.name || 'Drawing.pdf') },
+        { val: sanitizeForSpreadsheet(proj?.code || '—'), style: 'text-align:center;' },
+        { val: sanitizeForSpreadsheet(proj ? choose(proj.nameAr, proj.nameEn) : '—') },
+        { val: sanitizeForSpreadsheet(statusText(doc.status || 'draft')), style: 'text-align:center;' },
+        { val: sizeMB, style: 'text-align:center;' },
+        { val: dateLabel(doc.createdAt, true), style: 'text-align:center;' }
+      ];
+    })
+  };
+
+  const html = await runInWorker((payload) => {
+    return `
+      <table>
+        <tr><th colspan="${payload.headers.length}" class="title">${payload.title}</th></tr>
+        <tr><td colspan="${payload.headers.length}" class="subtitle">${payload.subtitle}</td></tr>
+        <tr><td colspan="${payload.headers.length}" class="meta">${payload.meta}</td></tr>
+        <tr>
+          ${payload.headers.map(h => `<th class="header">${h}</th>`).join('')}
+        </tr>
+        ${payload.rows.map(row => `
           <tr>
-            <td>${sanitizeForSpreadsheet(doc.originalName || doc.name || 'Drawing.pdf')}</td>
-            <td style="text-align:center;">${sanitizeForSpreadsheet(proj?.code || '—')}</td>
-            <td>${sanitizeForSpreadsheet(proj ? choose(proj.nameAr, proj.nameEn) : '—')}</td>
-            <td style="text-align:center;">${sanitizeForSpreadsheet(statusText(doc.status || 'draft'))}</td>
-            <td style="text-align:center;">${sizeMB}</td>
-            <td style="text-align:center;">${dateLabel(doc.createdAt, true)}</td>
+            ${row.map(cell => `<td style="${cell.style || ''}">${cell.val}</td>`).join('')}
           </tr>
-        `;
-      }).join('')}
-    </table>
-  `;
+        `).join('')}
+      </table>
+    `;
+  }, exportPayload);
 
   exportXLS(`DARC_Drawings_Register_${Date.now()}`, html);
   showToast(choose('تم تصدير سجل المخططات بنجاح.', 'Drawings register exported successfully.'));

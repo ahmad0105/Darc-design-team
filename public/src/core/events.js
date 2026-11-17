@@ -1765,7 +1765,7 @@ export async function handleClick(event) {
       return;
     }
     const { exportDisciplinesExcel } = await getReports();
-    exportDisciplinesExcel();
+    await exportDisciplinesExcel();
     return;
   }
   if (action === 'export-team-workload-excel') {
@@ -1774,7 +1774,7 @@ export async function handleClick(event) {
       return;
     }
     const { exportTeamWorkloadExcel } = await getReports();
-    exportTeamWorkloadExcel();
+    await exportTeamWorkloadExcel();
     return;
   }
   if (action === 'export-risks-excel') {
@@ -1783,7 +1783,7 @@ export async function handleClick(event) {
       return;
     }
     const { exportRisksExcel } = await getReports();
-    exportRisksExcel();
+    await exportRisksExcel();
     return;
   }
   if (action === 'export-drawings-excel') {
@@ -1792,7 +1792,7 @@ export async function handleClick(event) {
       return;
     }
     const { exportDrawingsExcel } = await getReports();
-    exportDrawingsExcel();
+    await exportDrawingsExcel();
     return;
   }
   if (action === 'export-project') {

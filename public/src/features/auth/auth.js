@@ -126,6 +126,7 @@ export async function initTurnstile() {
 
 if (typeof window !== 'undefined') {
   window.__darcInitTurnstile = initTurnstile;
+  window.cleanupTurnstile = cleanupTurnstile;
 }
 
 async function getTurnstileToken() {
