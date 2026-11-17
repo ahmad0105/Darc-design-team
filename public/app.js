@@ -178,36 +178,11 @@ if ('serviceWorker' in navigator && window.location.protocol.startsWith('http'))
   });
 }
 
+import { schedulePermissionGatedPrefetch } from './src/core/router.js';
+
 initRealtimeConnection();
 initTelemetryEngine();
 init();
 
-// Background prefetch secondary views during idle time to guarantee instant 0ms subsequent tab navigation
-if (typeof window !== 'undefined') {
-  const prefetchSecondary = () => {
-    Promise.all([
-      import('./src/features/settings/settings.js'),
-      import('./src/features/reports/reports.js'),
-      import('./src/features/documents/documents.js')
-    ]).then(([settingsMod, reportsMod, docsMod]) => {
-      [settingsMod, reportsMod, docsMod].forEach((mod) => {
-        for (const [key, value] of Object.entries(mod)) {
-          if (!(key in window)) {
-            Object.defineProperty(window, key, {
-              value,
-              writable: true,
-              configurable: true,
-              enumerable: false
-            });
-          }
-        }
-      });
-    }).catch(() => {});
-  };
-
-  if ('requestIdleCallback' in window) {
-    window.requestIdleCallback(prefetchSecondary, { timeout: 3500 });
-  } else {
-    setTimeout(prefetchSecondary, 2000);
-  }
-}
+// Permission-Gated Idle Prefetching: only prefetches sections the authenticated user is authorized to view
+schedulePermissionGatedPrefetch();

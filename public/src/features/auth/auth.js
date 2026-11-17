@@ -129,8 +129,13 @@ if (typeof window !== 'undefined') {
 }
 
 async function getTurnstileToken() {
-  if (typeof window === 'undefined' || !window.turnstile) {
-    return 'fallback_client';
+  if (typeof window === 'undefined') return 'fallback_client';
+
+  // If Turnstile hasn't been initialized yet, trigger it now
+  if (!window.turnstile || _turnstileWidgetId === null) {
+    try {
+      await initTurnstile();
+    } catch (e) {}
   }
 
   // 1. Instant check: token pre-resolved during render (0ms latency)
@@ -379,7 +384,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         <div class="field">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <label for="login-password">${t('password')}</label>
-            <a href="#" data-action="goto-forgot" style="font-size:12px;color:var(--blue);text-decoration:none">${choose('نسيت كلمة المرور؟', 'Forgot password?')}</a>
+            <button type="button" class="btn-link" data-action="goto-forgot" style="font-size:12px;color:var(--blue);background:none;border:none;padding:0;cursor:pointer;text-decoration:none;">${choose('نسيت كلمة المرور؟', 'Forgot password?')}</button>
           </div>
           <div style="position:relative;display:flex;align-items:center;">
             <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="••••••••••" style="width:100%;padding-inline-end:40px;" required />
@@ -424,7 +429,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         <div class="field"><label for="forgot-email">${t('emailAddress')}</label><input id="forgot-email" name="email" type="email" placeholder="name@darc.com" value="${esc(savedEmail)}" required /></div>
         ${messageHtml}
         <button class="btn btn-primary btn-block" type="submit">${choose('إرسال رابط الاستعادة', 'Send reset link')}</button>
-        <div style="text-align:center;margin-top:15px"><a href="#" data-action="goto-login" style="font-size:13px;color:var(--ink-soft)">${choose('العودة لتسجيل الدخول', 'Back to login')}</a></div>
+        <div style="text-align:center;margin-top:15px"><button type="button" class="btn-link" data-action="goto-login" style="font-size:13px;color:var(--ink-soft);background:none;border:none;padding:0;cursor:pointer;text-decoration:none;">${choose('العودة لتسجيل الدخول', 'Back to login')}</button></div>
       </form>
     `;
   }
@@ -630,7 +635,21 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
   });
 
   if (mode === 'login') {
-    initTurnstile();
+    const loginForm = document.getElementById('login-form');
+    if (loginForm) {
+      let turnstileTriggered = false;
+      const triggerTurnstile = () => {
+        if (turnstileTriggered) return;
+        turnstileTriggered = true;
+        initTurnstile();
+      };
+      // Defer Turnstile initialization to first user engagement (pointer, focus, or touch)
+      loginForm.addEventListener('focusin', triggerTurnstile, { once: true, passive: true });
+      loginForm.addEventListener('pointerenter', triggerTurnstile, { once: true, passive: true });
+      loginForm.addEventListener('touchstart', triggerTurnstile, { once: true, passive: true });
+    } else {
+      initTurnstile();
+    }
   } else {
     cleanupTurnstile();
   }

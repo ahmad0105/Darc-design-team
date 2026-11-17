@@ -1,7 +1,7 @@
 
 import { state } from './state.js';
 import { api, API_BASE, invalidateBootstrapEtag } from './api.js';
-import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData } from './router.js';
+import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
 import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection } from './utils.js';
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
@@ -632,6 +632,7 @@ export async function handleClick(event) {
       } catch (err) {}
     }
     invalidateBootstrapEtag();
+    resetPrefetchSchedule();
     state.data = null;
     state.view = 'login';
     if (typeof history !== 'undefined' && history.replaceState) {
@@ -662,6 +663,7 @@ export async function handleClick(event) {
       } catch (err) {}
     }
     invalidateBootstrapEtag();
+    resetPrefetchSchedule();
     state.data = null;
     state.view = 'login';
     if (typeof history !== 'undefined' && history.replaceState) {

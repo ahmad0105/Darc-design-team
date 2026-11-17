@@ -70,14 +70,14 @@
 }
 .brand-mark svg { width: 25px; height: 25px; }
 .brand-name { font-size: 17px; font-weight: 800; letter-spacing: .02em; }
-.brand-subtitle { margin-top: 3px; font-size: 11px; color: rgba(255,255,255,.66); }
+.brand-subtitle { margin-top: 3px; font-size: 11px; color: rgba(255, 255, 255, 0.92); font-weight: 500; }
 
 .login-art-content { position: relative; z-index: 1; margin-top: 170px; }
 .eyebrow { margin: 0 0 15px; color: var(--mint-strong); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
-.login-art .eyebrow { color: #9fe1d6; }
+.login-art .eyebrow { color: #b6ede4; font-weight: 800; }
 .login-art h1 { max-width: 470px; margin: 0; font-size: clamp(32px, 4vw, 52px); line-height: 1.16; letter-spacing: -.045em; }
-.login-art p { max-width: 420px; margin: 24px 0 0; color: rgba(255,255,255,.72); font-size: 15px; line-height: 1.9; }
-.login-note { position: absolute; inset-inline-end: 46px; bottom: 40px; color: rgba(255,255,255,.55); font-size: 11px; z-index: 1; }
+.login-art p { max-width: 420px; margin: 24px 0 0; color: rgba(255, 255, 255, 0.92); font-size: 15px; line-height: 1.9; }
+.login-note { position: absolute; inset-inline-end: 46px; bottom: 40px; color: rgba(255, 255, 255, 0.85); font-size: 11px; z-index: 1; }
 
 .login-card { 
   display: flex; 

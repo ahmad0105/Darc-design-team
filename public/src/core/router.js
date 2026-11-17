@@ -87,6 +87,49 @@ export function renderApp() {
     <div id="modal-root"></div><div id="toast-root" class="toast-stack"></div>`;
   renderCache.invalidate();
   renderView(true);
+  schedulePermissionGatedPrefetch();
+}
+
+let _prefetchScheduled = false;
+
+export function resetPrefetchSchedule() {
+  _prefetchScheduled = false;
+}
+
+export function schedulePermissionGatedPrefetch() {
+  if (typeof window === 'undefined' || !state.data?.user) return;
+  if (_prefetchScheduled) return;
+  _prefetchScheduled = true;
+
+  const executePrefetch = () => {
+    if (!state.data?.user) return;
+    const tasks = [];
+
+    // Settings (Profile & Personal preferences) is accessible to all authenticated team members
+    if (canAccessView('settings') && !_loadedModules.has('settings')) {
+      tasks.push(ensureViewLoaded('settings'));
+    }
+
+    // Reports: Gated dynamically by live role permissions (can('view_reports') or isAdmin)
+    if (canAccessView('reports') && !_loadedModules.has('reports')) {
+      tasks.push(ensureViewLoaded('reports'));
+    }
+
+    // Documents: Gated dynamically by upload/delete permissions or isAdmin
+    if (canAccessView('documents') && !_loadedModules.has('documents')) {
+      tasks.push(ensureViewLoaded('documents'));
+    }
+
+    if (tasks.length) {
+      Promise.allSettled(tasks).catch(() => {});
+    }
+  };
+
+  if ('requestIdleCallback' in window) {
+    window.requestIdleCallback(executePrefetch, { timeout: 3500 });
+  } else {
+    setTimeout(executePrefetch, 2000);
+  }
 }
 
 const _viewLoaders = {
@@ -293,6 +336,7 @@ export async function loadData(silent = false) {
         localStorage.removeItem('darc_user_id');
       }
       try { clearOfflineBootstrap(); } catch (e) {}
+      resetPrefetchSchedule();
       state.data = null;
       state.view = 'login';
       const unauthErr = new Error('No session');
