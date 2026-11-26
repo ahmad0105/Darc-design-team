@@ -324,7 +324,7 @@ export async function sendHeartbeat(isPriority = false, useBeacon = false) {
     memoryMb: getMemoryUsageMb(),
     errorCount: _errorCount,
     longTaskCount: _longTaskCount,
-    currentView: state.view || 'dashboard'
+    currentView: state.view || (typeof window !== 'undefined' && (window.location.hash.includes('login') || window.location.hash.includes('forgot') || !state.data?.user) ? 'login' : 'dashboard')
   };
 
   // If memory is unusually high (>140MB), trigger priority sync
@@ -365,13 +365,17 @@ if (typeof window !== 'undefined') {
   });
 }
 
+if (typeof window !== 'undefined') {
+  window.sendHeartbeat = sendHeartbeat;
+}
+
 export function initTelemetryEngine() {
   if (_heartbeatTimer) clearInterval(_heartbeatTimer);
   const isDataSaver = typeof navigator !== 'undefined' && Boolean(navigator.connection?.saveData);
   const baseInterval = isDataSaver ? 90000 : 45000;
 
-  // Send initial heartbeat after 5 seconds of activity
-  setTimeout(() => sendHeartbeat(false), 5000);
+  // Send initial heartbeat after 300ms of loading so bounce visits on login are captured immediately
+  setTimeout(() => sendHeartbeat(false), 300);
 
   // Adaptive telemetry heartbeat: skips pings when tab is idle (>2 min) or hidden to conserve battery & data
   _heartbeatTimer = setInterval(() => {

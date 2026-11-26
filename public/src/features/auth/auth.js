@@ -2,6 +2,7 @@ export const AUTH_VERSION = '6.8.5';
 import { state } from '../../core/state.js';
 import { api, invalidateBootstrapEtag } from '../../core/api.js';
 import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator } from '../../core/utils.js';
+import { recordBreadcrumb, sendHeartbeat } from '../../core/telemetry.js';
 import { modalShell, renderLoading, showToast, hideSplashScreen } from '../../shared/ui.js';
 import { loadData, renderApp } from '../../core/router.js';
 import { getOfflineBootstrap, saveOfflineBootstrap } from '../../core/offline.js';
@@ -352,6 +353,14 @@ function startRateLimitCountdown(buttonEl, seconds = 60) {
 export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false) {
   state.view = 'login';
   hideSplashScreen();
+
+  // Instant visitor tracking for login view: record breadcrumb and fire non-blocking heartbeat
+  try {
+    recordBreadcrumb('auth.view', `عرض شاشة الدخول (${mode})`);
+    if (typeof sendHeartbeat === 'function') {
+      sendHeartbeat(false);
+    }
+  } catch (e) {}
   
   // Instantly synchronize browser URL address bar to #login or #forgot
   if (typeof window !== 'undefined') {

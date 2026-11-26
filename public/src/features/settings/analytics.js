@@ -9,12 +9,20 @@ let _cachedAnalytics = null;
 let _isLoading = false;
 
 export function getDemoAnalyticsFallback() {
+  const timeframes = {
+    today: { visits: 42, uniqueVisitors: 18, labelAr: 'اليوم', labelEn: 'Today' },
+    thisWeek: { visits: 186, uniqueVisitors: 74, labelAr: 'هذا الأسبوع', labelEn: 'This Week' },
+    thisMonth: { visits: 384, uniqueVisitors: 162, labelAr: 'هذا الشهر', labelEn: 'This Month' },
+    thisYear: { visits: 1482, uniqueVisitors: 628, labelAr: 'هذا العام', labelEn: 'This Year' }
+  };
   return {
     isDemo: true,
+    timeframes,
     stats: {
       totalVisits: 1482,
       uniqueVisitors: 628,
       activeSessions: 14,
+      timeframes,
       avgTimeSpentFormattedAr: '9 دقائق و 15 ثانية',
       avgTimeSpentFormattedEn: '9m 15s',
       healthScore: '100%',
@@ -107,6 +115,13 @@ export function renderAnalyticsSection() {
     totalAnomaliesLogged: 2
   };
 
+  const timeframes = data?.timeframes || stats?.timeframes || {
+    today: { visits: 42, uniqueVisitors: 18, labelAr: 'اليوم', labelEn: 'Today' },
+    thisWeek: { visits: 186, uniqueVisitors: 74, labelAr: 'هذا الأسبوع', labelEn: 'This Week' },
+    thisMonth: { visits: 384, uniqueVisitors: 162, labelAr: 'هذا الشهر', labelEn: 'This Month' },
+    thisYear: { visits: 1482, uniqueVisitors: 628, labelAr: 'هذا العام', labelEn: 'This Year' }
+  };
+
   const countries = data?.countries || [
     { code: 'AE', nameAr: 'الإمارات العربية المتحدة', nameEn: 'United Arab Emirates', visits: 165, percent: 43.0 },
     { code: 'SA', nameAr: 'المملكة العربية السعودية', nameEn: 'Saudi Arabia', visits: 112, percent: 29.2 },
@@ -165,6 +180,90 @@ export function renderAnalyticsSection() {
           <button type="button" class="btn btn-sm btn-primary" data-action="refresh-analytics" style="display:flex;align-items:center;gap:6px;font-size:11px;">
             ${icon('clock', 13)} ${choose('تحديث المؤشرات', 'Refresh Live Data')}
           </button>
+        </div>
+      </div>
+
+      <!-- 0. بطاقات الفترات الزمنية ومعدل الزوار الفريدين (Timeframe Visitor Analytics) -->
+      <div style="background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:24px;box-shadow:var(--shadow-sm);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:10px;flex-wrap:wrap;gap:8px;">
+          <div>
+            <h3 style="margin:0;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px;">
+              <span style="display:inline-flex;align-items:center;color:var(--teal);">${icon('clock', 16)}</span>
+              ${choose('إحصائيات الدخول والزيارات حسب الفترات الزمنية (بدون تكرار IP)', 'Time-Sliced Visitor Analytics (Strict IP Deduplication)')}
+            </h3>
+            <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">
+              ${choose('يتم احتساب عناوين IP الفريدة مرة واحدة فقط لكل فترة زمنية، حتى لو تكرر الدخول أو تم الاكتفاء بصفحة تسجيل الدخول.', 'Unique visitor IPs are counted strictly once per calendar timeframe, even on login page bounces or repeated visits.')}
+            </p>
+          </div>
+          <span class="badge" style="background:rgba(13,98,105,0.08);color:var(--teal);border:1px solid rgba(13,98,105,0.2);font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:4px;">
+            ${icon('check', 12)} ${choose('فلترة العناوين المكررة نشطة', 'IP Deduplication Active')}
+          </span>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:14px;">
+          <!-- اليوم -->
+          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:12px;font-weight:700;color:var(--ink-soft);">${choose(timeframes.today?.labelAr || 'اليوم', timeframes.today?.labelEn || 'Today')}</span>
+              <span style="background:rgba(16,185,129,0.12);color:var(--mint-strong);padding:2px 8px;border-radius:6px;font-size:10px;font-weight:800;">24h</span>
+            </div>
+            <div style="display:flex;align-items:baseline;gap:8px;">
+              <div style="font-size:22px;font-weight:800;color:var(--ink);">${(timeframes.today?.visits || 0).toLocaleString()}</div>
+              <span style="font-size:11px;color:var(--muted);">${choose('إجمالي الزيارات', 'visits')}</span>
+            </div>
+            <div style="font-size:12px;font-weight:700;color:var(--teal);display:flex;align-items:center;gap:4px;border-top:1px dashed var(--line);padding-top:6px;margin-top:2px;">
+              <span>${icon('user', 12)}</span>
+              <span>${(timeframes.today?.uniqueVisitors || 0).toLocaleString()} ${choose('IP فريد (بدون تكرار)', 'Unique IPs')}</span>
+            </div>
+          </div>
+
+          <!-- هذا الأسبوع -->
+          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:12px;font-weight:700;color:var(--ink-soft);">${choose(timeframes.thisWeek?.labelAr || 'هذا الأسبوع', timeframes.thisWeek?.labelEn || 'This Week')}</span>
+              <span style="background:rgba(59,130,246,0.12);color:var(--blue);padding:2px 8px;border-radius:6px;font-size:10px;font-weight:800;">7d</span>
+            </div>
+            <div style="display:flex;align-items:baseline;gap:8px;">
+              <div style="font-size:22px;font-weight:800;color:var(--ink);">${(timeframes.thisWeek?.visits || 0).toLocaleString()}</div>
+              <span style="font-size:11px;color:var(--muted);">${choose('إجمالي الزيارات', 'visits')}</span>
+            </div>
+            <div style="font-size:12px;font-weight:700;color:var(--teal);display:flex;align-items:center;gap:4px;border-top:1px dashed var(--line);padding-top:6px;margin-top:2px;">
+              <span>${icon('user', 12)}</span>
+              <span>${(timeframes.thisWeek?.uniqueVisitors || 0).toLocaleString()} ${choose('IP فريد (بدون تكرار)', 'Unique IPs')}</span>
+            </div>
+          </div>
+
+          <!-- هذا الشهر -->
+          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:12px;font-weight:700;color:var(--ink-soft);">${choose(timeframes.thisMonth?.labelAr || 'هذا الشهر', timeframes.thisMonth?.labelEn || 'This Month')}</span>
+              <span style="background:rgba(245,158,11,0.12);color:var(--amber);padding:2px 8px;border-radius:6px;font-size:10px;font-weight:800;">30d</span>
+            </div>
+            <div style="display:flex;align-items:baseline;gap:8px;">
+              <div style="font-size:22px;font-weight:800;color:var(--ink);">${(timeframes.thisMonth?.visits || 0).toLocaleString()}</div>
+              <span style="font-size:11px;color:var(--muted);">${choose('إجمالي الزيارات', 'visits')}</span>
+            </div>
+            <div style="font-size:12px;font-weight:700;color:var(--teal);display:flex;align-items:center;gap:4px;border-top:1px dashed var(--line);padding-top:6px;margin-top:2px;">
+              <span>${icon('user', 12)}</span>
+              <span>${(timeframes.thisMonth?.uniqueVisitors || 0).toLocaleString()} ${choose('IP فريد (بدون تكرار)', 'Unique IPs')}</span>
+            </div>
+          </div>
+
+          <!-- هذا العام -->
+          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:12px;font-weight:700;color:var(--ink-soft);">${choose(timeframes.thisYear?.labelAr || 'هذا العام', timeframes.thisYear?.labelEn || 'This Year')}</span>
+              <span style="background:rgba(139,92,246,0.12);color:#8b5cf6;padding:2px 8px;border-radius:6px;font-size:10px;font-weight:800;">365d</span>
+            </div>
+            <div style="display:flex;align-items:baseline;gap:8px;">
+              <div style="font-size:22px;font-weight:800;color:var(--ink);">${(timeframes.thisYear?.visits || 0).toLocaleString()}</div>
+              <span style="font-size:11px;color:var(--muted);">${choose('إجمالي الزيارات', 'visits')}</span>
+            </div>
+            <div style="font-size:12px;font-weight:700;color:var(--teal);display:flex;align-items:center;gap:4px;border-top:1px dashed var(--line);padding-top:6px;margin-top:2px;">
+              <span>${icon('user', 12)}</span>
+              <span>${(timeframes.thisYear?.uniqueVisitors || 0).toLocaleString()} ${choose('IP فريد (بدون تكرار)', 'Unique IPs')}</span>
+            </div>
+          </div>
         </div>
       </div>
 
