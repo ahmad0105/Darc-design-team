@@ -64,15 +64,14 @@ function maybeCleanup() {
 
 export function getClientIp(c) {
   const cfIp = c.req.header('cf-connecting-ip');
-  if (cfIp && cfIp !== '127.0.0.1' && cfIp !== '::1') {
-    return cfIp;
+  if (cfIp) {
+    return cfIp.trim();
   }
-  return (
-    c.req.header('x-forwarded-for')?.split(',')[0].trim() ||
-    cfIp ||
-    c.req.header('x-real-ip') ||
-    '127.0.0.1'
-  );
+  const xff = c.req.header('x-forwarded-for');
+  if (xff) {
+    return xff.split(',')[0].trim();
+  }
+  return c.req.header('x-real-ip') || '127.0.0.1';
 }
 
 /**

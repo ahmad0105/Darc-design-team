@@ -413,24 +413,26 @@ export function renderCalendar(tasks, project) {
   }
 
   return `
-    <div class="calendar-wrapper" style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;">
-      <div class="calendar-header" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
-        <h3 style="margin:0;font-size:15px;color:var(--ink);display:flex;align-items:center;gap:8px;">
-          ${icon('calendar', 16)} ${monthLabel}
-        </h3>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button class="btn btn-ghost btn-sm" data-action="prev-calendar-month" style="font-size:11px;">${icon(state.lang === 'ar' ? 'arrow' : 'arrowLeft', 12)} ${choose('السابق', 'Prev')}</button>
-          <button class="btn btn-soft btn-sm" data-action="today-calendar-month" style="font-size:11px;">${choose('اليوم', 'Today')}</button>
-          <button class="btn btn-ghost btn-sm" data-action="next-calendar-month" style="font-size:11px;">${choose('التالي', 'Next')} ${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrow', 12)}</button>
+    <div class="calendar-wrapper" style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;overflow-x:auto;-webkit-overflow-scrolling:touch;">
+      <div style="min-width:540px;">
+        <div class="calendar-header" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+          <h3 style="margin:0;font-size:15px;color:var(--ink);display:flex;align-items:center;gap:8px;">
+            ${icon('calendar', 16)} ${monthLabel}
+          </h3>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button class="btn btn-ghost btn-sm" data-action="prev-calendar-month" style="font-size:11px;">${icon(state.lang === 'ar' ? 'arrow' : 'arrowLeft', 12)} ${choose('السابق', 'Prev')}</button>
+            <button class="btn btn-soft btn-sm" data-action="today-calendar-month" style="font-size:11px;">${choose('اليوم', 'Today')}</button>
+            <button class="btn btn-ghost btn-sm" data-action="next-calendar-month" style="font-size:11px;">${choose('التالي', 'Next')} ${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrow', 12)}</button>
+          </div>
         </div>
-      </div>
 
-      <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:6px;text-align:center;margin-bottom:6px;font-size:11px;font-weight:700;color:var(--ink-soft);">
-        ${weekdays.map(d => `<div style="padding:6px 0;background:var(--surface-soft);border-radius:6px;border:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${d}</div>`).join('')}
-      </div>
+        <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:6px;text-align:center;margin-bottom:6px;font-size:11px;font-weight:700;color:var(--ink-soft);">
+          ${weekdays.map(d => `<div style="padding:6px 0;background:var(--surface-soft);border-radius:6px;border:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${d}</div>`).join('')}
+        </div>
 
-      <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:6px;">
-        ${daysHtml}
+        <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:6px;">
+          ${daysHtml}
+        </div>
       </div>
     </div>
   `;

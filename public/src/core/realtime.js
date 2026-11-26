@@ -106,13 +106,12 @@ function isAuthenticated() {
  */
 export function isDemoSession() {
   if (typeof window === 'undefined') return false;
-  if (!hasSessionIndicator()) return false;
   return Boolean(
     state.data?.isDemo ||
     state.currentUser?.isDemo ||
     (state.data?.user && (state.data.user.id === 'usr_demo' || state.data.user.isDemo)) ||
     (state.currentUser && (state.currentUser.id === 'usr_demo' || state.currentUser.isDemo)) ||
-    (typeof localStorage !== 'undefined' && localStorage.getItem('darc_user_id') === 'usr_demo')
+    (typeof localStorage !== 'undefined' && (localStorage.getItem('darc_user_id') === 'usr_demo' || localStorage.getItem('darc_last_email') === 'demo@darc-design.bond'))
   );
 }
 

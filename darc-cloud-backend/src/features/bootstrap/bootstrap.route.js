@@ -187,13 +187,14 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     projects = projects.map(p => {
       const pTasks = projectTasksMap.get(p.id) || [];
       let totalWeight = 0;
-      let completedWeight = 0;
+      let weightedProgress = 0;
       for (const t of pTasks) {
         const w = Number(t.weight) || 1;
+        const taskProg = Number(t.progress) || (t.status === 'done' || t.status === 'completed' ? 100 : 0);
         totalWeight += w;
-        if (t.status === 'done') completedWeight += w;
+        weightedProgress += w * (taskProg / 100);
       }
-      const progress = totalWeight > 0 ? Math.round((completedWeight / totalWeight) * 100) : (Number(p.progress) || 0);
+      const progress = totalWeight > 0 ? Math.round((weightedProgress / totalWeight) * 100) : (Number(p.progress) || 0);
       const mgr = userMap.get(p.manager_id);
       let managerInfo = null;
       let managerId = p.manager_id;
@@ -206,7 +207,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
         }
       }
       const hasTasks = pTasks.length > 0;
-      const allDone = hasTasks && pTasks.every(t => t.status === 'done');
+      const allDone = hasTasks && pTasks.every(t => t.status === 'done' || t.status === 'completed');
       let lifecycle = p.lifecycle || 'active';
       if (hasTasks && allDone && progress === 100) {
         lifecycle = 'completed';
