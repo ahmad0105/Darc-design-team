@@ -88,7 +88,7 @@ async function getGoogleDriveAccessToken(env) {
         const data = await tokenRes.json();
         if (data.access_token) return data.access_token;
       } else {
-        console.warn(`[Vault] OAuth2 token refresh failed (${tokenRes.status}). Attempting Service Account fallback.`);
+        console.warn('[Vault] OAuth2 token refresh failed, attempting fallback. Status:', tokenRes.status);
       }
     } catch (e) {
       console.warn('[Vault] OAuth2 fetch error. Attempting Service Account fallback:', e.message);

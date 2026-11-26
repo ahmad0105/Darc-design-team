@@ -113,7 +113,7 @@ export function edgeSentryMiddleware() {
         if (oldest) _jailedIps.delete(oldest);
       }
 
-      console.warn(`[DARC Edge Sentry] Jailed IP ${ip} for 1 hour. Blocked: ${path}`);
+      console.warn('[DARC Edge Sentry] Jailed IP for 1 hour:', ip, 'Blocked:', path);
       return c.json({
         error: 'طلب محجوب: تم رصد محاولة فحص أمني أو نمط استغلال غير مصرح به وتم حظر الاتصال تلقائياً.',
         code: 'EXPLOIT_PROBE_BLOCKED'

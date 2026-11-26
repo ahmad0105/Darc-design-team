@@ -163,7 +163,7 @@ export async function api(path, options = {}) {
   if (!response.ok) {
     const text = await response.text();
     if (response.status !== 401) {
-      console.error(`API Failed [${path}]: ${response.status} - ${text}`);
+      console.error('[API Failed]', path, 'Status:', response.status, 'Response:', text);
     }
     let payload = {};
     try { payload = JSON.parse(text); } catch(e) {}

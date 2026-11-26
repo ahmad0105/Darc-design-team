@@ -572,27 +572,23 @@ export function parseEndOfDay(value) {
   if (!value) return null;
   if (value instanceof Date) {
     if (isNaN(value.getTime())) return null;
-    const d = new Date(value.getTime());
-    d.setHours(23, 59, 59, 999);
-    return d;
+    return value;
   }
   if (typeof value === 'number') {
     const d = new Date(value);
     if (isNaN(d.getTime())) return null;
-    d.setHours(23, 59, 59, 999);
     return d;
   }
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!trimmed) return null;
-    const datePart = trimmed.split('T')[0].split(' ')[0];
-    if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
-      const [y, m, d] = datePart.split('-').map(Number);
+    // Strictly date-only format (e.g. YYYY-MM-DD from <input type="date">) -> set to end of working day (23:59:59.999)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const [y, m, d] = trimmed.split('-').map(Number);
       return new Date(y, m - 1, d, 23, 59, 59, 999);
     }
     const parsed = new Date(trimmed);
     if (!isNaN(parsed.getTime())) {
-      parsed.setHours(23, 59, 59, 999);
       return parsed;
     }
   }

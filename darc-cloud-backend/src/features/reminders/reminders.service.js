@@ -22,8 +22,8 @@ export async function processDueReminders(supabase) {
         await createNotification(supabase, {
           userId: rem.user_id,
           type: 'reminder',
-          titleAr: '⏰ تذكير بموعد',
-          titleEn: '⏰ Due Reminder',
+          titleAr: 'تذكير بموعد',
+          titleEn: 'Due Reminder',
           messageAr: rem.note_ar || rem.title_ar || 'لديك تذكير مجدول حان وقته',
           messageEn: rem.note_en || rem.title_en || 'You have a scheduled reminder due now',
           taskId: rem.task_id || null
@@ -36,7 +36,7 @@ export async function processDueReminders(supabase) {
 
         count++;
       } catch (err) {
-        console.warn(`[Reminders] Failed processing reminder ${rem.id}:`, err.message);
+        console.warn('[Reminders] Failed processing reminder:', rem.id, err.message);
       }
     }
     return { processed: count };

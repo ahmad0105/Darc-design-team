@@ -635,7 +635,7 @@ async function _internalSyncPendingMutations(apiFunction) {
           }
         }
         // If 4xx client validation or server rejection, archive poison pill in dead-letter store and continue
-        console.warn(`[Offline Sync] Poison pill archived in Dead-Letter Queue (HTTP ${err.status || 'Client Error'}):`, item.id, item.path);
+        console.warn('[Offline Sync] Poison pill archived in Dead-Letter Queue (Client Error / 4xx):', item.id, item.path, 'HTTP status:', err.status || 'Client Error');
         recordDeadLetterMutation(item, err.message, err.status || 400);
       }
     }
