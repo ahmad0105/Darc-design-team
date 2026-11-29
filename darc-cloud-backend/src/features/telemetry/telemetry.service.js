@@ -862,6 +862,35 @@ export async function triggerManualIncidentTest(env, userId = 'usr_demo_arch') {
 const _activeSessionsMap = new Map();
 const _seenVisitorsSet = new Set();
 
+const TELEMETRY_IP_SALT = (typeof process !== 'undefined' && process.env?.TELEMETRY_SALT) || 'darc_telemetry_secure_salt_2026';
+
+/**
+ * Deterministic Salted SHA-256 IP Anonymizer (GDPR / Saudi PDPL Compliant)
+ * Never stores or exposes raw plaintext IP addresses in analytics sets.
+ */
+export function anonymizeIp(rawIp) {
+  if (!rawIp) return 'anonymous';
+  const cleanIp = String(rawIp).trim();
+  return crypto.createHash('sha256').update(`${cleanIp}:${TELEMETRY_IP_SALT}`).digest('hex').slice(0, 24);
+}
+
+/**
+ * Masks IP address for client-facing security diagnostics (e.g. 198.51.***.***)
+ */
+export function maskIp(rawIp) {
+  if (!rawIp) return '***';
+  const ip = String(rawIp).trim();
+  if (ip.includes(':')) {
+    const parts = ip.split(':');
+    return `${parts.slice(0, 2).join(':')}:****:****`;
+  }
+  const parts = ip.split('.');
+  if (parts.length === 4) {
+    return `${parts[0]}.${parts[1]}.***.***`;
+  }
+  return ip.slice(0, 4) + '***';
+}
+
 // Time-windowed Unique IP Sets & Visits Registry for Analytics
 export const _timeframeData = {
   todayKey: '',
@@ -884,20 +913,30 @@ export const _timeframeData = {
   allTimeVisits: 0
 };
 
-function getTimeframeKeys(date = new Date()) {
-  const d = new Date(date);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
+export function getTimeframeKeys(date = new Date(), timeZone = 'Asia/Riyadh') {
+  const d = date instanceof Date ? date : new Date(date);
+  
+  // Format calendar day in target time zone (defaults to GCC / Saudi Arabia UTC+3)
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  });
+  const parts = formatter.formatToParts(d);
+  const year = parts.find(p => p.type === 'year')?.value || String(d.getFullYear());
+  const month = parts.find(p => p.type === 'month')?.value || String(d.getMonth() + 1).padStart(2, '0');
+  const day = parts.find(p => p.type === 'day')?.value || String(d.getDate()).padStart(2, '0');
 
-  // ISO Week calculation
-  const target = new Date(d.valueOf());
-  const dayNr = (d.getDay() + 6) % 7;
-  target.setDate(target.getDate() - dayNr + 3);
+  // Compute ISO Week based on the target calendar date
+  const localDate = new Date(`${year}-${month}-${day}T12:00:00Z`);
+  const target = new Date(localDate.valueOf());
+  const dayNr = (target.getUTCDay() + 6) % 7;
+  target.setUTCDate(target.getUTCDate() - dayNr + 3);
   const firstThursday = target.valueOf();
-  target.setMonth(0, 1);
-  if (target.getDay() !== 4) {
-    target.setMonth(0, 1 + ((4 - target.getDay()) + 7) % 7);
+  target.setUTCMonth(0, 1);
+  if (target.getUTCDay() !== 4) {
+    target.setUTCMonth(0, 1 + ((4 - target.getUTCDay()) + 7) % 7);
   }
   const weekNum = 1 + Math.ceil((firstThursday - target) / 604800000);
 
@@ -909,9 +948,20 @@ function getTimeframeKeys(date = new Date()) {
   return { todayKey, weekKey, monthKey, yearKey };
 }
 
-export function trackIpTimeframeVisit(rawIp, isNewVisit) {
+export function trackIpTimeframeVisit(rawIp, isNewVisit, clientContext = {}) {
   if (!rawIp) return;
   const ip = String(rawIp).trim();
+  const anonymized = anonymizeIp(ip);
+
+  // Composite key differentiates multiple engineers behind the same corporate CGNAT router
+  // e.g. HASH(anonymizedIp + deviceType + browser + os)
+  const device = clientContext.deviceType || '';
+  const browser = clientContext.browser || '';
+  const os = clientContext.os || '';
+  const compositeVisitorKey = (device || browser || os)
+    ? crypto.createHash('sha256').update(`${anonymized}:${device}:${browser}:${os}`).digest('hex').slice(0, 24)
+    : anonymized;
+
   const { todayKey, weekKey, monthKey, yearKey } = getTimeframeKeys();
 
   // Reset window sets when calendar period rolls over
@@ -945,13 +995,13 @@ export function trackIpTimeframeVisit(rawIp, isNewVisit) {
     _timeframeData.allTimeVisits++;
   }
 
-  // Deduplicate unique visitors by IP:
-  // If this IP has already visited within the time window, adding to Set does not increase its size
-  _timeframeData.todayIps.add(ip);
-  _timeframeData.weekIps.add(ip);
-  _timeframeData.monthIps.add(ip);
-  _timeframeData.yearIps.add(ip);
-  _timeframeData.allTimeIps.add(ip);
+  // Deduplicate unique visitors by anonymized composite key:
+  // If this device/IP has already visited within the time window, adding to Set does not increase its size
+  _timeframeData.todayIps.add(compositeVisitorKey);
+  _timeframeData.weekIps.add(compositeVisitorKey);
+  _timeframeData.monthIps.add(compositeVisitorKey);
+  _timeframeData.yearIps.add(compositeVisitorKey);
+  _timeframeData.allTimeIps.add(compositeVisitorKey);
 }
 
 export function recordTelemetryHeartbeat(env, {
@@ -994,7 +1044,7 @@ export function recordTelemetryHeartbeat(env, {
     // User is active in the same session. We accumulate dwell time
     // and update telemetry WITHOUT artificially inflating visits!
     // ---------------------------------------------------------
-    trackIpTimeframeVisit(ip, false);
+    trackIpTimeframeVisit(ip, false, { deviceType, browser, os });
     existingSession.lastPing = now;
     existingSession.durationSeconds += safeDuration;
     existingSession.memoryMb = Math.round(memoryMb || existingSession.memoryMb);
@@ -1040,7 +1090,7 @@ export function recordTelemetryHeartbeat(env, {
     _activeSessionsMap.set(sessionKey, sessionEntry);
     _telemetryStore.liveVisits++;
     _telemetryStore.liveDurationSeconds += safeDuration;
-    trackIpTimeframeVisit(ip, true);
+    trackIpTimeframeVisit(ip, true, { deviceType, browser, os });
 
     if (visitorId && !_seenVisitorsSet.has(visitorId)) {
       _seenVisitorsSet.add(visitorId);
@@ -1104,7 +1154,7 @@ export function recordTelemetryHeartbeat(env, {
       countryCode: normCountry,
       city: normCity,
       deviceType,
-      ip: sessionEntry.ip,
+      ip: maskIp(sessionEntry.ip),
       type: anomalyType,
       severity,
       titleAr,
@@ -1132,7 +1182,7 @@ export function recordTelemetryHeartbeat(env, {
       memoryMb,
       country: normCountry,
       city: normCity,
-      ip: sessionEntry.ip,
+      ip: maskIp(sessionEntry.ip),
       currentView
     }).catch(() => {});
 

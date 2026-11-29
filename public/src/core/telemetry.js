@@ -350,6 +350,18 @@ export async function sendHeartbeat(isPriority = false, useBeacon = false) {
     // Reset transient counts once synced
     _errorCount = 0;
     _longTaskCount = 0;
+
+    // Multi-tab coordination: notify sibling tabs to suppress redundant concurrent heartbeats
+    if (_telemetryChannel) {
+      try {
+        _telemetryChannel.postMessage({
+          type: 'HEARTBEAT_DISPATCHED',
+          tabId: _tabSessionId,
+          ts: now
+        });
+      } catch (err) {}
+    }
+
     return res;
   } catch (e) {
     // Fail silently in telemetry
@@ -357,6 +369,20 @@ export async function sendHeartbeat(isPriority = false, useBeacon = false) {
 }
 
 let _lastTelemetryActivity = Date.now();
+let _telemetryChannel = null;
+const _tabSessionId = 'tab_' + Math.random().toString(36).slice(2, 8);
+
+if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+  try {
+    _telemetryChannel = new BroadcastChannel('darc_telemetry_sync');
+    _telemetryChannel.onmessage = (event) => {
+      const data = event.data;
+      if (data && data.type === 'HEARTBEAT_DISPATCHED') {
+        _lastSyncTime = Math.max(_lastSyncTime, Number(data.ts) || Date.now());
+      }
+    };
+  } catch (e) {}
+}
 
 if (typeof window !== 'undefined') {
   const onActivity = () => { _lastTelemetryActivity = Date.now(); };
@@ -377,11 +403,12 @@ export function initTelemetryEngine() {
   // Send initial heartbeat after 300ms of loading so bounce visits on login are captured immediately
   setTimeout(() => sendHeartbeat(false), 300);
 
-  // Adaptive telemetry heartbeat: skips pings when tab is idle (>2 min) or hidden to conserve battery & data
+  // Adaptive telemetry heartbeat: skips pings when tab is idle (>2 min), hidden, or another sibling tab just synced
   _heartbeatTimer = setInterval(() => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
       const isIdle = (Date.now() - _lastTelemetryActivity) > (2 * 60 * 1000);
-      if (!isIdle) {
+      const isRecentExternalSync = (Date.now() - _lastSyncTime) < (baseInterval * 0.8);
+      if (!isIdle && !isRecentExternalSync) {
         sendHeartbeat(false);
       }
     }

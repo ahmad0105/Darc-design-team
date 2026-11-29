@@ -5,20 +5,50 @@ import {
   getTelemetryAnalytics,
   getDemoTelemetryAnalytics,
   _timeframeData,
-  trackIpTimeframeVisit
+  trackIpTimeframeVisit,
+  anonymizeIp,
+  maskIp,
+  getTimeframeKeys
 } from '../darc-cloud-backend/src/features/telemetry/telemetry.service.js';
 import { getDemoAnalyticsFallback } from '../public/src/features/settings/analytics.js';
 
 test('Timeframe Telemetry & IP Deduplication Suite', async (t) => {
-  await t.test('trackIpTimeframeVisit deduplicates repeated visits from the same IP', () => {
+  await t.test('Privacy & Anonymization: Salted hashing & IP masking', () => {
+    const rawIpV4 = '198.51.100.77';
+    const rawIpV6 = '2001:0db8:85a3:0000:0000:8a2e:0370:7334';
+
+    const hashedV4 = anonymizeIp(rawIpV4);
+    assert.strictEqual(typeof hashedV4, 'string');
+    assert.strictEqual(hashedV4.length, 24, 'Hash must be 24 hex characters');
+    assert.strictEqual(hashedV4.includes(rawIpV4), false, 'Hash must NEVER contain plaintext IP');
+
+    // Deterministic hashing
+    assert.strictEqual(anonymizeIp(rawIpV4), hashedV4, 'Same IP must yield deterministic hash');
+
+    // Masking
+    assert.strictEqual(maskIp(rawIpV4), '198.51.***.***', 'IPv4 must mask last 2 octets');
+    assert.strictEqual(maskIp(rawIpV6), '2001:0db8:****:****', 'IPv6 must mask trailing segments');
+  });
+
+  await t.test('GCC Business Timezone Alignment', () => {
+    const keys = getTimeframeKeys(new Date(), 'Asia/Riyadh');
+    assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(keys.todayKey), 'todayKey must match YYYY-MM-DD');
+    assert.ok(/^\d{4}-W\d{2}$/.test(keys.weekKey), 'weekKey must match YYYY-Www');
+    assert.ok(/^\d{4}-\d{2}$/.test(keys.monthKey), 'monthKey must match YYYY-MM');
+    assert.ok(/^\d{4}$/.test(keys.yearKey), 'yearKey must match YYYY');
+  });
+
+  await t.test('trackIpTimeframeVisit deduplicates repeated visits from the same IP with privacy shielding', () => {
     const testIp = '203.0.113.42';
+    const anonymized = anonymizeIp(testIp);
 
     const beforeTodayUniques = _timeframeData.todayIps.size;
     const beforeTodayVisits = _timeframeData.todayVisits;
 
     // First visit from testIp
     trackIpTimeframeVisit(testIp, true);
-    assert.strictEqual(_timeframeData.todayIps.has(testIp), true);
+    assert.strictEqual(_timeframeData.todayIps.has(anonymized), true, 'Today IPs must contain anonymized hash');
+    assert.strictEqual(_timeframeData.todayIps.has(testIp), false, 'Today IPs must NEVER store raw plaintext IP');
     assert.strictEqual(_timeframeData.todayIps.size, beforeTodayUniques + 1, 'First visit from new IP must increase unique count');
     assert.strictEqual(_timeframeData.todayVisits, beforeTodayVisits + 1, 'First visit must increment visit count');
 
@@ -31,6 +61,24 @@ test('Timeframe Telemetry & IP Deduplication Suite', async (t) => {
     trackIpTimeframeVisit(testIp, false);
     assert.strictEqual(_timeframeData.todayIps.size, beforeTodayUniques + 1, 'Heartbeat ping must not change unique count');
     assert.strictEqual(_timeframeData.todayVisits, beforeTodayVisits + 2, 'Heartbeat ping without new visit flag must not increment visits');
+  });
+
+  await t.test('Corporate CGNAT Disambiguation: Differentiates multiple devices behind shared office IP', () => {
+    const sharedOfficeIp = '192.0.2.88';
+
+    const beforeUniques = _timeframeData.todayIps.size;
+
+    // Engineer 1 on macOS / Chrome
+    trackIpTimeframeVisit(sharedOfficeIp, true, { deviceType: 'desktop', browser: 'Chrome', os: 'macOS' });
+    assert.strictEqual(_timeframeData.todayIps.size, beforeUniques + 1, 'Engineer 1 must be registered');
+
+    // Engineer 2 on Windows / Edge (same office IP)
+    trackIpTimeframeVisit(sharedOfficeIp, true, { deviceType: 'desktop', browser: 'Edge', os: 'Windows' });
+    assert.strictEqual(_timeframeData.todayIps.size, beforeUniques + 2, 'Engineer 2 on separate device must be counted as distinct unique');
+
+    // Engineer 1 repeat visit on same device
+    trackIpTimeframeVisit(sharedOfficeIp, true, { deviceType: 'desktop', browser: 'Chrome', os: 'macOS' });
+    assert.strictEqual(_timeframeData.todayIps.size, beforeUniques + 2, 'Repeat visit by Engineer 1 must NOT increment unique count');
   });
 
   await t.test('getTelemetryAnalytics includes complete timeframe metrics', () => {
@@ -68,7 +116,6 @@ test('Timeframe Telemetry & IP Deduplication Suite', async (t) => {
     const beforeUniques = _timeframeData.todayIps.size;
     const res = recordTelemetryHeartbeat({}, loginPayload);
     assert.strictEqual(res.ok, true);
-    assert.strictEqual(_timeframeData.todayIps.has('198.51.100.77'), true);
     assert.strictEqual(_timeframeData.todayIps.size, beforeUniques + 1);
   });
 
