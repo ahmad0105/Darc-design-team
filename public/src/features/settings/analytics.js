@@ -146,11 +146,11 @@ export function renderAnalyticsSection() {
   const currentDeviceMem = clientSnapshot.memoryMb || 45;
 
   return `
-    <section class="setting-section">
+    <section class="setting-section analytics-section">
       ${isDemo ? `
-        <div class="demo-analytics-banner" style="background:linear-gradient(90deg, rgba(13,98,105,0.08), rgba(74,199,209,0.12));border:1.5px solid var(--border);border-radius:12px;padding:12px 18px;margin-bottom:20px;display:flex;align-items:center;gap:12px;font-size:12px;color:var(--ink);">
-          <span style="color:var(--teal);display:flex;align-items:center;">${icon('chart', 22)}</span>
-          <div style="flex:1;">
+        <div class="analytics-banner">
+          <span style="color:var(--teal);display:flex;align-items:center;flex-shrink:0;">${icon('chart', 22)}</span>
+          <div style="flex:1;min-width:0;">
             <div style="font-weight:800;color:var(--teal);margin-bottom:2px;">
               ${choose('بيئة العرض التجريبية — مؤشرات ورسوم بيانية محاكاة (Showcase Telemetry)', 'Demo Showcase Sandbox — Simulated Telemetry & Metrics')}
             </div>
@@ -158,13 +158,14 @@ export function renderAnalyticsSection() {
               ${choose('الأرقام والإحصائيات المعروضة في هذا القسم هي نماذج محاكاة توضيحية لبيئة العرض ومفصولة تماماً عن الزيارات والبيانات الحقيقية للمنصة.', 'The metrics and statistics displayed here are high-fidelity showcase simulations completely isolated from real production traffic.')}
             </div>
           </div>
-          <span class="badge" style="background:var(--teal);color:#fff;font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;white-space:nowrap;">
+          <span class="badge" style="background:var(--teal);color:#fff;font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;white-space:nowrap;align-self:flex-start;">
             ${choose('بيانات محاكاة 100%', '100% Mock Data')}
           </span>
         </div>
       ` : ''}
-      <div class="panel-head" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">
-        <div>
+
+      <div class="panel-head analytics-panel-head">
+        <div class="analytics-head-titles">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
             <h2 style="margin:0;">${choose('مراقبة الأداء، الزيارات الحقيقية وصحة الأجهزة', 'Live Observability, Real Traffic & Device Health')}</h2>
             <span class="badge" style="background:rgba(13,98,105,0.1);color:var(--teal);border:1px solid rgba(13,98,105,0.25);font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:4px;">
@@ -173,7 +174,7 @@ export function renderAnalyticsSection() {
           </div>
           <p style="margin:0;font-size:13px;color:var(--muted);">${choose('إحصائيات دقيقة وفعلية عن حركة الزوار الحقيقيين، مدة الجلسات الصافية، والتحسس الذكي لاستقرار الأجهزة والـ GPU.', 'Real-time telemetry measuring verified unique visitors, pure active dwell time, and GPU/memory stability.')}</p>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;">
+        <div class="analytics-head-actions">
           <button type="button" class="btn btn-sm btn-soft" data-action="test-anomaly-alert" style="color:var(--amber);display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;" title="${choose('محاكاة رصد استهلاك زائد للموارد وإرسال إشعار فوري للتأكد من نظام الإنذار', 'Simulate resource anomaly and trigger instant alert notification')}">
             ${icon('alert', 13)} ${choose('محاكاة فحص استهلاك زائد', 'Test Anomaly Alert')}
           </button>
@@ -184,8 +185,8 @@ export function renderAnalyticsSection() {
       </div>
 
       <!-- 0. بطاقات الفترات الزمنية ومعدل الزوار الفريدين (Timeframe Visitor Analytics) -->
-      <div style="background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:24px;box-shadow:var(--shadow-sm);">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:10px;flex-wrap:wrap;gap:8px;">
+      <div class="analytics-panel">
+        <div class="analytics-panel-header">
           <div>
             <h3 style="margin:0;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px;">
               <span style="display:inline-flex;align-items:center;color:var(--teal);">${icon('clock', 16)}</span>
@@ -200,66 +201,66 @@ export function renderAnalyticsSection() {
           </span>
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:14px;">
+        <div class="analytics-timeframe-grid">
           <!-- اليوم -->
-          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div class="analytics-timeframe-card">
+            <div class="analytics-timeframe-head">
               <span style="font-size:12px;font-weight:700;color:var(--ink-soft);">${choose(timeframes.today?.labelAr || 'اليوم', timeframes.today?.labelEn || 'Today')}</span>
               <span style="background:rgba(16,185,129,0.12);color:var(--mint-strong);padding:2px 8px;border-radius:6px;font-size:10px;font-weight:800;">24h</span>
             </div>
             <div style="display:flex;align-items:baseline;gap:8px;">
-              <div style="font-size:22px;font-weight:800;color:var(--ink);">${(timeframes.today?.visits || 0).toLocaleString()}</div>
+              <div class="analytics-timeframe-value">${(timeframes.today?.visits || 0).toLocaleString()}</div>
               <span style="font-size:11px;color:var(--muted);">${choose('إجمالي الزيارات', 'visits')}</span>
             </div>
-            <div style="font-size:12px;font-weight:700;color:var(--teal);display:flex;align-items:center;gap:4px;border-top:1px dashed var(--line);padding-top:6px;margin-top:2px;">
+            <div class="analytics-timeframe-sub">
               <span>${icon('user', 12)}</span>
               <span>${(timeframes.today?.uniqueVisitors || 0).toLocaleString()} ${choose('IP فريد (بدون تكرار)', 'Unique IPs')}</span>
             </div>
           </div>
 
           <!-- هذا الأسبوع -->
-          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div class="analytics-timeframe-card">
+            <div class="analytics-timeframe-head">
               <span style="font-size:12px;font-weight:700;color:var(--ink-soft);">${choose(timeframes.thisWeek?.labelAr || 'هذا الأسبوع', timeframes.thisWeek?.labelEn || 'This Week')}</span>
               <span style="background:rgba(59,130,246,0.12);color:var(--blue);padding:2px 8px;border-radius:6px;font-size:10px;font-weight:800;">7d</span>
             </div>
             <div style="display:flex;align-items:baseline;gap:8px;">
-              <div style="font-size:22px;font-weight:800;color:var(--ink);">${(timeframes.thisWeek?.visits || 0).toLocaleString()}</div>
+              <div class="analytics-timeframe-value">${(timeframes.thisWeek?.visits || 0).toLocaleString()}</div>
               <span style="font-size:11px;color:var(--muted);">${choose('إجمالي الزيارات', 'visits')}</span>
             </div>
-            <div style="font-size:12px;font-weight:700;color:var(--teal);display:flex;align-items:center;gap:4px;border-top:1px dashed var(--line);padding-top:6px;margin-top:2px;">
+            <div class="analytics-timeframe-sub">
               <span>${icon('user', 12)}</span>
               <span>${(timeframes.thisWeek?.uniqueVisitors || 0).toLocaleString()} ${choose('IP فريد (بدون تكرار)', 'Unique IPs')}</span>
             </div>
           </div>
 
           <!-- هذا الشهر -->
-          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div class="analytics-timeframe-card">
+            <div class="analytics-timeframe-head">
               <span style="font-size:12px;font-weight:700;color:var(--ink-soft);">${choose(timeframes.thisMonth?.labelAr || 'هذا الشهر', timeframes.thisMonth?.labelEn || 'This Month')}</span>
               <span style="background:rgba(245,158,11,0.12);color:var(--amber);padding:2px 8px;border-radius:6px;font-size:10px;font-weight:800;">30d</span>
             </div>
             <div style="display:flex;align-items:baseline;gap:8px;">
-              <div style="font-size:22px;font-weight:800;color:var(--ink);">${(timeframes.thisMonth?.visits || 0).toLocaleString()}</div>
+              <div class="analytics-timeframe-value">${(timeframes.thisMonth?.visits || 0).toLocaleString()}</div>
               <span style="font-size:11px;color:var(--muted);">${choose('إجمالي الزيارات', 'visits')}</span>
             </div>
-            <div style="font-size:12px;font-weight:700;color:var(--teal);display:flex;align-items:center;gap:4px;border-top:1px dashed var(--line);padding-top:6px;margin-top:2px;">
+            <div class="analytics-timeframe-sub">
               <span>${icon('user', 12)}</span>
               <span>${(timeframes.thisMonth?.uniqueVisitors || 0).toLocaleString()} ${choose('IP فريد (بدون تكرار)', 'Unique IPs')}</span>
             </div>
           </div>
 
           <!-- هذا العام -->
-          <div style="background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div class="analytics-timeframe-card">
+            <div class="analytics-timeframe-head">
               <span style="font-size:12px;font-weight:700;color:var(--ink-soft);">${choose(timeframes.thisYear?.labelAr || 'هذا العام', timeframes.thisYear?.labelEn || 'This Year')}</span>
               <span style="background:rgba(139,92,246,0.12);color:#8b5cf6;padding:2px 8px;border-radius:6px;font-size:10px;font-weight:800;">365d</span>
             </div>
             <div style="display:flex;align-items:baseline;gap:8px;">
-              <div style="font-size:22px;font-weight:800;color:var(--ink);">${(timeframes.thisYear?.visits || 0).toLocaleString()}</div>
+              <div class="analytics-timeframe-value">${(timeframes.thisYear?.visits || 0).toLocaleString()}</div>
               <span style="font-size:11px;color:var(--muted);">${choose('إجمالي الزيارات', 'visits')}</span>
             </div>
-            <div style="font-size:12px;font-weight:700;color:var(--teal);display:flex;align-items:center;gap:4px;border-top:1px dashed var(--line);padding-top:6px;margin-top:2px;">
+            <div class="analytics-timeframe-sub">
               <span>${icon('user', 12)}</span>
               <span>${(timeframes.thisYear?.uniqueVisitors || 0).toLocaleString()} ${choose('IP فريد (بدون تكرار)', 'Unique IPs')}</span>
             </div>
@@ -268,15 +269,15 @@ export function renderAnalyticsSection() {
       </div>
 
       <!-- 1. بطاقات المؤشرات الرئيسية (KPI Cards) -->
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:14px;margin-bottom:24px;">
+      <div class="analytics-kpi-grid">
         <!-- بطاقة الزيارات الحقيقية -->
-        <div style="background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="analytics-kpi-card">
+          <div class="analytics-kpi-head">
             <span style="font-size:12px;font-weight:600;color:var(--ink-soft);">${choose('الزيارات الحقيقية المعتمدة', 'Verified Total Visits')}</span>
-            <span style="background:var(--teal-soft,#e3f6f0);color:var(--teal);padding:4px;border-radius:8px;display:flex;">${icon('user', 14)}</span>
+            <span class="analytics-kpi-icon teal">${icon('user', 14)}</span>
           </div>
-          <div style="display:flex;align-items:baseline;gap:8px;">
-            <div style="font-size:26px;font-weight:800;color:var(--ink);">${(stats.totalVisits || 384).toLocaleString()}</div>
+          <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+            <div class="analytics-kpi-value">${(stats.totalVisits || 384).toLocaleString()}</div>
             <span style="font-size:12px;color:var(--teal);font-weight:700;">(${(stats.uniqueVisitors || 162).toLocaleString()} ${choose('زائر مستقل', 'uniques')})</span>
           </div>
           <div style="font-size:11px;color:var(--mint-strong);font-weight:600;display:flex;align-items:center;gap:4px;">
@@ -285,36 +286,36 @@ export function renderAnalyticsSection() {
         </div>
 
         <!-- بطاقة وقت الجلسة الحقيقي -->
-        <div style="background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="analytics-kpi-card">
+          <div class="analytics-kpi-head">
             <span style="font-size:12px;font-weight:600;color:var(--ink-soft);">${choose('متوسط مدة الزيارة الصافية (Dwell Time)', 'Avg Active Dwell Time')}</span>
-            <span style="background:var(--blue-soft,#eaf1fb);color:var(--blue);padding:4px;border-radius:8px;display:flex;">${icon('clock', 14)}</span>
+            <span class="analytics-kpi-icon blue">${icon('clock', 14)}</span>
           </div>
-          <div style="font-size:22px;font-weight:800;color:var(--ink);">${choose(stats.avgTimeSpentFormattedAr, stats.avgTimeSpentFormattedEn)}</div>
+          <div class="analytics-kpi-value">${choose(stats.avgTimeSpentFormattedAr, stats.avgTimeSpentFormattedEn)}</div>
           <div style="font-size:11px;color:var(--muted);">${choose(`معدل الارتداد السريع: ${stats.bounceRate || '11.4%'}`, `Bounce Rate: ${stats.bounceRate || '11.4%'}`)}</div>
         </div>
 
         <!-- بطاقة صحة الموارد واستقرار الأجهزة -->
-        <div style="background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="analytics-kpi-card">
+          <div class="analytics-kpi-head">
             <span style="font-size:12px;font-weight:600;color:var(--ink-soft);">${choose('مؤشر استقرار الأجهزة (Health Score)', 'Device Stability Score')}</span>
-            <span style="background:#e8f5e9;color:#2e7d32;padding:4px;border-radius:8px;display:flex;">${icon('shield', 14)}</span>
+            <span class="analytics-kpi-icon green">${icon('shield', 14)}</span>
           </div>
-          <div style="display:flex;align-items:baseline;gap:8px;">
-            <div style="font-size:26px;font-weight:800;color:#2e7d32;">${stats.healthScore || '100%'}</div>
+          <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+            <div class="analytics-kpi-value" style="color:var(--mint-strong);">${stats.healthScore || '100%'}</div>
             <span style="font-size:11px;color:var(--mint-strong);font-weight:700;display:inline-flex;align-items:center;gap:4px;">${statusDot('healthy')} ${stats.crashFreeRate || '99.8%'} ${choose('خالية من الأعطال', 'Crash-Free')}</span>
           </div>
           <div style="font-size:11px;color:var(--ink-soft);">${choose(`ذاكرة جهازك الحالية: ${currentDeviceMem}MB (آمنة)`, `Current Device Memory: ${currentDeviceMem}MB (Healthy)`)}</div>
         </div>
 
         <!-- بطاقة سرعة السحابة ومعدل العودة -->
-        <div style="background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="analytics-kpi-card">
+          <div class="analytics-kpi-head">
             <span style="font-size:12px;font-weight:600;color:var(--ink-soft);">${choose('سرعة السيرفر ومعدل عودة الفريق', 'Cloud Speed & Retention')}</span>
-            <span style="background:var(--amber-soft,#fff1dc);color:var(--amber);padding:4px;border-radius:8px;display:flex;">${icon('trendingUp', 14)}</span>
+            <span class="analytics-kpi-icon amber">${icon('trendingUp', 14)}</span>
           </div>
-          <div style="display:flex;align-items:baseline;gap:8px;">
-            <div style="font-size:26px;font-weight:800;color:var(--ink);">${stats.edgeLatency || '32ms'}</div>
+          <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+            <div class="analytics-kpi-value">${stats.edgeLatency || '32ms'}</div>
             <span style="font-size:12px;color:var(--teal);font-weight:700;">${stats.returnRate || '68.4%'} ${choose('عودة دورية', 'Return Rate')}</span>
           </div>
           <div style="font-size:11px;color:var(--muted);">${choose('شبكة سحابية فائقة السرعة على حافة الويب', 'Sub-50ms Cloudflare Edge Workers')}</div>
@@ -322,17 +323,17 @@ export function renderAnalyticsSection() {
       </div>
 
       <!-- 2. توزيع الزيارات الجغرافية والبلدان (Geo Traffic Breakdown) -->
-      <div style="background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:24px;box-shadow:var(--shadow-sm);">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:10px;">
+      <div class="analytics-panel">
+        <div class="analytics-panel-header">
           <h3 style="margin:0;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px;">
             <span style="display:inline-flex;align-items:center;color:var(--teal);">${icon('globe', 16)}</span> ${choose('توزيع الزيارات حسب البلدان والمدن (Cloudflare Edge Geolocation)', 'Traffic Breakdown by Countries & Cities')}
           </h3>
           <span style="font-size:11px;color:var(--muted);">${choose('يتم التعرف على الدول والمدن تلقائياً عند الدخول دون إجهاد السيرفر', 'Identified automatically via Cloudflare Edge headers')}</span>
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:20px;">
+        <div class="analytics-geo-grid">
           <!-- قائمة الدول -->
-          <div style="display:flex;flex-direction:column;gap:12px;">
+          <div class="analytics-countries-list">
             ${countries.map(c => `
               <div style="display:flex;flex-direction:column;gap:4px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;">
@@ -350,7 +351,7 @@ export function renderAnalyticsSection() {
           </div>
 
           <!-- قائمة أبرز المدن وتوزيع الأجهزة والأنظمة -->
-          <div style="display:flex;flex-direction:column;gap:16px;background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:16px;">
+          <div class="analytics-meta-box">
             <div>
               <div style="font-size:12px;font-weight:700;color:var(--ink-soft);margin-bottom:8px;">${choose('أبرز المدن زيارة:', 'Top Visiting Cities:')}</div>
               <div style="display:flex;flex-wrap:wrap;gap:6px;">
@@ -365,18 +366,18 @@ export function renderAnalyticsSection() {
             <!-- توزيع الأجهزة -->
             <div style="border-top:1px solid var(--line);padding-top:12px;">
               <div style="font-size:12px;font-weight:700;color:var(--ink-soft);margin-bottom:8px;">${choose('توزيع الأجهزة المستخدمة:', 'Device Breakdown:')}</div>
-              <div style="display:flex;gap:12px;font-size:12px;">
-                <div style="flex:1;background:var(--surface);padding:8px;border-radius:8px;border:1px solid var(--line);text-align:center;">
+              <div class="analytics-devices-grid">
+                <div class="analytics-device-card">
                   <div style="display:flex;justify-content:center;color:var(--teal);margin-bottom:4px;">${icon('grid', 18)}</div>
                   <div style="font-weight:700;margin-top:2px;">63%</div>
                   <div style="font-size:10px;color:var(--muted);">${choose('سطح المكتب', 'Desktop')}</div>
                 </div>
-                <div style="flex:1;background:var(--surface);padding:8px;border-radius:8px;border:1px solid var(--line);text-align:center;">
+                <div class="analytics-device-card">
                   <div style="display:flex;justify-content:center;color:var(--teal);margin-bottom:4px;">${icon('phone', 18)}</div>
                   <div style="font-weight:700;margin-top:2px;">32%</div>
                   <div style="font-size:10px;color:var(--muted);">${choose('الهواتف الذكية', 'Mobile')}</div>
                 </div>
-                <div style="flex:1;background:var(--surface);padding:8px;border-radius:8px;border:1px solid var(--line);text-align:center;">
+                <div class="analytics-device-card">
                   <div style="display:flex;justify-content:center;color:var(--teal);margin-bottom:4px;">${icon('layers', 18)}</div>
                   <div style="font-weight:700;margin-top:2px;">5%</div>
                   <div style="font-size:10px;color:var(--muted);">${choose('الأجهزة اللوحية', 'Tablet')}</div>
@@ -410,15 +411,15 @@ export function renderAnalyticsSection() {
       </div>
 
       <!-- 3. مركز تحسس الأخطاء واستهلاك الموارد الزائد (Anomaly Alert Center) -->
-      <div style="background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;box-shadow:var(--shadow-sm);">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:10px;">
+      <div class="analytics-panel">
+        <div class="analytics-panel-header">
           <div>
             <h3 style="margin:0;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px;">
               <span style="display:inline-flex;align-items:center;color:var(--teal);">${icon('shield', 16)}</span> ${choose('سجل تحسس الأخطاء واستهلاك الموارد الزائد لأجهزة المستخدمين', 'Device Resource Anomaly & Error Detection Log')}
             </h3>
             <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">${choose('يراقب استهلاك ذاكرة الـ Heap، تكرار الأخطاء، والضغط المفاجئ، ويرسل إشعارات فورية لمدير النظام.', 'Monitors heap memory, runtime errors, and burst requests, alerting admins automatically.')}</p>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn btn-xs btn-primary" data-action="goto-diagnostics" style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;">
               <span>${icon('settings', 13)}</span> ${choose('سجل تفاصيل أخطاء المستخدمين ←', 'User Incident Explorer ←')}
             </button>
@@ -428,11 +429,11 @@ export function renderAnalyticsSection() {
           </div>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:10px;">
+        <div class="analytics-anomalies-list">
           ${anomalies.length ? anomalies.map(a => `
-            <div style="display:flex;align-items:flex-start;gap:12px;padding:12px 14px;border-radius:10px;background:${a.status === 'active' ? 'rgba(239,68,68,0.06)' : 'var(--surface-soft)'};border:1px solid ${a.status === 'active' ? 'rgba(239,68,68,0.25)' : 'var(--line)'};">
-              <span style="margin-top:2px;display:inline-flex;align-items:center;color:${a.status === 'active' ? '#ef4444' : '#10b981'};">${a.status === 'active' ? icon('alert', 18) : icon('success', 18)}</span>
-              <div style="flex:1;">
+            <div class="analytics-anomaly-card ${a.status === 'active' ? 'is-active' : ''}">
+              <span style="margin-top:2px;display:inline-flex;align-items:center;color:${a.status === 'active' ? '#ef4444' : '#10b981'};flex-shrink:0;">${a.status === 'active' ? icon('alert', 18) : icon('success', 18)}</span>
+              <div style="flex:1;min-width:0;">
                 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
                   <strong style="font-size:13px;color:${a.status === 'active' ? 'var(--red)' : 'var(--ink)'};">${esc(choose(a.titleAr || '', a.titleEn || ''))}</strong>
                   <div style="display:flex;align-items:center;gap:6px;">

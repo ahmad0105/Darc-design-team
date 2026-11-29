@@ -198,6 +198,7 @@ export async function api(path, options = {}) {
     const err = new Error(errorMessage);
     err.status = response.status;
     err.code = payload.code || `HTTP_${response.status}`;
+    err.retryAfter = payload.retryAfter || (response.headers.get('Retry-After') ? parseInt(response.headers.get('Retry-After'), 10) : null);
     err.rawResponse = text;
     throw err;
   }

@@ -26,9 +26,16 @@ const _uploadTracker = new Map();
 // ip -> { count: number, resetAt: number }
 const _forgotPwTracker = new Map();
 
-// email -> { count: number, resetAt: number } (Selective Challenge Escalation)
+// email -> { count: number, resetAt: number } (Selective Progressive Challenge Escalation)
 const ACCOUNT_FALLBACK_MAX = 3;
-const ACCOUNT_FALLBACK_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const ACCOUNT_FALLBACK_WINDOW_MS = 15 * 60 * 1000;
+export const ACCOUNT_FALLBACK_BACKOFF_LADDER_MS = [
+  30 * 1000,        // 30 seconds (نصف دقيقة)
+  60 * 1000,        // 1 minute (دقيقة واحدة)
+  2 * 60 * 1000,    // 2 minutes (دقيقتان)
+  5 * 60 * 1000,    // 5 minutes (5 دقائق)
+  15 * 60 * 1000    // 15 minutes max (الحد الأقصى 15 دقيقة)
+];
 const _accountFallbackFailures = new Map();
 
 const MAX_MAP_SIZE = 5000;
@@ -65,8 +72,9 @@ function maybeCleanup() {
   for (const [key, item] of _forgotPwTracker.entries()) {
     if (now > item.resetAt) _forgotPwTracker.delete(key);
   }
+  const maxLadderMs = ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[ACCOUNT_FALLBACK_BACKOFF_LADDER_MS.length - 1];
   for (const [email, item] of _accountFallbackFailures.entries()) {
-    if (now > item.resetAt) _accountFallbackFailures.delete(email);
+    if (now > item.resetAt + maxLadderMs) _accountFallbackFailures.delete(email);
   }
 }
 
@@ -238,25 +246,57 @@ export function isTurnstileMandatoryForAccount(rawEmail) {
   const email = String(rawEmail).trim().toLowerCase();
   const now = Date.now();
   const entry = _accountFallbackFailures.get(email);
-  if (entry && now < entry.resetAt && entry.count >= ACCOUNT_FALLBACK_MAX) {
+  if (entry && entry.count >= ACCOUNT_FALLBACK_MAX && now < entry.resetAt) {
     return true;
   }
   return false;
 }
 
 /**
+ * Returns remaining seconds of the progressive cooldown for an account.
+ */
+export function getAccountAuthLockRemainingSeconds(rawEmail) {
+  if (!rawEmail) return 0;
+  const email = String(rawEmail).trim().toLowerCase();
+  const now = Date.now();
+  const entry = _accountFallbackFailures.get(email);
+  if (entry && entry.count >= ACCOUNT_FALLBACK_MAX && now < entry.resetAt) {
+    return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+  }
+  return 0;
+}
+
+/**
  * Record a failed authentication attempt for an account under fallback/no-turnstile mode.
+ * Employs progressive ladder: 30s -> 60s -> 120s -> 300s -> 900s (15 min).
  */
 export function recordAccountAuthFailure(rawEmail, isFallback = false) {
   if (!rawEmail || !isFallback) return;
   const email = String(rawEmail).trim().toLowerCase();
   const now = Date.now();
-  const entry = _accountFallbackFailures.get(email);
+  const maxLadderMs = ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[ACCOUNT_FALLBACK_BACKOFF_LADDER_MS.length - 1];
+  let entry = _accountFallbackFailures.get(email);
 
-  if (!entry || now > entry.resetAt) {
-    safeSetMap(_accountFallbackFailures, email, { count: 1, resetAt: now + ACCOUNT_FALLBACK_WINDOW_MS });
+  if (!entry) {
+    entry = { count: 1, resetAt: now + ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[0] };
+    safeSetMap(_accountFallbackFailures, email, entry);
   } else {
-    entry.count += 1;
+    // If the window has expired beyond cooldown + max cooldown grace period, start over
+    if (now > entry.resetAt + maxLadderMs) {
+      entry.count = 1;
+      entry.resetAt = now + ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[0];
+    } else {
+      entry.count += 1;
+    }
+
+    if (entry.count >= ACCOUNT_FALLBACK_MAX) {
+      const ladderIndex = Math.min(
+        entry.count - ACCOUNT_FALLBACK_MAX,
+        ACCOUNT_FALLBACK_BACKOFF_LADDER_MS.length - 1
+      );
+      const cooldownMs = ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[ladderIndex];
+      entry.resetAt = now + cooldownMs;
+    }
   }
 }
 

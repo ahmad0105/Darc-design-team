@@ -30,7 +30,7 @@ import { processDueReminders } from './features/reminders/reminders.service.js';
 // Core Security, Error Resilience & Performance
 import { createErrorHandler } from './core/errors.js';
 import { securityHeadersMiddleware, csrfGuardMiddleware, correlationIdMiddleware, payloadLimitMiddleware, edgeSentryMiddleware, computeClientFingerprint, computeDeviceFingerprint } from './core/security.js';
-import { authRateLimiter, forgotPasswordRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter, isTurnstileMandatoryForAccount, recordAccountAuthFailure, clearAccountAuthFailure } from './core/rate-limit.js';
+import { authRateLimiter, forgotPasswordRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter, isTurnstileMandatoryForAccount, getAccountAuthLockRemainingSeconds, recordAccountAuthFailure, clearAccountAuthFailure } from './core/rate-limit.js';
 import { getDB } from './core/db.js';
 import { getUserTokenRecord, invalidateBootstrapCache } from './core/cache.js';
 import { 
@@ -199,10 +199,12 @@ app.post('/api/auth/login', async (c) => {
       // If this account experienced repeated failures without Turnstile, mandate Turnstile challenge!
       if (isTurnstileMandatoryForAccount(cleanEmail)) {
         recordAuthFailure(ip);
+        const retryAfter = getAccountAuthLockRemainingSeconds(cleanEmail);
         return c.json({
           error: 'يلزم إتمام التحقق الأمني للمتابعة (أوقف مانع الإعلانات إن وُجد).',
-          code: 'TURNSTILE_CHALLENGE_REQUIRED'
-        }, 403);
+          code: 'TURNSTILE_CHALLENGE_REQUIRED',
+          retryAfter
+        }, 403, retryAfter > 0 ? { 'Retry-After': String(retryAfter) } : {});
       }
       console.warn('[Turnstile] Client in fallback mode; enforcing rate-limiter and credentials check for:', ip);
     }

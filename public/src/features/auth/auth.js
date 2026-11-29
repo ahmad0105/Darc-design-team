@@ -1,4 +1,4 @@
-export const AUTH_VERSION = '6.8.6';
+export const AUTH_VERSION = '6.8.7';
 import { state } from '../../core/state.js';
 import { api, invalidateBootstrapEtag } from '../../core/api.js';
 import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator } from '../../core/utils.js';
@@ -597,6 +597,11 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
           'يلزم إتمام التحقق الأمني للمتابعة (أوقف مانع الإعلانات إن وُجد).',
           'Security check required to proceed (disable ad-blocker if active).'
         );
+        const retrySec = Number(error.retryAfter) || 30;
+        const newBtn = document.querySelector('#login-form button[type="submit"]');
+        if (newBtn && retrySec > 0) {
+          startRateLimitCountdown(newBtn, retrySec);
+        }
       } else if (error.message && (error.message.includes('Turnstile') || error.message.includes('التحقق الأمني'))) {
         friendlyMessage = choose(
           'فشل التحقق الأمني التلقائي (Cloudflare Turnstile). يرجى تحديث الصفحة والمحاولة مجدداً.',
