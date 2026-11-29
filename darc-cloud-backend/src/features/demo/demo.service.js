@@ -414,6 +414,7 @@ export function updateDemoCompany(updates = {}) {
   if (updates.nameEn) _demoStore.company.nameEn = updates.nameEn;
   if (updates.logoUrl !== undefined) _demoStore.company.logoUrl = updates.logoUrl;
   _demoStore.company.updatedAt = new Date().toISOString();
+  bumpDemoVersion();
   return _demoStore.company;
 }
 
@@ -425,6 +426,7 @@ export function updateDemoSelfProfile(updates = {}) {
   if (updates.jobTitleAr) _demoStore.user.jobTitleAr = updates.jobTitleAr;
   if (updates.jobTitleEn) _demoStore.user.jobTitleEn = updates.jobTitleEn;
   if (updates.phone) _demoStore.user.phone = updates.phone;
+  bumpDemoVersion();
   return _demoStore.user;
 }
 

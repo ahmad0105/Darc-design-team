@@ -1227,6 +1227,13 @@ export function initRealtimeConnection() {
       window.showToast(msg, true);
     }
   });
+
+  // 7. Demo Sandbox 15-Minute Auto-Reset Watchdog
+  setInterval(() => {
+    if (isDemoSession()) {
+      triggerImmediateSync('demo_periodic_sync', true);
+    }
+  }, 60000);
 }
 
 /**
