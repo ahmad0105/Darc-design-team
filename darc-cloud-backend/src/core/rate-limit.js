@@ -27,7 +27,7 @@ const _uploadTracker = new Map();
 const _forgotPwTracker = new Map();
 
 // email -> { count: number, resetAt: number } (Selective Progressive Challenge Escalation)
-const ACCOUNT_FALLBACK_MAX = 3;
+const ACCOUNT_FALLBACK_MAX = 10;
 export const ACCOUNT_FALLBACK_WINDOW_MS = 15 * 60 * 1000;
 export const ACCOUNT_FALLBACK_BACKOFF_LADDER_MS = [
   30 * 1000,        // 30 seconds (نصف دقيقة)
