@@ -1,4 +1,4 @@
-import { choose, esc, icon, formatDateTime } from '../../core/utils.js';
+import { choose, esc, icon, formatDateTime, statusDot } from '../../core/utils.js';
 import { showToast, modalShell } from '../../shared/ui.js';
 import { recordBreadcrumb } from '../../core/telemetry.js';
 import { isDemoSession } from '../../core/realtime.js';
@@ -17,10 +17,15 @@ let _holdProgress = 0;
 let _recentRuns = [];
 let _pollingInterval = null;
 
+function formatVaultDate(value) {
+  const dt = formatDateTime(value, { includeSeconds: false });
+  if (!dt || dt.date === '—') return { date: '—', time: '', full: '—' };
+  return dt;
+}
+
 export async function fetchVaultData(force = false) {
   const result = await fetchVaultBackups(force);
   if (result.data) {
-    // Also fetch recent workflow runs
     fetchVaultWorkflowRuns().then(runs => {
       _recentRuns = runs.slice(0, VAULT_CONFIG.MAX_RUNS_DISPLAY);
       const runsContainer = document.getElementById('vault-runs-ledger');
@@ -55,31 +60,32 @@ export function renderVaultSection() {
   }
 
   return `
-    <div class="settings-vault-wrap" id="vault-content-area">
+    <section class="setting-section settings-vault-wrap" id="vault-content-area">
       ${renderVaultInner(isDemo, cachedVault, null, isLoading)}
-    </div>
+    </section>
   `;
 }
 
 function renderRunsTable(runs) {
   if (!runs || runs.length === 0) {
     return `
-      <div style="padding:2rem 1rem; text-align:center; color:var(--text-muted); font-size:0.85rem;">
-        ${choose('لا توجد عمليات سحابية مسجلة مؤخراً.', 'No recent cloud workflow executions found.')}
+      <div class="vault-empty-state">
+        ${icon('clock', 18)}
+        <span>${choose('لا توجد عمليات مسجلة مؤخراً.', 'No recent workflow executions recorded.')}</span>
       </div>
     `;
   }
 
   return `
-    <div style="overflow-x:auto;">
-      <table class="table" style="width:100%; margin:0; border-collapse:collapse; font-size:0.85rem;">
+    <div class="vault-table-wrap">
+      <table class="vault-table">
         <thead>
-          <tr style="background:rgba(0,0,0,0.02); border-bottom:1px solid var(--border-color); text-align:start;">
-            <th style="padding:0.75rem 1.25rem; font-weight:600; color:var(--text-muted);">${choose('مسار التشغيل', 'Workflow')}</th>
-            <th style="padding:0.75rem 1.25rem; font-weight:600; color:var(--text-muted);">${choose('الحالة', 'Status')}</th>
-            <th style="padding:0.75rem 1.25rem; font-weight:600; color:var(--text-muted);">${choose('طريقة الإطلاق', 'Trigger')}</th>
-            <th style="padding:0.75rem 1.25rem; font-weight:600; color:var(--text-muted);">${choose('التوقيت', 'Timestamp')}</th>
-            <th style="padding:0.75rem 1.25rem; font-weight:600; color:var(--text-muted); text-align:end;">${choose('التفاصيل', 'Log')}</th>
+          <tr>
+            <th>${choose('العملية', 'Operation')}</th>
+            <th>${choose('الحالة', 'Status')}</th>
+            <th>${choose('طريقة التشغيل', 'Trigger')}</th>
+            <th>${choose('التوقيت', 'Timestamp')}</th>
+            <th class="text-end">${choose('السجل', 'Details')}</th>
           </tr>
         </thead>
         <tbody>
@@ -87,49 +93,55 @@ function renderRunsTable(runs) {
             const isSuccess = r.conclusion === 'success';
             const isFailed = r.conclusion === 'failure';
             const isRunning = r.status === 'in_progress' || r.status === 'queued';
+            const dt = formatVaultDate(r.createdAt);
 
             let badgeHtml = '';
             if (isRunning) {
               badgeHtml = `
-                <span style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.75rem; padding:0.2rem 0.6rem; border-radius:1rem; background:rgba(217,119,6,0.12); color:#d97706; font-weight:600;">
-                  <span style="width:6px; height:6px; border-radius:50%; background:#d97706; animation:pulse 1.5s infinite;"></span>
-                  ${choose('قيد التنفيذ...', 'In Progress...')}
+                <span class="status-badge progress">
+                  ${statusDot('warning')} ${choose('قيد التنفيذ', 'In Progress')}
                 </span>
               `;
             } else if (isSuccess) {
               badgeHtml = `
-                <span style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.75rem; padding:0.2rem 0.6rem; border-radius:1rem; background:rgba(16,185,129,0.12); color:#10b981; font-weight:600;">
-                  ${icon('check', 'width:12px; height:12px;')} ${choose('ناجح 100%', 'Success')}
+                <span class="status-badge done">
+                  ${icon('check', 11)} ${choose('مكتمل', 'Completed')}
                 </span>
               `;
             } else if (isFailed) {
               badgeHtml = `
-                <span style="display:inline-flex; align-items:center; gap:0.35rem; font-size:0.75rem; padding:0.2rem 0.6rem; border-radius:1rem; background:rgba(239,68,68,0.12); color:#ef4444; font-weight:600;">
-                  ${icon('alert-triangle', 'width:12px; height:12px;')} ${choose('تعثر التنفيذ', 'Failed')}
+                <span class="status-badge blocked">
+                  ${icon('alert', 11)} ${choose('تعثر', 'Failed')}
                 </span>
               `;
             } else {
-              badgeHtml = `<span style="font-size:0.75rem; color:var(--text-muted);">${esc(r.status || 'unknown')}</span>`;
+              badgeHtml = `<span class="status-badge">${esc(r.status || '—')}</span>`;
             }
 
             return `
-              <tr style="border-bottom:1px solid var(--border-color);">
-                <td style="padding:0.75rem 1.25rem; font-weight:600; color:var(--text-main);">
-                  <div style="display:flex; align-items:center; gap:0.4rem;">
-                    ${icon('terminal', 'width:14px; height:14px; color:var(--text-muted);')}
-                    <span>${esc(r.name)}</span>
+              <tr>
+                <td data-label="${choose('العملية', 'Operation')}">
+                  <div class="vault-file-cell">
+                    <span class="vault-file-icon">${icon('archive', 14)}</span>
+                    <span class="vault-run-name">${esc(r.name)}</span>
                   </div>
                 </td>
-                <td style="padding:0.75rem 1.25rem;">${badgeHtml}</td>
-                <td style="padding:0.75rem 1.25rem; color:var(--text-muted); font-size:0.8rem; font-family:monospace;">
-                  ${r.event === 'workflow_dispatch' ? choose('يدوي من اللوحة', 'Manual UI') : esc(r.event)}
+                <td data-label="${choose('الحالة', 'Status')}">${badgeHtml}</td>
+                <td data-label="${choose('طريقة التشغيل', 'Trigger')}">
+                  <span class="vault-mono-tag">
+                    ${r.event === 'workflow_dispatch' ? choose('تشغيل يدوي', 'Manual') : esc(r.event === 'schedule' ? choose('مجدول تلقائياً', 'Scheduled') : r.event)}
+                  </span>
                 </td>
-                <td style="padding:0.75rem 1.25rem; color:var(--text-muted); font-size:0.8rem;">
-                  ${formatDateTime(r.createdAt)}
+                <td data-label="${choose('التوقيت', 'Timestamp')}">
+                  <div class="vault-date-cell">
+                    <span>${esc(dt.date)}</span>
+                    ${dt.time ? `<span class="vault-time-sub">${esc(dt.time)}</span>` : ''}
+                  </div>
                 </td>
-                <td style="padding:0.75rem 1.25rem; text-align:end;">
-                  <a href="${esc(r.htmlUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary" style="font-size:0.75rem; text-decoration:none; padding:0.25rem 0.6rem;">
-                    ${choose('GitHub ↗', 'GitHub ↗')}
+                <td data-label="${choose('السجل', 'Details')}" class="text-end">
+                  <a href="${esc(r.htmlUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-soft vault-ext-link">
+                    <span>GitHub</span>
+                    ${icon('external', 11)}
                   </a>
                 </td>
               </tr>
@@ -144,19 +156,13 @@ function renderRunsTable(runs) {
 function renderVaultInner(isDemo, data, error = null, isLoading = false) {
   if (!data && error) {
     return `
-      <div class="vault-error-state card" style="text-align:center; padding:3.5rem 1.5rem; border:1px solid rgba(239, 68, 68, 0.3); background:rgba(239, 68, 68, 0.04); border-radius:1rem; margin-bottom:2rem;">
-        <div style="color:#ef4444; margin-bottom:1rem;">
-          ${icon('alert-triangle', 'width:36px; height:36px;')}
-        </div>
-        <h3 style="font-weight:700; color:var(--text-main); margin-bottom:0.5rem;">
-          ${choose('تعذر تحميل سجل النسخ الاحتياطية من Google Drive', 'Failed to Load Backups Ledger from Google Drive')}
-        </h3>
-        <p style="color:var(--text-muted); font-size:0.9rem; max-width:540px; margin:0 auto 1.5rem auto;">
-          ${esc(error)}
-        </p>
-        <button id="btn-retry-vault-fetch" class="btn btn-primary" style="display:inline-flex; align-items:center; gap:0.5rem; background:#059669; border-color:#059669; font-size:0.9rem;">
-          ${icon('refresh', 'width:15px; height:15px;')}
-          <span>${choose('إعادة المحاولة الآن', 'Retry Now')}</span>
+      <div class="vault-state-box is-error">
+        <div class="vault-state-icon">${icon('alert', 24)}</div>
+        <h3>${choose('تعذر تحميل سجل النسخ الاحتياطية', 'Unable to load backup archives')}</h3>
+        <p>${esc(error)}</p>
+        <button type="button" id="btn-retry-vault-fetch" class="btn btn-sm btn-primary">
+          ${icon('refresh', 13)}
+          <span>${choose('إعادة المحاولة', 'Try Again')}</span>
         </button>
       </div>
     `;
@@ -164,14 +170,10 @@ function renderVaultInner(isDemo, data, error = null, isLoading = false) {
 
   if (!data || isLoading) {
     return `
-      <div class="vault-loading-state" style="text-align:center; padding:4rem 1rem;">
-        <div class="loading-spinner" style="margin: 0 auto 1.5rem auto;"></div>
-        <h3 style="font-weight:600; color:var(--text-main); margin-bottom:0.5rem;">
-          ${choose('جاري فحص خزنة Google Drive 5TB ومطابقة النسخ المشفرة...', 'Scanning Google Drive 5TB Vault & Verifying Checksums...')}
-        </h3>
-        <p style="color:var(--text-muted); font-size:0.9rem;">
-          ${choose('يتم الاتصال عبر مصادقة Google OAuth2 المشفرة', 'Connecting via secure Google OAuth2 handshake')}
-        </p>
+      <div class="vault-state-box">
+        <div class="vault-state-icon">${icon('refresh', 22)}</div>
+        <h3>${choose('جاري تحميل سجل النسخ الاحتياطية...', 'Loading backup archives...')}</h3>
+        <p>${choose('يتم التحقق من الملفات المشفرة في Google Drive.', 'Checking encrypted snapshots in Google Drive.')}</p>
       </div>
     `;
   }
@@ -179,189 +181,170 @@ function renderVaultInner(isDemo, data, error = null, isLoading = false) {
   const total = data?.total || 0;
   const latest = data?.latestBackup;
   const backups = data?.backups || [];
+  const latestDt = latest ? formatVaultDate(latest.createdAt) : null;
 
   return `
-    <!-- Top Hero Banner: Karim Al-Hakim Serenity & High Resilience -->
-    <div class="vault-hero-card" style="
-      background: linear-gradient(135deg, rgba(16, 24, 39, 0.95), rgba(15, 23, 42, 0.98));
-      border: 1px solid rgba(16, 185, 129, 0.25);
-      border-radius: 1rem;
-      padding: 1.75rem 2rem;
-      margin-bottom: 2rem;
-      box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-      position: relative;
-      overflow: hidden;
-    ">
-      <div style="position:absolute; top:-40px; right:-40px; width:180px; height:180px; background:radial-gradient(circle, rgba(16,185,129,0.15) 0%, transparent 70%); pointer-events:none;"></div>
-      
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:1.25rem;">
-        <div>
-          <div style="display:flex; align-items:center; gap:0.75rem; margin-bottom:0.75rem;">
-            <span style="
-              display:inline-flex; align-items:center; gap:0.5rem;
-              background:rgba(16, 185, 129, 0.12); color:#10b981;
-              padding:0.35rem 0.85rem; border-radius:2rem; font-size:0.8rem; font-weight:700;
-              border: 1px solid rgba(16, 185, 129, 0.3);
-            ">
-              <span style="width:8px; height:8px; border-radius:50%; background:#10b981; box-shadow:0 0 10px #10b981; animation:pulse 2s infinite;"></span>
-              ${choose('نظام الحصانة السحابية نشط 100%', 'Air-Gapped Cloud Vault Active')}
-            </span>
-            <span style="color:var(--text-muted); font-size:0.85rem;">
-              ${choose('حساب Google Drive 5TB + أرشيف GitHub السحابي', 'Google Drive 5TB + GitHub Azure Cloud')}
-            </span>
+    ${isDemo ? `
+      <div class="analytics-banner">
+        <span style="color:var(--teal);display:flex;align-items:center;flex-shrink:0;">${icon('shield', 20)}</span>
+        <div style="flex:1;min-width:0;">
+          <div style="font-weight:800;color:var(--teal);margin-bottom:2px;">
+            ${choose('بيئة العرض التجريبية — سجل نسخ احتياطية توضيحي', 'Demo Showcase — Simulated Backup Archives')}
           </div>
-
-          <h2 style="font-size:1.45rem; font-weight:700; color:#f8fafc; margin:0 0 0.5rem 0; letter-spacing:-0.02em;">
-            ${choose('مركز النسخ الاحتياطي والتعافي من الكوارث (DARC Vault)', 'Disaster Recovery & Enterprise Vault')}
-          </h2>
-          <p style="color:#94a3b8; font-size:0.92rem; max-width:680px; line-height:1.6; margin:0;">
-            ${choose(
-              'النسخ تُسحب ذرياً، تُشفر محلياً بـ AES-256 عسكري قبل خروجها للإنترنت، وتُحفظ مستقلاً في سحابتين منفصلتين لحماية بيانات المشاريع من أي كارثة أو عطل سحابي.',
-              'Database is dumped atomically, encrypted client-side with AES-256 before transit, and preserved across two independent cloud providers with 30-day rolling retention.'
-            )}
-          </p>
+          <div style="color:var(--muted);font-size:11px;line-height:1.4;">
+            ${choose('ملفات الأرشيف وسجلات الاستعادة المعروضة هنا هي نماذج محاكاة لبيئة العرض ومفصولة عن خزنة الإنتاج الفعلية.', 'The backup archives and workflow runs displayed here are isolated showcase examples.')}
+          </div>
         </div>
+        <span class="badge" style="background:var(--teal);color:#fff;font-size:10px;font-weight:700;padding:4px 8px;border-radius:6px;white-space:nowrap;align-self:flex-start;">
+          ${choose('وضع العرض', 'Demo Mode')}
+        </span>
+      </div>
+    ` : ''}
 
-        <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-          <button id="btn-trigger-backup-now" class="btn btn-secondary" style="background:rgba(255,255,255,0.06); border-color:rgba(255,255,255,0.12); color:#e2e8f0;">
-            ${icon('upload', 'width:15px; height:15px;')}
-            <span>${choose('أخذ نسخة فورية الآن', 'Backup Now')}</span>
-          </button>
-          <button id="btn-refresh-vault" class="btn btn-secondary" style="background:rgba(255,255,255,0.06); border-color:rgba(255,255,255,0.12); color:#e2e8f0;">
-            ${icon('refresh', 'width:15px; height:15px;')}
-            <span>${choose('تحديث القائمة', 'Refresh Vault')}</span>
-          </button>
-          <button id="btn-open-restore-wizard" class="btn btn-primary" style="background:#059669; border-color:#059669; color:#fff; box-shadow:0 4px 14px rgba(5,150,105,0.4);">
-            ${icon('shield', 'width:15px; height:15px;')}
-            <span>${choose('معالج الاستعادة الآمن', 'Restore Wizard')}</span>
-          </button>
+    <div class="panel-head vault-hero-card">
+      <div class="vault-head-titles">
+        <div class="vault-title-row">
+          <h2>${choose('النسخ الاحتياطي واستعادة النظام', 'Backups & Disaster Recovery')}</h2>
+          <span class="status-badge done">
+            ${statusDot('active')} ${choose('التخزين السحابي متصل', 'Cloud Storage Connected')}
+          </span>
         </div>
+        <p>${choose('تُحفظ نسخ قاعدة البيانات يومياً بتشفير AES-256 في أرشيف Google Drive و GitHub مع إمكانية الفحص التجريبي أو الاستعادة المباشرة.', 'Database snapshots are encrypted daily with AES-256 and archived to Google Drive and GitHub with dry-run verification.')}</p>
+      </div>
+
+      <div class="vault-head-actions">
+        <button type="button" id="btn-trigger-backup-now" class="btn btn-sm btn-soft">
+          ${icon('upload', 13)}
+          <span>${choose('نسخة فورية', 'Backup Now')}</span>
+        </button>
+        <button type="button" id="btn-refresh-vault" class="btn btn-sm btn-soft">
+          ${icon('refresh', 13)}
+          <span>${choose('تحديث', 'Refresh')}</span>
+        </button>
+        <button type="button" id="btn-open-restore-wizard" class="btn btn-sm btn-primary">
+          ${icon('shield', 13)}
+          <span>${choose('معالج الاستعادة', 'Restore Wizard')}</span>
+        </button>
       </div>
     </div>
 
-    <!-- Metrics Bento Row -->
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:1rem; margin-bottom:2rem;">
-      <div class="card" style="padding:1.25rem 1.5rem; border-radius:0.75rem; border:1px solid var(--border-color);">
-        <span style="font-size:0.8rem; color:var(--text-muted); text-transform:uppercase; font-weight:600; letter-spacing:0.05em;">
-          ${choose('حالة أحدث نسخة مشفرة', 'Latest Encrypted Backup')}
-        </span>
-        <div style="font-size:1.15rem; font-weight:700; color:var(--text-main); margin-top:0.5rem; display:flex; align-items:center; gap:0.5rem;">
-          <span style="color:#10b981;">${icon('check', 'width:18px; height:18px;')}</span>
-          <span>${latest ? formatDateTime(latest.createdAt) : choose('لا توجد نسخ', 'None')}</span>
-        </div>
+    <div class="vault-metrics-grid">
+      <div class="vault-metric-card">
+        <span class="vault-metric-label">${choose('آخر نسخة محفوظة', 'Latest Snapshot')}</span>
+        <div class="vault-metric-value">${latestDt ? esc(latestDt.date) : choose('لا يوجد', 'None')}</div>
+        <span class="vault-metric-sub">${latestDt?.time ? esc(latestDt.time) : choose('بانتظار أول نسخة', 'No snapshots yet')}</span>
       </div>
 
-      <div class="card" style="padding:1.25rem 1.5rem; border-radius:0.75rem; border:1px solid var(--border-color);">
-        <span style="font-size:0.8rem; color:var(--text-muted); text-transform:uppercase; font-weight:600; letter-spacing:0.05em;">
-          ${choose('معيار التشفير المعتمد', 'Cipher Standard')}
-        </span>
-        <div style="font-size:1.05rem; font-weight:700; color:var(--text-main); margin-top:0.5rem; font-family:monospace;">
-          AES-256-CBC (PBKDF2 100k)
-        </div>
+      <div class="vault-metric-card">
+        <span class="vault-metric-label">${choose('النسخ المتوفرة', 'Saved Snapshots')}</span>
+        <div class="vault-metric-value is-teal">${total} ${choose('نسخ', 'Archives')}</div>
+        <span class="vault-metric-sub">${choose('حفظ دوري لمدة 30 يوماً', '30-day rolling retention')}</span>
       </div>
 
-      <div class="card" style="padding:1.25rem 1.5rem; border-radius:0.75rem; border:1px solid var(--border-color);">
-        <span style="font-size:0.8rem; color:var(--text-muted); text-transform:uppercase; font-weight:600; letter-spacing:0.05em;">
-          ${choose('إجمالي النسخ المتاحة (Drive 5TB)', 'Total Backups Available')}
-        </span>
-        <div style="font-size:1.5rem; font-weight:800; color:#10b981; margin-top:0.35rem;">
-          ${total} ${choose('نسخ موثقة', 'Archives')}
-        </div>
+      <div class="vault-metric-card">
+        <span class="vault-metric-label">${choose('حجم النسخة الأخيرة', 'Latest Archive Size')}</span>
+        <div class="vault-metric-value">${esc(latest?.sizeFormatted || '—')}</div>
+        <span class="vault-metric-sub">${choose('أرشيف مضغوط (Gzip)', 'Compressed SQL dump')}</span>
       </div>
 
-      <div class="card" style="padding:1.25rem 1.5rem; border-radius:0.75rem; border:1px solid var(--border-color);">
-        <span style="font-size:0.8rem; color:var(--text-muted); text-transform:uppercase; font-weight:600; letter-spacing:0.05em;">
-          ${choose('حجم أرشيف قاعدة البيانات الأحدث', 'Latest Archive Size')}
-        </span>
-        <div style="font-size:1.4rem; font-weight:800; color:var(--text-main); margin-top:0.5rem;">
-          ${latest?.sizeFormatted || '—'}
-        </div>
+      <div class="vault-metric-card">
+        <span class="vault-metric-label">${choose('التشفير والمصادقة', 'Encryption & Digest')}</span>
+        <div class="vault-metric-value is-mono">AES-256-CBC</div>
+        <span class="vault-metric-sub">PBKDF2 (100k) · SHA-256</span>
       </div>
     </div>
 
-    <!-- Backups Table Ledger -->
-    <div class="card" style="padding:0; overflow:hidden; border-radius:0.75rem; border:1px solid var(--border-color); margin-bottom:2rem;">
-      <div style="padding:1.25rem 1.5rem; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
-        <h3 style="font-size:1.05rem; font-weight:700; color:var(--text-main); margin:0;">
-          ${choose('سجل النسخ الاحتياطية المتاحة على Google Drive (5TB)', 'Available Backups Ledger (Google Drive 5TB)')}
-        </h3>
-        <span style="font-size:0.82rem; color:var(--text-muted);">
-          ${choose('فترة الاستبقاء: 30 يوماً متجددة', 'Retention Policy: 30-Day Rolling')}
-        </span>
+    <div class="vault-panel">
+      <div class="vault-panel-header">
+        <div>
+          <h3>
+            <span class="vault-panel-icon">${icon('archive', 15)}</span>
+            ${choose('سجل النسخ الاحتياطية (Google Drive)', 'Backup Snapshots (Google Drive)')}
+          </h3>
+          <p>${choose('قائمة النسخ المشفرة المتاحة للاستعادة أو التحقق.', 'Encrypted snapshots available for verification or point-in-time recovery.')}</p>
+        </div>
+        <span class="vault-retention-pill">${choose('استبقاء 30 يوماً', '30-Day Retention')}</span>
       </div>
 
       ${backups.length === 0 ? `
-        <div style="padding:3rem 1rem; text-align:center; color:var(--text-muted);">
-          <p>${choose('لم يتم العثور على نسخ احتياطية في مجلد Drive.', 'No encrypted backups found in Google Drive folder.')}</p>
+        <div class="vault-empty-state">
+          ${icon('folder', 18)}
+          <span>${choose('لا توجد نسخ احتياطية محفوظة في المجلد حالياً.', 'No encrypted backups found in Google Drive folder.')}</span>
         </div>
       ` : `
-        <div style="overflow-x:auto;">
-          <table class="table" style="width:100%; margin:0; border-collapse:collapse; font-size:0.9rem;">
+        <div class="vault-table-wrap">
+          <table class="vault-table">
             <thead>
-              <tr style="background:rgba(0,0,0,0.03); border-bottom:1px solid var(--border-color); text-align:start;">
-                <th style="padding:0.9rem 1.25rem; font-weight:600; color:var(--text-muted);">${choose('اسم الملف المشفر', 'Encrypted Filename')}</th>
-                <th style="padding:0.9rem 1.25rem; font-weight:600; color:var(--text-muted);">${choose('تاريخ الحفظ', 'Timestamp')}</th>
-                <th style="padding:0.9rem 1.25rem; font-weight:600; color:var(--text-muted);">${choose('الحجم', 'Size')}</th>
-                <th style="padding:0.9rem 1.25rem; font-weight:600; color:var(--text-muted);">${choose('بصمة SHA-256', 'Integrity')}</th>
-                <th style="padding:0.9rem 1.25rem; font-weight:600; color:var(--text-muted); text-align:end;">${choose('الإجراءات', 'Actions')}</th>
+              <tr>
+                <th>${choose('اسم ملف الأرشيف', 'Archive Filename')}</th>
+                <th>${choose('تاريخ الإنشاء', 'Created At')}</th>
+                <th>${choose('الحجم', 'Size')}</th>
+                <th>${choose('التحقق', 'Integrity')}</th>
+                <th class="text-end">${choose('الإجراءات', 'Actions')}</th>
               </tr>
             </thead>
             <tbody>
-              ${backups.map(b => `
-                <tr style="border-bottom:1px solid var(--border-color); transition:background 0.15s ease;">
-                  <td style="padding:1rem 1.25rem; font-weight:600; color:var(--text-main);">
-                    <div style="display:flex; align-items:center; gap:0.5rem;">
-                      <span style="color:#10b981;">${icon('lock', 'width:16px; height:16px;')}</span>
-                      <code style="font-family:monospace; font-size:0.85rem; color:var(--text-main);">${esc(b.filename)}</code>
-                    </div>
-                  </td>
-                  <td style="padding:1rem 1.25rem; color:var(--text-muted);">${formatDateTime(b.createdAt)}</td>
-                  <td style="padding:1rem 1.25rem; color:var(--text-main); font-weight:600;">${b.sizeFormatted}</td>
-                  <td style="padding:1rem 1.25rem;">
-                    <span style="
-                      display:inline-flex; align-items:center; gap:0.35rem;
-                      font-size:0.75rem; padding:0.2rem 0.6rem; border-radius:1rem;
-                      background:rgba(16,185,129,0.1); color:#10b981; font-weight:600;
-                    ">
-                      ${icon('check', 'width:12px; height:12px;')} ${choose('مطابقة وموثقة', 'Verified SHA-256')}
-                    </span>
-                  </td>
-                  <td style="padding:1rem 1.25rem; text-align:end;">
-                    <a href="https://drive.google.com/file/d/${esc(b.id)}/view" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary" style="font-size:0.8rem; margin-inline-end:0.4rem; text-decoration:none;">
-                      ${icon('download', 'width:13px; height:13px;')}
-                      <span>${choose('Drive', 'Drive')}</span>
-                    </a>
-                    <button class="btn btn-sm btn-secondary btn-copy-cli" data-filename="${esc(b.filename)}" style="font-size:0.8rem; margin-inline-end:0.4rem;">
-                      ${icon('copy', 'width:13px; height:13px;')}
-                      <span>${choose('أمر CLI', 'CLI Command')}</span>
-                    </button>
-                    <button class="btn btn-sm btn-primary btn-restore-target" data-filename="${esc(b.filename)}" style="background:#059669; border-color:#059669; font-size:0.8rem;">
-                      ${icon('shield', 'width:13px; height:13px;')}
-                      <span>${choose('استعادة', 'Restore')}</span>
-                    </button>
-                  </td>
-                </tr>
-              `).join('')}
+              ${backups.map(b => {
+                const dt = formatVaultDate(b.createdAt);
+                return `
+                  <tr>
+                    <td data-label="${choose('اسم ملف الأرشيف', 'Archive Filename')}">
+                      <div class="vault-file-cell">
+                        <span class="vault-file-icon is-verified">${icon('lock', 13)}</span>
+                        <code class="vault-filename">${esc(b.filename)}</code>
+                      </div>
+                    </td>
+                    <td data-label="${choose('تاريخ الإنشاء', 'Created At')}">
+                      <div class="vault-date-cell">
+                        <span>${esc(dt.date)}</span>
+                        ${dt.time ? `<span class="vault-time-sub">${esc(dt.time)}</span>` : ''}
+                      </div>
+                    </td>
+                    <td data-label="${choose('الحجم', 'Size')}">
+                      <span class="vault-size-cell">${esc(b.sizeFormatted || '—')}</span>
+                    </td>
+                    <td data-label="${choose('التحقق', 'Integrity')}">
+                      <span class="status-badge done">
+                        ${icon('check', 11)} ${choose('موثقة SHA-256', 'SHA-256 Verified')}
+                      </span>
+                    </td>
+                    <td data-label="${choose('الإجراءات', 'Actions')}" class="text-end">
+                      <div class="vault-row-actions">
+                        <a href="https://drive.google.com/file/d/${esc(b.id)}/view" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-soft" title="${choose('فتح في Google Drive', 'View in Google Drive')}">
+                          ${icon('download', 12)}
+                          <span>Drive</span>
+                        </a>
+                        <button type="button" class="btn btn-sm btn-soft btn-copy-cli" data-filename="${esc(b.filename)}" title="${choose('نسخ أمر فك التشفير عبر الطرفية', 'Copy OpenSSL CLI decryption command')}">
+                          ${icon('copy', 12)}
+                          <span>CLI</span>
+                        </button>
+                        <button type="button" class="btn btn-sm btn-primary btn-restore-target" data-filename="${esc(b.filename)}">
+                          ${icon('shield', 12)}
+                          <span>${choose('استعادة', 'Restore')}</span>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
             </tbody>
           </table>
         </div>
       `}
     </div>
 
-    <!-- Live Cloud Run & Automation Ledger -->
-    <div class="card" style="padding:0; overflow:hidden; border-radius:0.75rem; border:1px solid var(--border-color);">
-      <div style="padding:1.25rem 1.5rem; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+    <div class="vault-panel">
+      <div class="vault-panel-header">
         <div>
-          <h3 style="font-size:1.05rem; font-weight:700; color:var(--text-main); margin:0;">
-            ${choose('سجل العمليات الحية ومسارات الأتمتة (Cloud Run Ledger)', 'Live Automation & Cloud Run History')}
+          <h3>
+            <span class="vault-panel-icon">${icon('clock', 15)}</span>
+            ${choose('سجل مهام النسخ والاستعادة', 'Backup & Restore Run History')}
           </h3>
-          <span style="font-size:0.82rem; color:var(--text-muted);">
-            ${choose('مراقبة حالة مسارات GitHub Actions المباشرة للنسخ والتعافي', 'Live GitHub Actions Workflow Executions')}
-          </span>
+          <p>${choose('سجل التنفيذ الفعلي لمسارات GitHub Actions السحابية.', 'Execution log for automated and manual GitHub Actions workflows.')}</p>
         </div>
-        <button id="btn-refresh-runs" class="btn btn-sm btn-secondary" style="font-size:0.8rem;">
-          ${icon('refresh', 'width:13px; height:13px;')}
-          <span>${choose('تحديث السجل الحي', 'Refresh Runs')}</span>
+        <button type="button" id="btn-refresh-runs" class="btn btn-sm btn-soft">
+          ${icon('refresh', 12)}
+          <span>${choose('تحديث السجل', 'Refresh Log')}</span>
         </button>
       </div>
 
@@ -377,7 +360,7 @@ export function attachVaultEvents() {
   if (retryBtn) {
     retryBtn.onclick = async () => {
       retryBtn.disabled = true;
-      retryBtn.innerHTML = `${icon('refresh', 'width:15px; height:15px; animation:spin 1s linear infinite;')} <span>${choose('جاري الفحص...', 'Retrying...')}</span>`;
+      retryBtn.innerHTML = `${icon('refresh', 13)} <span>${choose('جاري التحميل...', 'Loading...')}</span>`;
       await fetchVaultData(true);
       const container = document.getElementById('vault-content-area');
       if (container) {
@@ -392,16 +375,16 @@ export function attachVaultEvents() {
   if (backupBtn) {
     backupBtn.onclick = async () => {
       backupBtn.disabled = true;
-      backupBtn.innerHTML = `${icon('refresh', 'width:15px; height:15px; animation:spin 1s linear infinite;')} <span>${choose('جاري الإطلاق...', 'Launching...')}</span>`;
+      backupBtn.innerHTML = `${icon('refresh', 13)} <span>${choose('جاري البدء...', 'Starting...')}</span>`;
       try {
         await apiTriggerBackup();
-        showToast(choose('تم إطلاق مسار النسخ الاحتياطي المشفر على GitHub بنجاح', 'Encrypted backup dispatched to GitHub successfully'));
+        showToast(choose('تم بدء مهمة النسخ الاحتياطي بنجاح', 'Backup workflow started successfully'));
         startWorkflowPolling();
       } catch (err) {
         showToast(err.message || 'Failed to dispatch backup', 'error');
       } finally {
         backupBtn.disabled = false;
-        backupBtn.innerHTML = `${icon('upload', 'width:15px; height:15px;')} <span>${choose('أخذ نسخة فورية الآن', 'Backup Now')}</span>`;
+        backupBtn.innerHTML = `${icon('upload', 13)} <span>${choose('نسخة فورية', 'Backup Now')}</span>`;
       }
     };
   }
@@ -410,7 +393,7 @@ export function attachVaultEvents() {
   if (refreshBtn) {
     refreshBtn.onclick = async () => {
       refreshBtn.disabled = true;
-      refreshBtn.innerHTML = `${icon('refresh', 'width:16px; height:16px; animation:spin 1s linear infinite;')} <span>${choose('جاري الفحص...', 'Scanning...')}</span>`;
+      refreshBtn.innerHTML = `${icon('refresh', 13)} <span>${choose('جاري التحديث...', 'Refreshing...')}</span>`;
       await fetchVaultData(true);
       const container = document.getElementById('vault-content-area');
       if (container) {
@@ -422,7 +405,7 @@ export function attachVaultEvents() {
       if (state.vaultError) {
         showToast(state.vaultError, 'error');
       } else {
-        showToast(choose('تم تحديث قائمة النسخ من Google Drive بنجاح', 'Vault list refreshed successfully'));
+        showToast(choose('تم تحديث قائمة النسخ الاحتياطية', 'Backup list updated'));
       }
     };
   }
@@ -438,7 +421,7 @@ export function attachVaultEvents() {
         runsContainer.innerHTML = renderRunsTable(_recentRuns);
       }
       refreshRunsBtn.disabled = false;
-      showToast(choose('تم تحديث سجل العمليات الحية', 'Live run history updated'));
+      showToast(choose('تم تحديث سجل المهام', 'Execution history updated'));
     };
   }
 
@@ -460,7 +443,7 @@ export function attachVaultEvents() {
       const cmd = `openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass pass:"$BACKUP_ENCRYPTION_KEY" -in "${filename}" | gunzip | psql "$SUPABASE_DB_URL"`;
       const copied = await copyToClipboardSafe(cmd);
       if (copied) {
-        showToast(choose('تم نسخ أمر فك التشفير والاستعادة إلى الحافظة', 'Decryption & restore command copied to clipboard'));
+        showToast(choose('تم نسخ أمر فك التشفير إلى الحافظة', 'Decryption command copied to clipboard'));
       } else {
         showToast(choose('تعذر النسخ التلقائي، يرجى النسخ يدوياً', 'Could not auto-copy, please copy manually'), 'error');
       }
@@ -484,7 +467,6 @@ function startWorkflowPolling() {
     if (!anyRunning || pollCount > 15) {
       clearInterval(_pollingInterval);
       _pollingInterval = null;
-      // Refresh backups ledger once run completes
       fetchVaultBackups(true).then(() => {
         const container = document.getElementById('vault-content-area');
         if (container) {
@@ -497,92 +479,59 @@ function startWorkflowPolling() {
   }, VAULT_CONFIG.POLL_INTERVAL_MS);
 }
 
-/**
- * Karim Al-Hakim 3.5s Radial Hold Disaster Recovery Modal
- */
 export function openRestoreWizardModal(targetFilename = 'latest') {
   recordBreadcrumb('vault', 'Opened disaster recovery wizard modal', { targetFilename });
 
   const modalHtml = `
-    <div class="restore-wizard-dialog" style="max-width:540px; margin:0 auto; padding:1.5rem 0;">
-      <div style="text-align:center; margin-bottom:1.5rem;">
-        <div style="width:56px; height:56px; border-radius:50%; background:rgba(217,119,6,0.12); color:#d97706; display:inline-flex; align-items:center; justify-content:center; margin-bottom:1rem;">
-          ${icon('alert-triangle', 'width:28px; height:28px;')}
+    <div class="restore-wizard-dialog">
+      <div class="vault-target-bar">
+        <span class="vault-target-label">${choose('الأرشيف المحدد:', 'Selected Archive:')}</span>
+        <code class="vault-target-code">${esc(targetFilename)}</code>
+      </div>
+
+      <div class="vault-mode-group">
+        <label class="vault-mode-option">
+          <input type="radio" name="restore-mode" id="mode-dryrun" value="dryrun" checked />
+          <div class="vault-mode-copy">
+            <strong>
+              <span style="color:var(--teal);display:inline-flex;">${icon('check', 14)}</span>
+              <span>${choose('فحص تجريبي للأرشيف (Dry-Run)', 'Dry-Run Verification')}</span>
+            </strong>
+            <p>${choose('تنزيل النسخة والتحقق من بصمة SHA-256 وفك تشفيرها للتأكد من سلامة الملف دون المساس بقاعدة البيانات الحالية.', 'Downloads the archive, verifies its SHA-256 digest, and tests decryption without modifying production data.')}</p>
+          </div>
+        </label>
+
+        <label class="vault-mode-option is-danger">
+          <input type="radio" name="restore-mode" id="mode-real" value="real" />
+          <div class="vault-mode-copy">
+            <strong>
+              <span style="color:var(--red);display:inline-flex;">${icon('alert', 14)}</span>
+              <span>${choose('استعادة فعلية لقاعدة البيانات (Live Restore)', 'Live Database Restore')}</span>
+            </strong>
+            <p>${choose('أخذ نسخة احتياطية استباقية أولاً، ثم استبدال البيانات الحالية بالنسخة المحددة داخل معاملة واحدة.', 'Creates a pre-restore safety snapshot, suspends triggers, and restores the database atomically.')}</p>
+          </div>
+        </label>
+      </div>
+
+      <div id="real-confirm-box" class="vault-confirm-box" style="display:none;">
+        <div class="field">
+          <label for="input-confirm-phrase">${choose('اكتب عبارة التأكيد للمتابعة:', 'Type confirmation phrase to proceed:')}</label>
+          <input type="text" id="input-confirm-phrase" dir="ltr" placeholder="RESTORE_PRODUCTION_DATABASE" autocomplete="off" />
         </div>
-        <h3 style="font-size:1.3rem; font-weight:700; color:var(--text-main); margin:0 0 0.5rem 0;">
-          ${choose('معالج استعادة قاعدة البيانات (Disaster Recovery)', 'Database Disaster Recovery Wizard')}
-        </h3>
-        <p style="color:var(--text-muted); font-size:0.9rem; line-height:1.5; margin:0;">
-          ${choose('النسخة المستهدفة:', 'Target Backup Archive:')}
-          <strong style="color:#10b981; font-family:monospace;">${esc(targetFilename)}</strong>
-        </p>
       </div>
 
-      <!-- Mode Selector: Dry Run vs Real Restore -->
-      <div style="background:var(--surface); border:1px solid var(--border-color); border-radius:0.75rem; padding:1.25rem; margin-bottom:1.5rem;">
-        <label style="display:flex; align-items:flex-start; gap:0.75rem; cursor:pointer; margin-bottom:1rem;">
-          <input type="radio" name="restore-mode" id="mode-dryrun" value="dryrun" checked style="margin-top:0.25rem;">
-          <div>
-            <strong style="display:flex; align-items:center; gap:0.4rem; color:var(--text-main); font-size:0.95rem;">
-              <span style="color:#10b981;">${icon('check', 'width:16px; height:16px;')}</span>
-              <span>${choose('محاكاة تجريبية آمنة (Dry-Run Rehearsal)', 'Safe Dry-Run Rehearsal')}</span>
-            </strong>
-            <p style="color:var(--text-muted); font-size:0.83rem; margin:0.25rem 0 0 0; line-height:1.4;">
-              ${choose(
-                'يقوم السيرفر بتنزيل النسخة، التحقق من بصمة SHA-256، وفك تشفيرها للتأكد من سلامتها دون أي مساس ببيانات الإنتاج الحية.',
-                'Downloads archive, validates SHA-256 checksum & decrypts without touching production database.'
-              )}
-            </p>
-          </div>
-        </label>
-
-        <label style="display:flex; align-items:flex-start; gap:0.75rem; cursor:pointer; margin:0;">
-          <input type="radio" name="restore-mode" id="mode-real" value="real" style="margin-top:0.25rem;">
-          <div>
-            <strong style="display:flex; align-items:center; gap:0.4rem; color:#ef4444; font-size:0.95rem;">
-              <span style="color:#ef4444;">${icon('alert-triangle', 'width:16px; height:16px;')}</span>
-              <span>${choose('استعادة حقيقية كاملة (Live Production Restore)', 'Live Production Restore')}</span>
-            </strong>
-            <p style="color:var(--text-muted); font-size:0.83rem; margin:0.25rem 0 0 0; line-height:1.4;">
-              ${choose(
-                'يؤخذ باك أب استباقي فوري، ثم يتم حقن النسخة المستهدفة داخل معاملة ذرية مع تجميد التريغرز لمنع تكرار الإشعارات والرسائل.',
-                'Takes pre-restore safety snapshot, disables triggers & injects SQL atomically.'
-              )}
-            </p>
-          </div>
-        </label>
-      </div>
-
-      <!-- Live Restore Confirmation Box -->
-      <div id="real-confirm-box" style="display:none; background:rgba(239,68,68,0.06); border:1px solid rgba(239,68,68,0.3); border-radius:0.75rem; padding:1.25rem; margin-bottom:1.5rem;">
-        <label style="font-size:0.85rem; font-weight:700; color:#ef4444; display:block; margin-bottom:0.5rem;">
-          ${choose('اكتب عبارة الأمان لتأكيد الاستعادة الحية:', 'Type confirmation phrase to proceed:')}
-        </label>
-        <input type="text" id="input-confirm-phrase" class="form-control" placeholder="RESTORE_PRODUCTION_DATABASE" style="font-family:monospace; letter-spacing:0.05em;">
-      </div>
-
-      <!-- Karim Al-Hakim 3.5s Radial Hold Safety Trigger -->
-      <div style="text-align:center; padding:1rem 0;">
-        <button id="btn-hold-restore" class="btn" style="
-          width:100%; height:52px; font-weight:700; font-size:1rem;
-          background:#059669; color:#fff; border:none; border-radius:0.75rem;
-          position:relative; overflow:hidden; user-select:none;
-        ">
-          <span id="hold-progress-bar" style="
-            position:absolute; top:0; left:0; bottom:0; width:0%;
-            background:rgba(255,255,255,0.25); transition:width 0.05s linear;
-          "></span>
-          <span id="hold-btn-text" style="position:relative; z-index:2; display:inline-flex; align-items:center; gap:0.5rem;">
-            ${icon('play', 'width:18px; height:18px;')}
-            <span>${choose('اضغط مطولاً لبدء المحاكاة التجريبية (3.5 ثانية)', 'Hold 3.5s to Execute Rehearsal')}</span>
+      <div class="vault-hold-wrap">
+        <button type="button" id="btn-hold-restore" class="btn vault-hold-btn">
+          <span id="hold-progress-bar" class="vault-hold-progress"></span>
+          <span id="hold-btn-text" class="vault-hold-label">
+            ${icon('shield', 15)}
+            <span>${choose('اضغط مطولاً لبدء الفحص التجريبي (3.5 ثوانٍ)', 'Hold 3.5s to Run Verification')}</span>
           </span>
         </button>
-        <p style="color:var(--text-muted); font-size:0.8rem; margin-top:0.75rem;">
-          ${choose('آلية أمان لمنع النقر بالخطأ تحت الضغط العصبي', 'Safety latch to prevent accidental activation under stress')}
-        </p>
+        <small class="vault-hold-hint">${choose('يتطلب الضغط المطول لمنع التشغيل غير المقصود.', 'Press and hold for 3.5 seconds to prevent accidental execution.')}</small>
       </div>
 
-      <div id="restore-live-feedback" style="display:none; margin-top:1rem; padding:1rem; border-radius:0.5rem; background:rgba(0,0,0,0.2); font-family:monospace; font-size:0.85rem;"></div>
+      <div id="restore-live-feedback" class="vault-live-feedback" style="display:none;"></div>
     </div>
   `;
 
@@ -593,14 +542,13 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
   }
 
   modalRoot.innerHTML = modalShell(
-    choose('غرفة عمليات التعافي من الكوارث', 'Disaster Recovery Ops'),
-    choose('نظام استعادة آمن محمي بلقطة استباقية وتجميد الـ Triggers', 'Secure recovery protected by pre-flight snapshot & trigger freeze'),
+    choose('معالج استعادة النسخ الاحتياطية', 'Backup Recovery Wizard'),
+    choose('فحص سلامة الأرشيف المشفر أو استعادة قاعدة البيانات', 'Verify archive integrity or restore database snapshot'),
     modalHtml,
     'restore-wizard',
     'modal-lg'
   );
 
-  // Setup Dynamic Mode Toggle
   const radioDry = document.getElementById('mode-dryrun');
   const radioReal = document.getElementById('mode-real');
   const confirmBox = document.getElementById('real-confirm-box');
@@ -615,12 +563,12 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
   const updateModeUi = () => {
     const isDry = radioDry.checked;
     if (confirmBox) confirmBox.style.display = isDry ? 'none' : 'block';
-    if (holdBtn) holdBtn.style.background = isDry ? '#059669' : '#dc2626';
+    holdBtn.classList.toggle('is-danger', !isDry);
     if (btnText) {
       if (isDry) {
-        btnText.innerHTML = `${icon('play', 'width:18px; height:18px;')} <span>${choose('اضغط مطولاً لبدء المحاكاة التجريبية (3.5 ثوانٍ)', 'Hold 3.5s to Execute Rehearsal')}</span>`;
+        btnText.innerHTML = `${icon('shield', 15)} <span>${choose('اضغط مطولاً لبدء الفحص التجريبي (3.5 ثوانٍ)', 'Hold 3.5s to Run Verification')}</span>`;
       } else {
-        btnText.innerHTML = `${icon('alert-triangle', 'width:18px; height:18px;')} <span>${choose('اضغط مطولاً لتأكيد الاستعادة الحية (3.5 ثوانٍ)', 'Hold 3.5s to Trigger LIVE Restore')}</span>`;
+        btnText.innerHTML = `${icon('alert', 15)} <span>${choose('اضغط مطولاً لتأكيد الاستعادة الفعلية (3.5 ثوانٍ)', 'Hold 3.5s to Execute Live Restore')}</span>`;
       }
     }
   };
@@ -628,7 +576,6 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
   radioDry.onchange = updateModeUi;
   radioReal.onchange = updateModeUi;
 
-  // Karim Al-Hakim Hold Logic (3.5s hold latch)
   const progressBar = document.getElementById('hold-progress-bar');
   let startTime = 0;
 
@@ -637,7 +584,7 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
     if (!isDry) {
       const phrase = (document.getElementById('input-confirm-phrase')?.value || '').trim();
       if (phrase !== 'RESTORE_PRODUCTION_DATABASE') {
-        showToast(choose('يجب كتابة عبارة التأكيد RESTORE_PRODUCTION_DATABASE أولاً', 'Please enter confirmation phrase first'), 'error');
+        showToast(choose('يرجى كتابة عبارة التأكيد RESTORE_PRODUCTION_DATABASE أولاً', 'Please enter confirmation phrase first'), 'error');
         return;
       }
     }
@@ -682,8 +629,8 @@ async function triggerRestoreExecution(backupFilename, isDryRun) {
   if (feedback) {
     feedback.style.display = 'block';
     feedback.innerHTML = `
-      <div style="color:#10b981; display:flex; align-items:center; gap:0.4rem;">${icon('play', 'width:14px; height:14px;')} <span>${choose('جاري إطلاق مسار التعافي على GitHub Actions...', 'Dispatching Disaster Recovery on GitHub Actions...')}</span></div>
-      <div style="color:var(--text-muted); margin-top:0.4rem;">Mode: ${isDryRun ? 'DRY_RUN (Safe Rehearsal)' : 'PRODUCTION_RESTORE'}</div>
+      <div class="vault-feedback-line is-teal">${icon('refresh', 13)} <span>${choose('جاري إرسال طلب الاستعادة إلى GitHub Actions...', 'Dispatching recovery workflow to GitHub Actions...')}</span></div>
+      <div class="vault-feedback-meta">${choose('الوضع:', 'Mode:')} ${isDryRun ? 'DRY_RUN' : 'PRODUCTION_RESTORE'}</div>
     `;
   }
 
@@ -697,21 +644,21 @@ async function triggerRestoreExecution(backupFilename, isDryRun) {
 
     if (feedback) {
       feedback.innerHTML += `
-        <div style="color:#10b981; margin-top:0.6rem; display:flex; align-items:center; gap:0.4rem;">${icon('check', 'width:14px; height:14px;')} <span>${choose('تم قبول العملية وتشغيل المسار المعزول بنجاح!', 'Workflow dispatched successfully!')}</span></div>
-        <div style="color:var(--text-muted); margin-top:0.4rem;">Status: Initiated via GitHub Actions Runner</div>
-        <div style="margin-top:0.75rem;">
-          <a href="https://github.com/ahmad0105/Darc-design-team/actions/workflows/database-restore.yml" target="_blank" class="btn btn-sm btn-secondary" style="font-size:0.8rem;">
-            ${choose('متابعة التنفيذ الحي على GitHub ↗', 'Watch Live Run on GitHub ↗')}
+        <div class="vault-feedback-line is-teal" style="margin-top:8px;">${icon('check', 13)} <span>${choose('تم بدء المسار السحابي بنجاح.', 'Workflow started successfully.')}</span></div>
+        <div style="margin-top:10px;">
+          <a href="https://github.com/ahmad0105/Darc-design-team/actions/workflows/database-restore.yml" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-soft">
+            <span>${choose('متابعة السجل على GitHub', 'View Run on GitHub')}</span>
+            ${icon('external', 11)}
           </a>
         </div>
       `;
     }
-    showToast(choose('تم إطلاق مسار التعافي بنجاح', 'Disaster recovery launched successfully'));
+    showToast(choose('تم بدء عملية الاستعادة بنجاح', 'Recovery workflow started'));
     startWorkflowPolling();
   } catch (err) {
     if (feedback) {
       feedback.innerHTML += `
-        <div style="color:#ef4444; margin-top:0.6rem; display:flex; align-items:center; gap:0.4rem;">${icon('alert-triangle', 'width:14px; height:14px;')} <span>${choose('خطأ في إطلاق المسار:', 'Dispatch Error:')} ${esc(err.message)}</span></div>
+        <div class="vault-feedback-line is-red" style="margin-top:8px;">${icon('alert', 13)} <span>${choose('تعذر الإطلاق:', 'Error:')} ${esc(err.message)}</span></div>
       `;
     }
     showToast(err.message || 'Error triggering restore', 'error');

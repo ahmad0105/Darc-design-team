@@ -10,7 +10,7 @@ function getAuthCompanyLogo() {
   }
   return logo;
 }
-export const AUTH_VERSION = '6.8.8';
+export const AUTH_VERSION = '6.8.9';
 import { state } from '../../core/state.js';
 import { api, invalidateBootstrapEtag } from '../../core/api.js';
 import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator } from '../../core/utils.js';
