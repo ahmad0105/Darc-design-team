@@ -164,9 +164,10 @@ export function recalculateProjectProgressInMemory(projectId) {
   if (!project) return;
 
   const projectTasks = state.data.tasks.filter((t) => t.projectId === projectId && !t.deletedAt && !t.deleted_at);
+  const activeTasks = projectTasks.filter((t) => t.status !== 'canceled');
   let totalWeight = 0;
   let weightedProgress = 0;
-  for (const t of projectTasks) {
+  for (const t of activeTasks) {
     const w = Number(t.weight) || 1;
     const p = Number(t.progress) || 0;
     totalWeight += w;
@@ -179,8 +180,8 @@ export function recalculateProjectProgressInMemory(projectId) {
   project.totalWeight = totalWeight;
 
   // Auto-sync project lifecycle state with task completion status
-  const hasTasks = projectTasks.length > 0;
-  const allDone = hasTasks && projectTasks.every(t => t.status === 'done' || t.status === 'completed');
+  const hasTasks = activeTasks.length > 0;
+  const allDone = hasTasks && activeTasks.every(t => t.status === 'done' || t.status === 'completed');
   if (hasTasks && allDone && finalPct === 100) {
     project.lifecycle = 'completed';
   } else if (project.lifecycle === 'completed' && (!allDone || finalPct < 100)) {

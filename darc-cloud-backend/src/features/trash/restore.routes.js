@@ -43,9 +43,9 @@ app.post('/:type/:id', async (c) => {
 
     if (!isGlobalAdmin && !hasManageTrash) {
       // Must belong to the project, and be uploader, deleter, or project manager
-      const { data: member } = await supabase.from('project_members').select('project_id').eq('project_id', doc.project_id).eq('user_id', userId).single();
-      const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').single();
-      const { data: proj } = await supabase.from('projects').select('manager_id').eq('id', doc.project_id).single();
+      const { data: member } = await supabase.from('project_members').select('project_id').eq('project_id', doc.project_id).eq('user_id', userId).maybeSingle();
+      const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').limit(1).maybeSingle();
+      const { data: proj } = await supabase.from('projects').select('manager_id').eq('id', doc.project_id).maybeSingle();
 
       const isMember = !!member || proj?.manager_id === userId;
       const isAuthorized = doc.uploader_id === userId || audit?.user_id === userId || proj?.manager_id === userId;
@@ -113,9 +113,9 @@ app.post('/:type/:id', async (c) => {
     }
 
     if (!isGlobalAdmin && !hasManageTrash) {
-      const { data: member } = await supabase.from('project_members').select('project_id').eq('project_id', task.project_id).eq('user_id', userId).single();
-      const { data: proj } = await supabase.from('projects').select('manager_id').eq('id', task.project_id).single();
-      const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').single();
+      const { data: member } = await supabase.from('project_members').select('project_id').eq('project_id', task.project_id).eq('user_id', userId).maybeSingle();
+      const { data: proj } = await supabase.from('projects').select('manager_id').eq('id', task.project_id).maybeSingle();
+      const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').limit(1).maybeSingle();
 
       const isMember = !!member || proj?.manager_id === userId;
       const isAuthorized = task.assignee_id === userId || audit?.user_id === userId || proj?.manager_id === userId;

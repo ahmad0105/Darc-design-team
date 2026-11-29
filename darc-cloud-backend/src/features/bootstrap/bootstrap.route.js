@@ -186,9 +186,10 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     // Single-pass project enrichment
     projects = projects.map(p => {
       const pTasks = projectTasksMap.get(p.id) || [];
+      const nonCanceledTasks = pTasks.filter(t => t.status !== 'canceled');
       let totalWeight = 0;
       let weightedProgress = 0;
-      for (const t of pTasks) {
+      for (const t of nonCanceledTasks) {
         const w = Number(t.weight) || 1;
         const taskProg = Number(t.progress) || (t.status === 'done' || t.status === 'completed' ? 100 : 0);
         totalWeight += w;
@@ -206,8 +207,8 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
           managerInfo = { id: mgr.id, name: mgr.name, nameEn: mgr.name_en };
         }
       }
-      const hasTasks = pTasks.length > 0;
-      const allDone = hasTasks && pTasks.every(t => t.status === 'done' || t.status === 'completed');
+      const hasTasks = nonCanceledTasks.length > 0;
+      const allDone = hasTasks && nonCanceledTasks.every(t => t.status === 'done' || t.status === 'completed');
       let lifecycle = p.lifecycle || 'active';
       if (hasTasks && allDone && progress === 100) {
         lifecycle = 'completed';
@@ -244,16 +245,16 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     let tasksInProgress = 0, overdueTasks = 0, unassignedTasks = 0, completedTasks = 0, activeTasks = 0, pendingApprovals = 0;
     let dueSoon = 0, myTasks = 0;
     for (const t of tasks) {
-      const isDone = t.status === 'done';
+      const isDone = t.status === 'done' || t.status === 'completed';
       const isCanceled = t.status === 'canceled';
       if (t.status === 'in_progress') tasksInProgress++;
-      if (!isDone && t.due_date) {
+      if (!isDone && !isCanceled && t.due_date) {
         const dueMs = Date.parse(t.due_date);
         if (dueMs < nowMs) overdueTasks++;
         else if (dueMs <= in7DaysMs) dueSoon++;
       }
       if (!isDone && !isCanceled && t.assignee_id === userId) myTasks++;
-      if (!isDone && !t.assignee_id) unassignedTasks++;
+      if (!isDone && !isCanceled && !t.assignee_id) unassignedTasks++;
       if (isDone) completedTasks++;
       if (!isDone && !isCanceled) activeTasks++;
       if (t.status === 'review' || t.status === 'approval') pendingApprovals++;

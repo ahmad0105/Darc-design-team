@@ -52,7 +52,28 @@ export async function createNotification(supabase, entry) {
 export async function createBatchNotifications(supabase, entries = []) {
   if (!Array.isArray(entries) || entries.length === 0) return;
   try {
-    const rows = entries.map(entry => {
+    const demoEntries = [];
+    const realEntries = [];
+
+    for (const entry of entries) {
+      const targetUserId = entry.userId || entry.user_id;
+      if (targetUserId === 'usr_demo' || (targetUserId && String(targetUserId).startsWith('usr_demo')) || entry.isDemo) {
+        demoEntries.push(entry);
+      } else {
+        realEntries.push(entry);
+      }
+    }
+
+    if (demoEntries.length > 0) {
+      const { addDemoNotification } = await import('../demo/demo.service.js');
+      for (const entry of demoEntries) {
+        addDemoNotification(entry);
+      }
+    }
+
+    if (realEntries.length === 0) return;
+
+    const rows = realEntries.map(entry => {
       const std = buildStandardNotification(entry);
       const id = 'notif_' + (crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(8).toString('hex'));
       return {

@@ -48,6 +48,8 @@ app.get('/', async (c) => {
     supabase.from('audit_logs')
       .select('entity_id, entity_type, user_id')
       .eq('action', 'delete')
+      .order('created_at', { ascending: false })
+      .limit(200)
   ]);
 
   const auditMap = new Map(); // entity_id -> userId who deleted it

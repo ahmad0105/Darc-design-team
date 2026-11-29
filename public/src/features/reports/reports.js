@@ -144,10 +144,11 @@ export function renderReports() {
 
   const filteredTasks = getReportFilteredTasks(tasks, projectFilter, timeframeFilter);
 
-  // 2. Compute Executive KPIs
-  const totalWeight = filteredTasks.reduce((sum, task) => sum + Number(task.weight || 1), 0);
+  // 2. Compute Executive KPIs (exclude canceled tasks from weighted progress)
+  const activeFilteredTasks = filteredTasks.filter(t => t.status !== 'canceled');
+  const totalWeight = activeFilteredTasks.reduce((sum, task) => sum + Number(task.weight || 1), 0);
   const weightedProgress = totalWeight
-    ? Math.round(filteredTasks.reduce((sum, task) => sum + (task.progress || 0) * Number(task.weight || 1), 0) / totalWeight)
+    ? Math.round(activeFilteredTasks.reduce((sum, task) => sum + (task.progress || 0) * Number(task.weight || 1), 0) / totalWeight)
     : 0;
 
   const completedTasksCount = filteredTasks.filter(t => ['done', 'completed'].includes(t.status)).length;

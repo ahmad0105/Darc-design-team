@@ -140,8 +140,8 @@ export function taskCard(task) {
           ? '#0284c7'
           : 'var(--muted)';
 
-  const commentCount = state._commentCounts ? (state._commentCounts[task.id] || 0) : (state.data?.comments || []).filter(c => c.taskId === task.id).length;
-  const docCount = state._docCounts ? (state._docCounts[task.id] || 0) : (state.data?.documents || []).filter(d => d.taskId === task.id).length;
+  const commentCount = state._commentCounts ? (state._commentCounts[task.id] || 0) : (state.data?.comments || []).filter(c => (c.taskId === task.id || c.task_id === task.id)).length;
+  const docCount = state._docCounts ? (state._docCounts[task.id] || 0) : (state.data?.documents || []).filter(d => (d.taskId === task.id || d.task_id === task.id)).length;
 
   const barColor = task.progress === 100
     ? 'var(--mint-strong)'

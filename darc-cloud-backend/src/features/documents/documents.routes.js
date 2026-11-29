@@ -161,7 +161,7 @@ async function notifyReviewersOfDocument(supabase, { docId, docName, projectId, 
       .from('users')
       .select('id')
       .eq('role_id', 'admin')
-      .is('deleted_at', null);
+      .eq('status', 'active');
 
     if (admins) {
       admins.forEach(a => {
