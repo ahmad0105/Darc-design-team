@@ -126,7 +126,7 @@ export async function initTurnstile() {
       sitekey: getActiveTurnstileSiteKey(),
       theme: state.theme === 'dark' ? 'dark' : 'light',
       language: state.lang === 'ar' ? 'ar' : 'en',
-      appearance: 'auto',
+      appearance: 'always',
       callback: (token) => {
         _cachedTurnstileToken = token;
       },
