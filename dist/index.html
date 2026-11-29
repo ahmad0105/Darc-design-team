@@ -195,9 +195,9 @@
         });
       })();
     </script>
-    <script type="module" crossorigin src="/assets/main-Btni1v8Y.js"></script>
+    <script type="module" crossorigin src="/assets/main-BZ9rpoOl.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BQ-_32WO.js">
-    <link rel="modulepreload" crossorigin href="/assets/feature-auth-C9or9gWW.js">
+    <link rel="modulepreload" crossorigin href="/assets/feature-auth-BCszmPEW.js">
     <link rel="stylesheet" crossorigin href="/assets/main-Bfv8GXnx.css">
   </head>
   <body>
@@ -257,5 +257,16 @@
         <div class="darc-splash-bar"><div class="darc-splash-progress"></div></div>
       </div>
     </div>
+  <script>
+      (function() {
+        try {
+          var savedLogo = localStorage.getItem('darc_company_logo');
+          if (savedLogo) {
+            var splashImg = document.querySelector('.darc-splash-logo img');
+            if (splashImg) splashImg.src = savedLogo;
+          }
+        } catch(e) {}
+      })();
+    </script>
   </body>
 </html>

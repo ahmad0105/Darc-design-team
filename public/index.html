@@ -371,5 +371,16 @@
         <div class="darc-splash-bar"><div class="darc-splash-progress"></div></div>
       </div>
     </div>
+  <script>
+      (function() {
+        try {
+          var savedLogo = localStorage.getItem('darc_company_logo');
+          if (savedLogo) {
+            var splashImg = document.querySelector('.darc-splash-logo img');
+            if (splashImg) splashImg.src = savedLogo;
+          }
+        } catch(e) {}
+      })();
+    </script>
   </body>
 </html>

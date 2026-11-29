@@ -511,6 +511,20 @@ function scheduleBatchedViewUpdate() {
 export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecord) {
   if (!state.data || !tableName) return false;
 
+  // Handle direct company identity updates in real-time
+  if (tableName === 'company') {
+    const record = rawRecord ? sanitizeRecord(snakeToCamel(rawRecord)) : null;
+    if (record) {
+      state.data.company = { ...state.data.company, ...record };
+      if (typeof localStorage !== 'undefined' && record.logoUrl) {
+        try { localStorage.setItem('darc_company_logo', record.logoUrl); } catch (e) {}
+      }
+      renderApp();
+      return true;
+    }
+    return false;
+  }
+
   const validTables = ['tasks', 'projects', 'comments', 'documents', 'notifications'];
   if (!validTables.includes(tableName)) return false;
 
@@ -936,7 +950,7 @@ function connectSupabaseRealtime() {
       });
 
       // 2. Join PostgreSQL Change Data Capture Channels for Core Tables
-      const cdcTables = ['tasks', 'projects', 'comments', 'documents', 'notifications'];
+      const cdcTables = ['tasks', 'projects', 'comments', 'documents', 'notifications', 'company'];
       cdcTables.forEach((table) => {
         sendWsMessage(ws, `realtime:public:${table}`, 'phx_join', {
           config: {
