@@ -592,10 +592,10 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
           'لا يوجد اتصال بالإنترنت. يرجى التحقق من الشبكة وإعادة المحاولة.',
           'No internet connection. Please check your network and try again.'
         );
-      } else if (error.message && (error.message.includes('متكررة') || error.message.includes('TURNSTILE_CHALLENGE_REQUIRED'))) {
+      } else if (error.code === 'TURNSTILE_CHALLENGE_REQUIRED' || (error.message && (error.message.includes('متكررة') || error.message.includes('TURNSTILE_CHALLENGE_REQUIRED') || error.message.includes('أوقف مانع الإعلانات')))) {
         friendlyMessage = choose(
-          'نظراً لرصد محاولات سابقة، يرجى إتمام التحقق الأمني أعلاه للمتابعة.',
-          'Due to multiple prior attempts, please complete the security check above to proceed.'
+          'يلزم إتمام التحقق الأمني للمتابعة (أوقف مانع الإعلانات إن وُجد).',
+          'Security check required to proceed (disable ad-blocker if active).'
         );
       } else if (error.message && (error.message.includes('Turnstile') || error.message.includes('التحقق الأمني'))) {
         friendlyMessage = choose(

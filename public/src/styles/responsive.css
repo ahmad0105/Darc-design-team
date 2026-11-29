@@ -657,3 +657,324 @@ html, body {
     -webkit-tap-highlight-color: rgba(13, 98, 105, 0.12);
   }
 }
+
+/* ==========================================================================
+   DARC Enterprise Observability & Analytics Responsive Design System
+   Full Responsiveness for Ultra-Wide (4K), Desktop, Tablet & Mobile Devices
+   ========================================================================== */
+.analytics-section {
+  width: 100%;
+  animation: fadeIn 0.25s ease-out;
+}
+
+.analytics-banner {
+  background: linear-gradient(90deg, rgba(13, 98, 105, 0.08), rgba(74, 199, 209, 0.12));
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.analytics-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.analytics-head-titles {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.analytics-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.analytics-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px;
+  margin-bottom: 22px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.analytics-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 0. Timeframe Grid (Daily, Weekly, Monthly, Yearly) */
+.analytics-timeframe-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+
+.analytics-timeframe-card {
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.analytics-timeframe-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--teal);
+  box-shadow: var(--shadow-sm);
+}
+
+.analytics-timeframe-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.analytics-timeframe-value {
+  font-size: clamp(20px, 2.5vw, 26px);
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.1;
+}
+
+.analytics-timeframe-sub {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--teal);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+  margin-top: 2px;
+}
+
+/* 1. KPI Cards Grid */
+.analytics-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.analytics-kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.analytics-kpi-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow);
+  border-color: var(--teal);
+}
+
+.analytics-kpi-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.analytics-kpi-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.analytics-kpi-icon.teal { background: var(--teal-soft, rgba(13,98,105,0.12)); color: var(--teal); }
+.analytics-kpi-icon.blue { background: var(--blue-soft, rgba(37,99,235,0.12)); color: var(--blue); }
+.analytics-kpi-icon.green { background: rgba(16,185,129,0.12); color: var(--mint-strong); }
+.analytics-kpi-icon.amber { background: var(--amber-soft, rgba(245,158,11,0.12)); color: var(--amber); }
+
+.analytics-kpi-value {
+  font-size: clamp(22px, 2.5vw, 28px);
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.1;
+}
+
+/* 2. Geo & Devices Layout */
+.analytics-geo-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 20px;
+}
+
+.analytics-countries-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.analytics-meta-box {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.analytics-devices-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  font-size: 12px;
+}
+
+.analytics-device-card {
+  background: var(--surface);
+  padding: 10px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  text-align: center;
+}
+
+/* 3. Anomalies List */
+.analytics-anomalies-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.analytics-anomaly-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  transition: all 0.15s ease;
+}
+
+.analytics-anomaly-card.is-active {
+  background: rgba(239, 68, 68, 0.05);
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+/* --------------------------------------------------------------------------
+   Analytics Responsive Breakpoints
+   -------------------------------------------------------------------------- */
+
+/* Laptops & Standard Tablets (<= 1180px) */
+@media (max-width: 1180px) {
+  .analytics-timeframe-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .analytics-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .analytics-geo-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Tablets (<= 880px) */
+@media (max-width: 880px) {
+  .analytics-panel {
+    padding: 16px 14px;
+    border-radius: 12px;
+  }
+  .analytics-panel-head {
+    gap: 12px;
+  }
+}
+
+/* Mobile Screens (<= 640px) */
+@media (max-width: 640px) {
+  .analytics-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 12px 14px;
+    gap: 10px;
+  }
+  .analytics-panel-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .analytics-head-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .analytics-head-actions .btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+    font-size: 13px !important;
+  }
+  .analytics-panel-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .analytics-timeframe-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .analytics-timeframe-card {
+    padding: 12px 10px;
+    gap: 6px;
+  }
+  .analytics-timeframe-sub {
+    font-size: 11px;
+    flex-wrap: wrap;
+  }
+  .analytics-kpi-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .analytics-anomaly-card {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .analytics-anomaly-card > span:first-child {
+    display: none;
+  }
+}
+
+/* Compact Mobile (<= 380px) */
+@media (max-width: 380px) {
+  .analytics-timeframe-grid {
+    grid-template-columns: 1fr;
+  }
+  .analytics-devices-grid {
+    grid-template-columns: 1fr;
+  }
+}

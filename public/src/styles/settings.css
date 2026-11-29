@@ -1029,7 +1029,7 @@ body.is-ltr .toast-stack {
   }
   .mobile-menu, .topbar .mobile-menu { display: inline-flex !important; }
   .content-grid, .report-grid { grid-template-columns: 1fr; }
-  .template-layout, .settings-layout { grid-template-columns: 1fr; }
+  .template-layout, .settings-layout { grid-template-columns: 1fr !important; }
   .template-sidebar { position: static; display: flex; overflow-x: auto; }
   .template-category-tab { min-width: 155px; }
   .settings-nav {

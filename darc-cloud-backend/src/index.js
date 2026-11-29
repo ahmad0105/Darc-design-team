@@ -200,7 +200,7 @@ app.post('/api/auth/login', async (c) => {
       if (isTurnstileMandatoryForAccount(cleanEmail)) {
         recordAuthFailure(ip);
         return c.json({
-          error: 'نظراً لرصد محاولات دخول متكررة، يلزم إتمام اختبار التحقق الأمني (Turnstile) للمتابعة.',
+          error: 'يلزم إتمام التحقق الأمني للمتابعة (أوقف مانع الإعلانات إن وُجد).',
           code: 'TURNSTILE_CHALLENGE_REQUIRED'
         }, 403);
       }
