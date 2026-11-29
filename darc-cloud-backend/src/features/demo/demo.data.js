@@ -709,7 +709,7 @@ export function createDemoDataset() {
       name: 'DARC Design Team',
       nameAr: 'فريق دارك للتصميم والاستشارات الهندسية',
       nameEn: 'DARC Design Team & Architectural Engineering',
-      logoUrl: null,
+      logoUrl: '/company-logo.png',
       customFields: {
         whatsapp: {
           enabled: false,

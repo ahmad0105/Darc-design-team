@@ -259,7 +259,7 @@ export async function getCachedCompany(supabase) {
         // company table might not exist yet
       }
       if (!_companyCache) {
-        _companyCache = { id: 'default', name: 'DARC Design Team', name_ar: 'فريق دارك للتصميم', name_en: 'DARC Design Team', logo_url: null };
+        _companyCache = { id: 'default', name: 'DARC Design Team', name_ar: 'فريق دارك للتصميم', name_en: 'DARC Design Team', logo_url: '/company-logo.png' };
       }
       _companyCacheTime = Date.now();
       return _companyCache;

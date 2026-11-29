@@ -925,7 +925,12 @@ html, body {
   .analytics-panel-head {
     flex-direction: column;
     align-items: stretch;
+    justify-content: flex-start;
     gap: 12px;
+  }
+  .analytics-head-titles {
+    flex: 0 0 auto;
+    width: 100%;
   }
   .analytics-head-actions {
     width: 100%;
