@@ -20,4 +20,9 @@ cp "$SCRIPT_DIR/tokens.css" "$STYLES_DIR/tokens.css"
 cp "$SCRIPT_DIR/workspace.css" "$STYLES_DIR/workspace.css"
 cp "$SCRIPT_DIR/styles.css" "$ROOT_CSS"
 
+if [ -f "$SCRIPT_DIR/index.html.baseline" ]; then
+  cp "$SCRIPT_DIR/index.html.baseline" "$SCRIPT_DIR/../../index.html"
+  echo "📄 Also restored public/index.html baseline."
+fi
+
 echo "✅ All CSS files successfully restored to baseline state (100% identical)."
