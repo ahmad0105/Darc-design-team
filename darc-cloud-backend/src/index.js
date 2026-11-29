@@ -168,31 +168,34 @@ app.post('/api/auth/login', async (c) => {
   const isDemoUser = (cleanEmail === 'demo@darc-design.bond' || cleanEmail === 'demo@darc.local');
 
   if (turnstileSecret && isProd && !isDemoUser) {
-    if (!turnstileToken || turnstileToken === 'bypass_dev' || turnstileToken === 'fallback_client') {
-      recordAuthFailure(ip);
-      return c.json({ error: 'رمز التحقق الأمني (Turnstile) مطلوب. يرجى إتمام التحقق والمحاولة مجدداً.' }, 403);
-    }
+    if (turnstileToken && turnstileToken !== 'bypass_dev' && turnstileToken !== 'fallback_client') {
+      try {
+        const verifyFormData = new FormData();
+        verifyFormData.append('secret', turnstileSecret);
+        verifyFormData.append('response', turnstileToken);
+        verifyFormData.append('remoteip', ip);
 
-    try {
-      const verifyFormData = new FormData();
-      verifyFormData.append('secret', turnstileSecret);
-      verifyFormData.append('response', turnstileToken);
-      verifyFormData.append('remoteip', ip);
-
-      const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-        method: 'POST',
-        body: verifyFormData,
-        signal: AbortSignal.timeout(3000)
-      });
-      const verifyData = await verifyRes.json();
-      if (!verifyData.success) {
-        console.warn('[Turnstile] Token verification rejected:', verifyData['error-codes']);
-        recordAuthFailure(ip);
-        return c.json({ error: 'فشل التحقق الأمني (Turnstile). يرجى تحديث الصفحة والمحاولة مجدداً.' }, 403);
+        const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+          method: 'POST',
+          body: verifyFormData,
+          signal: AbortSignal.timeout(3500)
+        });
+        const verifyData = await verifyRes.json();
+        if (!verifyData.success) {
+          console.warn('[Turnstile] Token verification rejected:', verifyData['error-codes']);
+          if (verifyData['error-codes']?.includes('invalid-input-response') || verifyData['error-codes']?.includes('timeout-or-duplicate')) {
+            recordAuthFailure(ip);
+            return c.json({ error: 'رمز التحقق الأمني منتهي أو غير صالح. يرجى إعادة المحاولة.' }, 403);
+          }
+        }
+      } catch (err) {
+        console.warn('[Turnstile] Verification timeout or network warning:', err.message);
+        // Fall back gracefully to password scrypt verification and IP rate-limiter
       }
-    } catch (err) {
-      console.warn('[Turnstile] Verification timeout or network warning:', err.message);
-      // Fall back gracefully to password scrypt verification and IP rate-limiter
+    } else {
+      // Shielded client fallback: User has adblocker, privacy filter, or network latency.
+      // We log the shielded notice and proceed with strict IP rate-limiting and password verification.
+      console.warn('[Turnstile] Client in fallback mode; enforcing rate-limiter and credentials check for:', ip);
     }
   }
 

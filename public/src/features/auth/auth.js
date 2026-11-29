@@ -102,7 +102,7 @@ export async function initTurnstile() {
       sitekey: TURNSTILE_SITE_KEY,
       theme: state.theme === 'dark' ? 'dark' : 'light',
       language: state.lang === 'ar' ? 'ar' : 'en',
-      appearance: 'interaction-only',
+      appearance: 'auto',
       callback: (token) => {
         _cachedTurnstileToken = token;
       },
@@ -155,7 +155,7 @@ async function getTurnstileToken() {
     } catch (e) {}
   }
 
-  // 2. If Turnstile is still resolving, poll with high-frequency 35ms intervals up to 1200ms max
+  // 2. If Turnstile is still resolving, poll with high-frequency 35ms intervals up to 3500ms max
   return new Promise((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
@@ -163,7 +163,7 @@ async function getTurnstileToken() {
         settled = true;
         resolve(_cachedTurnstileToken || 'fallback_client');
       }
-    }, 1200);
+    }, 3500);
 
     const checkInterval = setInterval(() => {
       if (settled) {
@@ -645,21 +645,8 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
   });
 
   if (mode === 'login') {
-    const loginForm = document.getElementById('login-form');
-    if (loginForm) {
-      let turnstileTriggered = false;
-      const triggerTurnstile = () => {
-        if (turnstileTriggered) return;
-        turnstileTriggered = true;
-        initTurnstile();
-      };
-      // Defer Turnstile initialization to first user engagement (pointer, focus, or touch)
-      loginForm.addEventListener('focusin', triggerTurnstile, { once: true, passive: true });
-      loginForm.addEventListener('pointerenter', triggerTurnstile, { once: true, passive: true });
-      loginForm.addEventListener('touchstart', triggerTurnstile, { once: true, passive: true });
-    } else {
-      initTurnstile();
-    }
+    // Initialize Turnstile immediately so it pre-solves in background while user types credentials
+    initTurnstile();
   } else {
     cleanupTurnstile();
   }
