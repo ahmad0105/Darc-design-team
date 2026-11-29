@@ -2296,7 +2296,8 @@ export async function handleChange(event) {
       if (res.company) {
         state.data.company = { ...state.data.company, ...res.company };
         if (typeof localStorage !== 'undefined' && res.company.logoUrl) {
-          try { localStorage.setItem('darc_company_logo', res.company.logoUrl); } catch (e) {}
+          const key = isDemoSession() ? 'darc_demo_company_logo' : 'darc_company_logo';
+          try { localStorage.setItem(key, res.company.logoUrl); } catch (e) {}
         }
         if (state.data) saveOfflineBootstrap(state.data);
       }

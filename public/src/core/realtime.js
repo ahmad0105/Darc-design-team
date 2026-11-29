@@ -516,7 +516,7 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
     const record = rawRecord ? sanitizeRecord(snakeToCamel(rawRecord)) : null;
     if (record) {
       state.data.company = { ...state.data.company, ...record };
-      if (typeof localStorage !== 'undefined' && record.logoUrl) {
+      if (typeof localStorage !== 'undefined' && record.logoUrl && !isDemoSession()) {
         try { localStorage.setItem('darc_company_logo', record.logoUrl); } catch (e) {}
       }
       renderApp();
