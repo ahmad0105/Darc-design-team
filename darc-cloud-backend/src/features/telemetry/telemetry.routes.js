@@ -88,7 +88,15 @@ app.get('/analytics', async (c) => {
 app.post('/heartbeat', async (c) => {
   try {
     const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
-    const body = await c.req.json().catch(() => ({}));
+    let body = {};
+    try {
+      body = await c.req.json();
+    } catch (e) {
+      try {
+        const raw = await c.req.text();
+        body = raw ? JSON.parse(raw) : {};
+      } catch (err) {}
+    }
     const userId = c.get('userId') || body.userId || 'anonymous';
 
     // Shield: Demo heartbeats must never pollute real production visitors or live sessions
@@ -173,7 +181,15 @@ app.post('/report-error', async (c) => {
       return c.json({ ok: false, error: 'تم إرسال عدد كبير من البلاغات في فترة قصيرة، يرجى الانتظار.' }, 429);
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    let body = {};
+    try {
+      body = await c.req.json();
+    } catch (e) {
+      try {
+        const raw = await c.req.text();
+        body = raw ? JSON.parse(raw) : {};
+      } catch (err) {}
+    }
 
     // Anti-Spoofing: Unauthenticated clients cannot impersonate arbitrary registered users
     const authenticatedUserId = c.get('userId');
