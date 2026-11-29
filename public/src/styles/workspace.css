@@ -1,3 +1,11 @@
+/**
+ * @darc-module workspace.css
+ * @darc-role Task Board, Project Management & Deliverable Catalog Layout
+ * @darc-authority Core Workspace Views & Drag-and-Drop UX
+ * @darc-dependencies tokens.css, base.css
+ * @darc-consumer app.js, feature-workspace.js
+ */
+
 /* --- Tasks Structured 2-Tier Toolbar --- */
 .tasks-toolbar {
   display: flex;
@@ -93,7 +101,7 @@
   position: absolute;
   top: calc(100% + 6px);
   inset-inline-end: 0;
-  z-index: 100;
+  z-index: var(--z-popover, 200);
   min-width: 210px;
   max-width: min(260px, calc(100vw - 32px));
   max-height: 220px;
@@ -153,7 +161,7 @@
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: #f7faf9;
+  background: var(--surface-soft, #f7faf9);
   display: flex;
   flex-direction: column;
   overflow: hidden !important;
@@ -197,9 +205,9 @@
   word-break: break-word !important;
   hyphens: auto;
   padding: 13px;
-  border: 1px solid #e5ecea;
+  border: 1px solid var(--line, #e5ecea);
   border-radius: 13px;
-  background: #fff;
+  background: var(--surface, #fff);
   box-shadow: 0 3px 10px rgba(30, 65, 65, .035);
   cursor: grab;
   user-select: none;
@@ -452,7 +460,7 @@ body.is-touch-dragging * {
 #active-drag-ghost {
   position: fixed !important;
   pointer-events: none !important;
-  z-index: 10000 !important;
+  z-index: var(--z-drag-overlay, 3000) !important;
   cursor: grabbing !important;
   box-sizing: border-box !important;
   min-width: 230px !important;
@@ -484,7 +492,7 @@ body.is-touch-dragging .board {
   top: 0;
   bottom: 0;
   width: 75px;
-  z-index: 9998;
+  z-index: var(--z-drag-overlay, 3000);
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease, box-shadow 0.2s ease;

@@ -1,13 +1,38 @@
+/**
+ * @darc-module tokens.css
+ * @darc-role Foundation Design Tokens & CSS Custom Properties
+ * @darc-authority Global Theme Variables (Light Mode Source of Truth)
+ * @darc-dependencies none
+ * @darc-consumer all CSS modules
+ */
+
 :root {
+  color-scheme: light;
+
+  /* Typography */
+  --font: "Tajawal", "Cairo", -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, Arial, sans-serif;
+  --text-xs: clamp(0.7rem, 0.65rem + 0.25vw, 0.75rem);
+  --text-sm: clamp(0.78rem, 0.72rem + 0.3vw, 0.84rem);
+  --text-base: clamp(0.85rem, 0.8rem + 0.35vw, 0.95rem);
+  --text-lg: clamp(1rem, 0.92rem + 0.4vw, 1.15rem);
+  --text-xl: clamp(1.15rem, 1.05rem + 0.5vw, 1.35rem);
+  --text-2xl: clamp(1.35rem, 1.2rem + 0.75vw, 1.75rem);
+
+  /* Brand & Core Palette (Light Theme) */
   --ink: #18343a;
   --ink-soft: #475e62;
   --muted: #647d81;
   --line: #e5ecea;
+  --border: #d5e3e0;
+  --border-subtle: #ebf1ef;
   --paper: #fbfcfb;
   --surface: #ffffff;
   --surface-soft: #f4f8f7;
   --teal: #0d6269;
   --teal-dark: #084b51;
+  --brand-teal: #0d6269;
+  --teal-soft: rgba(13, 98, 105, 0.12);
+  --teal-strong: #0a5c54;
   --mint: #dff4ef;
   --mint-strong: #1b9d8f;
   --amber: #c78334;
@@ -17,11 +42,29 @@
   --blue: #4d78a8;
   --blue-soft: #eaf1fb;
   --purple: #7b67a9;
+
+  /* Layout Dimensions */
+  --sidebar-w: 260px;
+  --sidebar-collapsed-w: 72px;
+  --topbar-h: 68px;
+  --container-max-w: 1680px;
+
+  /* Shadows & Elevation */
   --shadow: 0 20px 55px rgba(27, 56, 59, 0.07);
   --shadow-sm: 0 8px 24px rgba(27, 56, 59, 0.055);
+
+  /* Border Radii */
   --radius-xl: 28px;
   --radius-lg: 20px;
   --radius-md: 14px;
   --radius-sm: 10px;
-  --font: "Tajawal", "Cairo", -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, Arial, sans-serif;
+
+  /* Z-Index Elevation Scale */
+  --z-base: 1;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-drawer: 300;
+  --z-modal: 1000;
+  --z-popover: 1100;
+  --z-toast: 5000;
 }

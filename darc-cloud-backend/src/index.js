@@ -32,7 +32,7 @@ import { createErrorHandler } from './core/errors.js';
 import { securityHeadersMiddleware, csrfGuardMiddleware, correlationIdMiddleware, payloadLimitMiddleware, edgeSentryMiddleware, computeClientFingerprint, computeDeviceFingerprint } from './core/security.js';
 import { authRateLimiter, forgotPasswordRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter, isTurnstileMandatoryForAccount, getAccountAuthLockRemainingSeconds, recordAccountAuthFailure, clearAccountAuthFailure } from './core/rate-limit.js';
 import { getDB } from './core/db.js';
-import { getUserTokenRecord, invalidateBootstrapCache } from './core/cache.js';
+import { getUserTokenRecord, invalidateBootstrapCache, getBootstrapCache } from './core/cache.js';
 import { 
   getDemoPayload, 
   resetDemoPayload,
@@ -297,12 +297,27 @@ app.post('/api/auth/login', async (c) => {
     bgTasks().catch(() => {});
   }
 
+  // Ultra-fast login path: serve cached bootstrap immediately if warm (<1ms),
+  // otherwise stream response instantly with user & token, letting background or client fetch fresh bootstrap asynchronously
   let bootstrapData = null;
-  try {
-    const bRes = await generateBootstrapPayloadForUser(c.env, user.id, user.role_id);
-    bootstrapData = bRes.responsePayload;
-  } catch (bErr) {
-    console.warn('[Login] Pre-bundled bootstrap notice:', bErr.message);
+  const cacheKey = `${user.id}:${user.role_id}`;
+  const warmCache = getBootstrapCache(cacheKey);
+  if (warmCache && warmCache.payload) {
+    bootstrapData = warmCache.payload;
+  } else {
+    // Warm up the bootstrap cache asynchronously in the background isolate
+    const warmUpTask = async () => {
+      try {
+        await generateBootstrapPayloadForUser(c.env, user.id, user.role_id);
+      } catch (e) {
+        /* background pre-warm notice */
+      }
+    };
+    if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
+      c.executionCtx.waitUntil(warmUpTask());
+    } else {
+      warmUpTask().catch(() => {});
+    }
   }
 
   return c.json({

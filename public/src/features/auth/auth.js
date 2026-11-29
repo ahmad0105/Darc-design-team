@@ -128,11 +128,11 @@ export async function initTurnstile() {
       language: state.lang === 'ar' ? 'ar' : 'en',
       appearance: 'always',
       callback: (token) => {
-        _cachedTurnstileToken = token;
+        notifyTurnstileTokenResolved(token);
       },
       'error-callback': (err) => {
         console.warn('[Turnstile] Handshake notice (shielded):', err);
-        _cachedTurnstileToken = 'fallback_client';
+        notifyTurnstileTokenResolved('fallback_client');
       },
       'expired-callback': () => {
         _cachedTurnstileToken = null;
@@ -146,6 +146,17 @@ export async function initTurnstile() {
     _cachedTurnstileToken = 'fallback_client';
   } finally {
     _isInitializingTurnstile = false;
+  }
+}
+
+let _turnstileResolverQueue = [];
+
+function notifyTurnstileTokenResolved(token) {
+  _cachedTurnstileToken = token;
+  if (_turnstileResolverQueue.length > 0) {
+    const queue = _turnstileResolverQueue.slice();
+    _turnstileResolverQueue = [];
+    queue.forEach(resolve => resolve(token));
   }
 }
 
@@ -169,7 +180,7 @@ async function getTurnstileToken() {
     return _cachedTurnstileToken;
   }
 
-  if (_turnstileWidgetId !== null) {
+  if (_turnstileWidgetId !== null && window.turnstile) {
     try {
       const existing = window.turnstile.getResponse(_turnstileWidgetId);
       if (existing) {
@@ -179,42 +190,41 @@ async function getTurnstileToken() {
     } catch (e) {}
   }
 
-  // 2. If Turnstile is still resolving, poll with high-frequency 35ms intervals up to 3500ms max
+  // 2. High-efficiency event-driven resolution with zero-CPU polling fallback
   return new Promise((resolve) => {
     let settled = false;
-    const timer = setTimeout(() => {
+    const onDone = (tok) => {
       if (!settled) {
-        settled = true;
-        resolve(_cachedTurnstileToken || 'fallback_client');
-      }
-    }, 3500);
-
-    const checkInterval = setInterval(() => {
-      if (settled) {
-        clearInterval(checkInterval);
-        return;
-      }
-      if (_cachedTurnstileToken) {
         settled = true;
         clearTimeout(timer);
         clearInterval(checkInterval);
-        resolve(_cachedTurnstileToken);
+        resolve(tok || 'fallback_client');
+      }
+    };
+
+    // Push into event-driven callback queue (resolved as soon as Turnstile callback fires)
+    _turnstileResolverQueue.push(onDone);
+
+    // Timeout boundary at 3500ms
+    const timer = setTimeout(() => {
+      onDone(_cachedTurnstileToken || 'fallback_client');
+    }, 3500);
+
+    // Lightweight 50ms verification in case Turnstile SDK solved token without triggering callback
+    const checkInterval = setInterval(() => {
+      if (settled) {
+        clearInterval(checkInterval);
         return;
       }
       if (_turnstileWidgetId !== null && window.turnstile) {
         try {
           const resp = window.turnstile.getResponse(_turnstileWidgetId);
           if (resp) {
-            settled = true;
-            clearTimeout(timer);
-            clearInterval(checkInterval);
-            _cachedTurnstileToken = resp;
-            resolve(resp);
-            return;
+            onDone(resp);
           }
         } catch (e) {}
       }
-    }, 35);
+    }, 50);
   });
 }
 
