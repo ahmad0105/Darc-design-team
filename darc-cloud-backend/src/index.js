@@ -30,7 +30,7 @@ import { processDueReminders } from './features/reminders/reminders.service.js';
 // Core Security, Error Resilience & Performance
 import { createErrorHandler } from './core/errors.js';
 import { securityHeadersMiddleware, csrfGuardMiddleware, correlationIdMiddleware, payloadLimitMiddleware, edgeSentryMiddleware, computeClientFingerprint, computeDeviceFingerprint } from './core/security.js';
-import { authRateLimiter, forgotPasswordRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter } from './core/rate-limit.js';
+import { authRateLimiter, forgotPasswordRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter, isTurnstileMandatoryForAccount, recordAccountAuthFailure, clearAccountAuthFailure } from './core/rate-limit.js';
 import { getDB } from './core/db.js';
 import { getUserTokenRecord, invalidateBootstrapCache } from './core/cache.js';
 import { 
@@ -166,9 +166,11 @@ app.post('/api/auth/login', async (c) => {
   const turnstileSecret = c.env.TURNSTILE_SECRET_KEY;
   const isProd = c.env.ENVIRONMENT === 'production' || (!ip.startsWith('127.0.0.1') && !ip.startsWith('localhost') && c.req.url.startsWith('https://'));
   const isDemoUser = (cleanEmail === 'demo@darc-design.bond' || cleanEmail === 'demo@darc.local');
+  const hasGenuineTurnstile = Boolean(turnstileToken && turnstileToken !== 'bypass_dev' && turnstileToken !== 'fallback_client');
+  const isFallback = !hasGenuineTurnstile;
 
   if (turnstileSecret && isProd && !isDemoUser) {
-    if (turnstileToken && turnstileToken !== 'bypass_dev' && turnstileToken !== 'fallback_client') {
+    if (hasGenuineTurnstile) {
       try {
         const verifyFormData = new FormData();
         verifyFormData.append('secret', turnstileSecret);
@@ -193,8 +195,15 @@ app.post('/api/auth/login', async (c) => {
         // Fall back gracefully to password scrypt verification and IP rate-limiter
       }
     } else {
-      // Shielded client fallback: User has adblocker, privacy filter, or network latency.
-      // We log the shielded notice and proceed with strict IP rate-limiting and password verification.
+      // Selective Challenge Escalation Shield:
+      // If this account experienced repeated failures without Turnstile, mandate Turnstile challenge!
+      if (isTurnstileMandatoryForAccount(cleanEmail)) {
+        recordAuthFailure(ip);
+        return c.json({
+          error: 'نظراً لرصد محاولات دخول متكررة، يلزم إتمام اختبار التحقق الأمني (Turnstile) للمتابعة.',
+          code: 'TURNSTILE_CHALLENGE_REQUIRED'
+        }, 403);
+      }
       console.warn('[Turnstile] Client in fallback mode; enforcing rate-limiter and credentials check for:', ip);
     }
   }
@@ -228,21 +237,25 @@ app.post('/api/auth/login', async (c) => {
     .limit(1);
   if (error || !users || users.length === 0) {
     recordAuthFailure(ip);
+    recordAccountAuthFailure(cleanEmail, isFallback);
     return c.json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' }, 401);
   }
   const user = users[0];
   if (user.status !== 'active') {
     recordAuthFailure(ip);
+    recordAccountAuthFailure(cleanEmail, isFallback);
     return c.json({ error: 'حسابك غير مفعل أو موقوف' }, 401);
   }
   const isValid = await verifyPassword(password, user.password_hash);
   if (!isValid) {
     recordAuthFailure(ip);
+    recordAccountAuthFailure(cleanEmail, isFallback);
     return c.json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' }, 401);
   }
 
   // Clear failed attempts counter on successful login
   clearAuthFailure(ip);
+  clearAccountAuthFailure(cleanEmail);
 
   const nowIso = new Date().toISOString();
   const tokenVer = Number(user.custom_fields?.tokenVersion || 1);

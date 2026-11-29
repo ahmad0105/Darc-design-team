@@ -7,8 +7,20 @@ import { modalShell, renderLoading, showToast, hideSplashScreen } from '../../sh
 import { loadData, renderApp } from '../../core/router.js';
 import { getOfflineBootstrap, saveOfflineBootstrap } from '../../core/offline.js';
 
-// Cloudflare Turnstile Configuration & On-Demand Lifecycle
-const TURNSTILE_SITE_KEY = '0x4AAAAAAFr3zLr2zpRS2ah4';
+// Cloudflare Turnstile Configuration & Dynamic Testing Keys
+const TURNSTILE_PROD_SITE_KEY = '0x4AAAAAAFr3zLr2zpRS2ah4';
+const TURNSTILE_DUMMY_TEST_KEY = '1x00000000000000000000AA'; // Official Cloudflare Testing Key (Always Passes on localhost)
+
+export function getActiveTurnstileSiteKey() {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) {
+      return TURNSTILE_DUMMY_TEST_KEY;
+    }
+  }
+  return TURNSTILE_PROD_SITE_KEY;
+}
+
 let _turnstileWidgetId = null;
 let _turnstileLoadPromise = null;
 let _cachedTurnstileToken = null;
@@ -99,7 +111,7 @@ export async function initTurnstile() {
     _cachedTurnstileToken = null;
 
     _turnstileWidgetId = window.turnstile.render(freshContainer, {
-      sitekey: TURNSTILE_SITE_KEY,
+      sitekey: getActiveTurnstileSiteKey(),
       theme: state.theme === 'dark' ? 'dark' : 'light',
       language: state.lang === 'ar' ? 'ar' : 'en',
       appearance: 'auto',
@@ -579,6 +591,11 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         friendlyMessage = choose(
           'لا يوجد اتصال بالإنترنت. يرجى التحقق من الشبكة وإعادة المحاولة.',
           'No internet connection. Please check your network and try again.'
+        );
+      } else if (error.message && (error.message.includes('متكررة') || error.message.includes('TURNSTILE_CHALLENGE_REQUIRED'))) {
+        friendlyMessage = choose(
+          'نظراً لرصد محاولات سابقة، يرجى إتمام التحقق الأمني أعلاه للمتابعة.',
+          'Due to multiple prior attempts, please complete the security check above to proceed.'
         );
       } else if (error.message && (error.message.includes('Turnstile') || error.message.includes('التحقق الأمني'))) {
         friendlyMessage = choose(

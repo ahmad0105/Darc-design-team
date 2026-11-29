@@ -26,6 +26,11 @@ const _uploadTracker = new Map();
 // ip -> { count: number, resetAt: number }
 const _forgotPwTracker = new Map();
 
+// email -> { count: number, resetAt: number } (Selective Challenge Escalation)
+const ACCOUNT_FALLBACK_MAX = 3;
+const ACCOUNT_FALLBACK_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const _accountFallbackFailures = new Map();
+
 const MAX_MAP_SIZE = 5000;
 
 function safeSetMap(map, key, val) {
@@ -59,6 +64,9 @@ function maybeCleanup() {
   }
   for (const [key, item] of _forgotPwTracker.entries()) {
     if (now > item.resetAt) _forgotPwTracker.delete(key);
+  }
+  for (const [email, item] of _accountFallbackFailures.entries()) {
+    if (now > item.resetAt) _accountFallbackFailures.delete(email);
   }
 }
 
@@ -218,6 +226,47 @@ export function clearAuthFailure(rawIp) {
   if (edgeCaches && edgeCaches.default) {
     edgeCaches.default.delete(`https://rate-limit.internal/${encodeURIComponent(ip)}`).catch(() => {});
   }
+}
+
+/**
+ * Checks if Turnstile verification is mandatory for this specific account.
+ * Escalates to mandatory Turnstile only if account experienced repeated failures without Turnstile.
+ * Prevents distributed botnet credential stuffing without locking out the real user!
+ */
+export function isTurnstileMandatoryForAccount(rawEmail) {
+  if (!rawEmail) return false;
+  const email = String(rawEmail).trim().toLowerCase();
+  const now = Date.now();
+  const entry = _accountFallbackFailures.get(email);
+  if (entry && now < entry.resetAt && entry.count >= ACCOUNT_FALLBACK_MAX) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Record a failed authentication attempt for an account under fallback/no-turnstile mode.
+ */
+export function recordAccountAuthFailure(rawEmail, isFallback = false) {
+  if (!rawEmail || !isFallback) return;
+  const email = String(rawEmail).trim().toLowerCase();
+  const now = Date.now();
+  const entry = _accountFallbackFailures.get(email);
+
+  if (!entry || now > entry.resetAt) {
+    safeSetMap(_accountFallbackFailures, email, { count: 1, resetAt: now + ACCOUNT_FALLBACK_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+}
+
+/**
+ * Clears account fallback failure counter upon successful login.
+ */
+export function clearAccountAuthFailure(rawEmail) {
+  if (!rawEmail) return;
+  const email = String(rawEmail).trim().toLowerCase();
+  _accountFallbackFailures.delete(email);
 }
 
 /**
