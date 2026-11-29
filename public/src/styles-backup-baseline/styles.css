@@ -1,0 +1,17 @@
+/* ==========================================================================
+   DARC Design Team — Master Design System & Architectural Stylesheet
+   Modularized Architecture (Tokens, Base, Auth, Components, Workspace,
+   Documents, Reports, Settings, Dark Mode & Responsive Breakpoints)
+   ========================================================================== */
+
+@import './src/styles/fonts.css';
+@import './src/styles/tokens.css';
+@import './src/styles/base.css';
+@import './src/styles/auth.css';
+@import './src/styles/components.css';
+@import './src/styles/workspace.css';
+@import './src/styles/reports.css';
+@import './src/styles/documents.css';
+@import './src/styles/settings.css';
+@import './src/styles/dark.css';
+@import './src/styles/responsive.css';

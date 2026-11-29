@@ -232,38 +232,141 @@
     <script type="module" src="/app.js"></script>
   </head>
   <body>
-    <!-- Fallback Screen when JavaScript is Blocked / Disabled -->
+    <!-- Architectural Fallback Screen when JavaScript is Blocked / Disabled -->
     <noscript>
-      <div style="position:fixed;inset:0;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;z-index:999999;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;text-align:center;">
-        <div style="background:#1e293b;border:1px solid #334155;border-radius:20px;max-width:540px;width:100%;padding:40px 32px;box-shadow:0 25px 50px -12px rgba(0,0,0,0.5);">
+      <style>
+        #darc-splash-screen { display: none !important; }
+        .darc-noscript-overlay {
+          position: fixed; inset: 0; z-index: 999999;
+          display: flex; align-items: center; justify-content: center;
+          padding: clamp(16px, 3vw, 32px); box-sizing: border-box;
+          background:
+            radial-gradient(circle at 18% 18%, rgba(29, 157, 143, 0.12), transparent 30%),
+            radial-gradient(circle at 82% 82%, rgba(199, 131, 52, 0.10), transparent 30%),
+            #f7faf9;
+          color: #18343a;
+          font-family: "Tajawal", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          overflow-y: auto;
+        }
+        .darc-noscript-card {
+          width: 100%; max-width: 600px;
+          background: rgba(255, 255, 255, 0.96);
+          border: 1px solid rgba(229, 236, 234, 0.95);
+          border-radius: 28px;
+          padding: clamp(28px, 5vw, 44px) clamp(20px, 4vw, 36px);
+          box-shadow: 0 25px 70px rgba(13, 98, 105, 0.12);
+          box-sizing: border-box; text-align: center;
+          position: relative;
+        }
+        .darc-noscript-logo {
+          width: 58px; height: 58px; border-radius: 18px; background: #0d6269;
+          color: #ffffff; display: flex; align-items: center; justify-content: center;
+          font-size: 30px; font-weight: 800; margin: 0 auto 16px;
+          box-shadow: 0 10px 24px rgba(13, 98, 105, 0.28);
+        }
+        .darc-noscript-pill {
+          display: inline-flex; align-items: center; gap: 6px;
+          background: rgba(199, 131, 52, 0.10); color: #b45309;
+          border: 1px solid rgba(199, 131, 52, 0.28);
+          padding: 5px 14px; border-radius: 999px;
+          font-size: 12px; font-weight: 700; margin-bottom: 18px;
+        }
+        .darc-noscript-title {
+          font-size: clamp(20px, 4vw, 24px); font-weight: 800; color: #18343a; margin: 0 0 10px; line-height: 1.3;
+        }
+        .darc-noscript-desc-ar {
+          font-size: 14px; color: #475e62; line-height: 1.7; margin: 0 0 16px; direction: rtl; text-align: center;
+        }
+        .darc-noscript-desc-en {
+          font-size: 13px; color: #647d81; line-height: 1.6; margin: 0 0 22px; direction: ltr; text-align: center;
+          padding: 12px 16px; background: #f4f8f7; border-radius: 12px; border: 1px solid #e5ecea;
+        }
+        .darc-noscript-tips {
+          display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 24px; text-align: start;
+        }
+        @media (max-width: 520px) {
+          .darc-noscript-tips { grid-template-columns: 1fr; }
+        }
+        .darc-noscript-tip-box {
+          background: #ffffff; border: 1px solid #e5ecea; border-radius: 12px; padding: 12px 14px; font-size: 12px; color: #475e62; line-height: 1.5;
+        }
+        .darc-noscript-tip-title {
+          font-weight: 700; color: #0d6269; display: flex; align-items: center; gap: 6px; margin-bottom: 4px;
+        }
+        .darc-noscript-btn {
+          display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+          width: 100%; padding: 14px 24px; background: #0d6269; color: #ffffff;
+          text-decoration: none; border-radius: 14px; font-size: 14px; font-weight: 700;
+          box-shadow: 0 10px 22px rgba(13, 98, 105, 0.25);
+          transition: transform 0.15s ease, background 0.15s ease;
+          box-sizing: border-box;
+        }
+        .darc-noscript-btn:hover { background: #084b51; }
+        @media (prefers-color-scheme: dark) {
+          .darc-noscript-overlay {
+            background:
+              radial-gradient(circle at 18% 18%, rgba(27, 157, 143, 0.08), transparent 30%),
+              radial-gradient(circle at 82% 82%, rgba(199, 131, 52, 0.06), transparent 30%),
+              #0b1416;
+            color: #f4f8f7;
+          }
+          .darc-noscript-card {
+            background: rgba(19, 34, 38, 0.95);
+            border-color: rgba(255, 255, 255, 0.10);
+            box-shadow: 0 25px 70px rgba(0, 0, 0, 0.45);
+          }
+          .darc-noscript-title { color: #f4f8f7; }
+          .darc-noscript-desc-ar { color: #b7cbcd; }
+          .darc-noscript-desc-en {
+            background: #111e21; border-color: rgba(255, 255, 255, 0.08); color: #91a3a5;
+          }
+          .darc-noscript-tip-box {
+            background: #16282c; border-color: rgba(255, 255, 255, 0.08); color: #b7cbcd;
+          }
+          .darc-noscript-tip-title { color: #1b9d8f; }
+        }
+      </style>
+      <div class="darc-noscript-overlay">
+        <div class="darc-noscript-card" role="alert" aria-live="assertive">
+          <div class="darc-noscript-logo" aria-hidden="true">D</div>
           
-          <div style="width:64px;height:64px;border-radius:18px;background:#0d6269;color:#ffffff;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:bold;margin:0 auto 24px;">
-            D
+          <div class="darc-noscript-pill">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>
+            <span>بيئة هندسية تفاعلية محمية | Interactive Workspace</span>
           </div>
 
-          <div style="display:inline-block;background:rgba(239,68,68,0.15);color:#fca5a5;padding:6px 14px;border-radius:999px;font-size:13px;font-weight:600;margin-bottom:16px;border:1px solid rgba(239,68,68,0.3);">
-            <span style="display:inline-flex;align-items:center;gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg> يتطلب تفعيل JavaScript | JavaScript Required</span>
-          </div>
+          <h1 class="darc-noscript-title">تفعيل JavaScript مطلوب لمتابعة العمل</h1>
 
-          <h1 style="font-size:22px;font-weight:700;margin:0 0 12px;color:#f8fafc;">
-            مرحباً بك في منصة DARC
-          </h1>
-          <p style="font-size:14px;color:#94a3b8;line-height:1.7;margin:0 0 24px;direction:rtl;">
-            يبدو أن ميزة <strong>JavaScript معطلة</strong> في متصفحك أو تم حظرها بواسطة أحد الإضافات. للوصول إلى مساحة العمل والمشاريع، يُرجى تمكين JavaScript في إعدادات المتصفح ثم تحديث الصفحة.
+          <p class="darc-noscript-desc-ar">
+            تعتمد منصة <strong>DARC Design Team</strong> على المحرك التفاعلي والتشفير الآمن لإدارة المخططات الهندسية والمشاريع ومزامنة البيانات. يرجى تمكين JavaScript في إعدادات المتصفح أو إضافات الحماية ثم تحديث الصفحة.
           </p>
 
-          <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:16px;margin-bottom:24px;text-align:start;direction:ltr;">
-            <p style="font-size:13px;color:#cbd5e1;line-height:1.6;margin:0;">
-              <strong>DARC Design Team Workspace</strong> requires JavaScript to safely authenticate and manage operations. Please allow JavaScript in your browser settings to proceed.
-            </p>
+          <div class="darc-noscript-desc-en">
+            <strong>DARC Workspace</strong> requires JavaScript for 3D blueprint viewing, cryptographic security, and real-time project collaboration. Please enable JavaScript in your browser settings to proceed.
           </div>
 
-          <div style="display:flex;flex-direction:column;gap:10px;">
-            <a href="." style="display:block;background:#0d6269;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:10px;font-size:14px;font-weight:600;transition:background 0.2s;">
-              <span style="display:inline-flex;align-items:center;justify-content:center;gap:8px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg> تحديث الصفحة بعد التفعيل (Reload Page)</span>
-            </a>
+          <div class="darc-noscript-tips">
+            <div class="darc-noscript-tip-box" dir="rtl">
+              <div class="darc-noscript-tip-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                <span>Chrome / Edge / Brave</span>
+              </div>
+              <div>الإعدادات &gt; الخصوصية والأمان &gt; إعدادات الموقع &gt; تفعيل JavaScript.</div>
+            </div>
+
+            <div class="darc-noscript-tip-box" dir="rtl">
+              <div class="darc-noscript-tip-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 7h10M7 12h10M7 17h10"/></svg>
+                <span>Apple Safari</span>
+              </div>
+              <div>الإعدادات (Preferences) &gt; الأمان (Security) &gt; تفعيل JavaScript.</div>
+            </div>
           </div>
 
+          <a href="." class="darc-noscript-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg>
+            <span>تحديث الصفحة بعد التفعيل (Reload Page)</span>
+          </a>
         </div>
       </div>
     </noscript>
