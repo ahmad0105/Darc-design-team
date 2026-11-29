@@ -118,18 +118,28 @@ function renderRunsTable(runs) {
               badgeHtml = `<span class="status-badge">${esc(r.status || '—')}</span>`;
             }
 
+            const operationName = r.name === 'Daily Encrypted Database Backup to Google Drive'
+              ? choose('النسخ السحابي اليومي المشفر لقاعدة البيانات', 'Daily Encrypted Database Backup to Cloud Vault')
+              : esc(r.name || choose('مهمة نظام سحابية', 'Cloud System Task'));
+
+            const triggerText = r.event === 'workflow_dispatch'
+              ? choose('تشغيل يدوي', 'Manual')
+              : (r.event === 'schedule' ? choose('مجدول تلقائياً', 'Scheduled') : esc(r.event || choose('مجدول تلقائياً', 'Scheduled')));
+
+            const runUrl = r.htmlUrl || 'https://github.com/ahmad0105/Darc-design-team/actions';
+
             return `
               <tr>
                 <td data-label="${choose('العملية', 'Operation')}">
                   <div class="vault-file-cell">
                     <span class="vault-file-icon">${icon('archive', 14)}</span>
-                    <span class="vault-run-name">${esc(r.name)}</span>
+                    <span class="vault-run-name">${operationName}</span>
                   </div>
                 </td>
                 <td data-label="${choose('الحالة', 'Status')}">${badgeHtml}</td>
                 <td data-label="${choose('طريقة التشغيل', 'Trigger')}">
                   <span class="vault-mono-tag">
-                    ${r.event === 'workflow_dispatch' ? choose('تشغيل يدوي', 'Manual') : esc(r.event === 'schedule' ? choose('مجدول تلقائياً', 'Scheduled') : r.event)}
+                    ${triggerText}
                   </span>
                 </td>
                 <td data-label="${choose('التوقيت', 'Timestamp')}">
@@ -139,7 +149,7 @@ function renderRunsTable(runs) {
                   </div>
                 </td>
                 <td data-label="${choose('السجل', 'Details')}" class="text-end">
-                  <a href="${esc(r.htmlUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-soft vault-ext-link">
+                  <a href="${esc(runUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-soft vault-ext-link">
                     <span>GitHub</span>
                     ${icon('external', 11)}
                   </a>
@@ -243,14 +253,14 @@ function renderVaultInner(isDemo, data, error = null, isLoading = false) {
 
       <div class="vault-metric-card">
         <span class="vault-metric-label">${choose('حجم النسخة الأخيرة', 'Latest Archive Size')}</span>
-        <div class="vault-metric-value">${esc(latest?.sizeFormatted || '—')}</div>
+        <div class="vault-metric-value"><bdi dir="ltr">${esc(latest?.sizeFormatted || '—')}</bdi></div>
         <span class="vault-metric-sub">${choose('أرشيف مضغوط (Gzip)', 'Compressed SQL dump')}</span>
       </div>
 
       <div class="vault-metric-card">
         <span class="vault-metric-label">${choose('التشفير والمصادقة', 'Encryption & Digest')}</span>
-        <div class="vault-metric-value is-mono">AES-256-CBC</div>
-        <span class="vault-metric-sub">PBKDF2 (100k) · SHA-256</span>
+        <div class="vault-metric-value is-mono" dir="ltr">AES-256-CBC</div>
+        <span class="vault-metric-sub" dir="ltr">PBKDF2 (100k) · SHA-256</span>
       </div>
     </div>
 
@@ -280,7 +290,7 @@ function renderVaultInner(isDemo, data, error = null, isLoading = false) {
                 <th>${choose('تاريخ الإنشاء', 'Created At')}</th>
                 <th>${choose('الحجم', 'Size')}</th>
                 <th>${choose('التحقق', 'Integrity')}</th>
-                <th class="text-end">${choose('الإجراءات', 'Actions')}</th>
+                <th class="text-end" style="min-width:180px;">${choose('الإجراءات', 'Actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -289,9 +299,9 @@ function renderVaultInner(isDemo, data, error = null, isLoading = false) {
                 return `
                   <tr>
                     <td data-label="${choose('اسم ملف الأرشيف', 'Archive Filename')}">
-                      <div class="vault-file-cell">
+                      <div class="vault-file-cell" title="${esc(b.filename)}">
                         <span class="vault-file-icon is-verified">${icon('lock', 13)}</span>
-                        <code class="vault-filename">${esc(b.filename)}</code>
+                        <code class="vault-filename" dir="ltr">${esc(b.filename)}</code>
                       </div>
                     </td>
                     <td data-label="${choose('تاريخ الإنشاء', 'Created At')}">
@@ -301,7 +311,7 @@ function renderVaultInner(isDemo, data, error = null, isLoading = false) {
                       </div>
                     </td>
                     <td data-label="${choose('الحجم', 'Size')}">
-                      <span class="vault-size-cell">${esc(b.sizeFormatted || '—')}</span>
+                      <span class="vault-size-cell"><bdi dir="ltr">${esc(b.sizeFormatted || '—')}</bdi></span>
                     </td>
                     <td data-label="${choose('التحقق', 'Integrity')}">
                       <span class="status-badge done">
@@ -310,10 +320,6 @@ function renderVaultInner(isDemo, data, error = null, isLoading = false) {
                     </td>
                     <td data-label="${choose('الإجراءات', 'Actions')}" class="text-end">
                       <div class="vault-row-actions">
-                        <a href="https://drive.google.com/file/d/${esc(b.id)}/view" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-soft" title="${choose('فتح في Google Drive', 'View in Google Drive')}">
-                          ${icon('download', 12)}
-                          <span>Drive</span>
-                        </a>
                         <button type="button" class="btn btn-sm btn-soft btn-copy-cli" data-filename="${esc(b.filename)}" title="${choose('نسخ أمر فك التشفير عبر الطرفية', 'Copy OpenSSL CLI decryption command')}">
                           ${icon('copy', 12)}
                           <span>CLI</span>
@@ -482,11 +488,15 @@ function startWorkflowPolling() {
 export function openRestoreWizardModal(targetFilename = 'latest') {
   recordBreadcrumb('vault', 'Opened disaster recovery wizard modal', { targetFilename });
 
+  const targetLabel = targetFilename === 'latest'
+    ? choose('أحدث نسخة تلقائية (Latest Snapshot)', 'Latest Automatic Snapshot')
+    : targetFilename;
+
   const modalHtml = `
     <div class="restore-wizard-dialog">
       <div class="vault-target-bar">
-        <span class="vault-target-label">${choose('الأرشيف المحدد:', 'Selected Archive:')}</span>
-        <code class="vault-target-code">${esc(targetFilename)}</code>
+        <span class="vault-target-label">${choose('الأرشيف المستهدف:', 'Target Snapshot:')}</span>
+        <code class="vault-target-code" dir="ltr">${esc(targetLabel)}</code>
       </div>
 
       <div class="vault-mode-group">
@@ -528,7 +538,7 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
             <span>${choose('اضغط مطولاً لبدء الفحص التجريبي (3.5 ثوانٍ)', 'Hold 3.5s to Run Verification')}</span>
           </span>
         </button>
-        <small class="vault-hold-hint">${choose('يتطلب الضغط المطول لمنع التشغيل غير المقصود.', 'Press and hold for 3.5 seconds to prevent accidental execution.')}</small>
+        <small class="vault-hold-hint" id="vault-hold-hint">${choose('يتطلب الضغط المطول لمنع التشغيل غير المقصود.', 'Press and hold for 3.5 seconds to prevent accidental execution.')}</small>
       </div>
 
       <div id="restore-live-feedback" class="vault-live-feedback" style="display:none;"></div>
@@ -554,6 +564,7 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
   const confirmBox = document.getElementById('real-confirm-box');
   const btnText = document.getElementById('hold-btn-text');
   const holdBtn = document.getElementById('btn-hold-restore');
+  const holdHint = document.getElementById('vault-hold-hint');
 
   if (!radioDry || !radioReal || !holdBtn) {
     console.warn('[Vault] Wizard modal elements not ready in DOM');
@@ -578,8 +589,25 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
 
   const progressBar = document.getElementById('hold-progress-bar');
   let startTime = 0;
+  let startTouchX = 0;
+  let startTouchY = 0;
 
-  const startHold = () => {
+  const triggerTapFeedback = () => {
+    holdBtn.classList.add('is-shaking');
+    if (holdHint) {
+      holdHint.style.color = 'var(--amber)';
+      holdHint.textContent = choose('يجب الاستمرار في الضغط لمدة 3.5 ثوانٍ لتأكيد العملية', 'Keep pressing and hold for 3.5s to confirm');
+    }
+    setTimeout(() => {
+      holdBtn.classList.remove('is-shaking');
+      if (holdHint) {
+        holdHint.style.color = 'var(--muted)';
+        holdHint.textContent = choose('يتطلب الضغط المطول لمنع التشغيل غير المقصود.', 'Press and hold for 3.5 seconds to prevent accidental execution.');
+      }
+    }, 1200);
+  };
+
+  const startHold = (e) => {
     const isDry = radioDry.checked;
     if (!isDry) {
       const phrase = (document.getElementById('input-confirm-phrase')?.value || '').trim();
@@ -587,6 +615,11 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
         showToast(choose('يرجى كتابة عبارة التأكيد RESTORE_PRODUCTION_DATABASE أولاً', 'Please enter confirmation phrase first'), 'error');
         return;
       }
+    }
+
+    if (e.touches && e.touches[0]) {
+      startTouchX = e.touches[0].clientX;
+      startTouchY = e.touches[0].clientY;
     }
 
     startTime = Date.now();
@@ -601,6 +634,7 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
       if (_holdProgress >= 100) {
         clearInterval(_activeHoldTimer);
         _activeHoldTimer = null;
+        progressBar.style.width = '0%';
         triggerRestoreExecution(targetFilename, isDry);
       }
     }, 50);
@@ -608,9 +642,24 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
 
   const cancelHold = () => {
     if (_activeHoldTimer) {
+      const elapsed = Date.now() - startTime;
       clearInterval(_activeHoldTimer);
       _activeHoldTimer = null;
       progressBar.style.width = '0%';
+      // If user released before 800ms, provide tap guidance
+      if (elapsed > 30 && elapsed < 800) {
+        triggerTapFeedback();
+      }
+    }
+  };
+
+  const onTouchMove = (e) => {
+    if (!_activeHoldTimer || !e.touches || !e.touches[0]) return;
+    const dx = Math.abs(e.touches[0].clientX - startTouchX);
+    const dy = Math.abs(e.touches[0].clientY - startTouchY);
+    // If user dragged finger away (scrolling or moving), cancel
+    if (dx > 10 || dy > 10) {
+      cancelHold();
     }
   };
 
@@ -618,7 +667,9 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
   holdBtn.addEventListener('mouseup', cancelHold);
   holdBtn.addEventListener('mouseleave', cancelHold);
   holdBtn.addEventListener('touchstart', startHold, { passive: true });
+  holdBtn.addEventListener('touchmove', onTouchMove, { passive: true });
   holdBtn.addEventListener('touchend', cancelHold);
+  holdBtn.addEventListener('touchcancel', cancelHold);
 }
 
 async function triggerRestoreExecution(backupFilename, isDryRun) {

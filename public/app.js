@@ -1,6 +1,6 @@
 'use strict';
 
-window.__DARC_BUILD_VERSION__ = '6.9.0';
+window.__DARC_BUILD_VERSION__ = '6.9.1';
 import { state } from './src/core/state.js';
 import { api } from './src/core/api.js';
 

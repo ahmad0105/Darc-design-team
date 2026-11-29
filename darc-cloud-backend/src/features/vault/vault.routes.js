@@ -191,7 +191,9 @@ vaultApp.get('/runs', async (c) => {
           name: 'Daily Encrypted Database Backup to Google Drive',
           status: 'completed',
           conclusion: 'success',
-          createdAt: new Date().toISOString()
+          event: 'schedule',
+          createdAt: new Date().toISOString(),
+          htmlUrl: 'https://github.com/ahmad0105/Darc-design-team/actions/workflows/database-backup.yml'
         }
       ]
     });
