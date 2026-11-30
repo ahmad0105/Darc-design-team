@@ -1,3 +1,11 @@
+/**
+ * @darc-module fonts.css
+ * @darc-role Self-Hosted Typography & Font-Face Declarations
+ * @darc-authority Typography Asset Loading (Zero External Latency)
+ * @darc-dependencies none
+ * @darc-consumer tokens.css, base.css
+ */
+
 /* ==========================================================================
    Self-Hosted Tajawal Font (WOFF2) — Zero External Latency
    ========================================================================== */

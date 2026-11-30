@@ -1,3 +1,11 @@
+/**
+ * @darc-module documents.css
+ * @darc-role Universal Document Viewer, Multi-Format Previews & Revision Markers
+ * @darc-authority Architectural Blueprint & Engineering File Inspection
+ * @darc-dependencies tokens.css, base.css, components.css
+ * @darc-consumer feature-documents.js
+ */
+
 /* Documents Fluid Toolbar Engine */
 .documents-toolbar-start {
   flex: 1 1 auto;

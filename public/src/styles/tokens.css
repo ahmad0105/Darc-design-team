@@ -11,6 +11,8 @@
 
   /* Typography */
   --font: "Tajawal", "Cairo", -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --text: var(--ink);
   --text-xs: clamp(0.7rem, 0.65rem + 0.25vw, 0.75rem);
   --text-sm: clamp(0.78rem, 0.72rem + 0.3vw, 0.84rem);
   --text-base: clamp(0.85rem, 0.8rem + 0.35vw, 0.95rem);
@@ -31,12 +33,16 @@
   --teal: #0d6269;
   --teal-dark: #084b51;
   --brand-teal: #0d6269;
+  --primary: var(--teal);
   --teal-soft: rgba(13, 98, 105, 0.12);
+  --teal-subtle: rgba(13, 98, 105, 0.08);
   --teal-strong: #0a5c54;
   --mint: #dff4ef;
   --mint-strong: #1b9d8f;
+  --green: #1b9d8f;
   --amber: #c78334;
   --amber-soft: #fff1dc;
+  --amber-strong: #b45309;
   --red: #c75a51;
   --red-soft: #ffebea;
   --blue: #4d78a8;
@@ -66,5 +72,6 @@
   --z-drawer: 300;
   --z-modal: 1000;
   --z-popover: 1100;
+  --z-drag-overlay: 3000;
   --z-toast: 5000;
 }

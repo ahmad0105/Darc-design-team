@@ -2046,7 +2046,7 @@ export async function openDocumentPreviewModal(docId) {
   // ═════════════════════════════════════════════════════════════════════════════
   if (isZip) {
     viewport.innerHTML = `
-      <div style="width:100%;height:100%;display:flex;flex-direction:column;background:var(--surface, #ffffff);color:var(--text, #0f172a);overflow:hidden;">
+      <div style="width:100%;height:100%;display:flex;flex-direction:column;background:var(--surface, #ffffff);color:var(--ink);overflow:hidden;">
         <!-- Zip Header -->
         <div style="background:#d97706;color:#ffffff;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
           <div style="display:flex;align-items:center;gap:12px;">
@@ -2065,8 +2065,8 @@ export async function openDocumentPreviewModal(docId) {
         <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px;text-align:center;">
           <div style="max-width:540px;">
             <div style="margin-bottom:16px;color:#d97706;display:flex;justify-content:center;">${icon('package', 48)}</div>
-            <h3 style="color:var(--text, #0f172a);font-size:18px;font-weight:800;margin:0 0 8px 0;">${esc(doc.originalName)}</h3>
-            <p style="color:#64748b;font-size:13px;line-height:1.6;margin:0 0 24px 0;">
+            <h3 style="color:var(--ink);font-size:18px;font-weight:800;margin:0 0 8px 0;">${esc(doc.originalName)}</h3>
+            <p style="color:var(--ink-soft);font-size:13px;line-height:1.6;margin:0 0 24px 0;">
               ${choose('ملف أرشيف مضغوط حقيقي معتمد. يحتوي على كامل مخرجات المشروع الهندسية جاهزة للتنزيل وفك الضغط.', 'Authentic archive deliverable. Ready for direct binary download and local extraction.')}
             </p>
             <button type="button" class="btn btn-primary" id="zip-cta-download" style="padding:10px 22px;border-radius:8px;font-weight:800;background:#d97706;color:#fff;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
@@ -2090,8 +2090,8 @@ export async function openDocumentPreviewModal(docId) {
       <div style="width:80px;height:80px;border-radius:20px;background:${fmt.bg};color:${fmt.color};display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:900;margin-bottom:20px;border:2px solid ${fmt.border};">
         ${fmt.ext}
       </div>
-      <h2 style="font-size:22px;font-weight:900;margin:0 0 8px 0;color:var(--text, #0f172a);">${esc(doc.originalName)}</h2>
-      <p style="color:#64748b;font-size:14px;max-width:480px;line-height:1.6;margin:0 0 24px 0;">
+      <h2 style="font-size:22px;font-weight:900;margin:0 0 8px 0;color:var(--ink);">${esc(doc.originalName)}</h2>
+      <p style="color:var(--ink-soft);font-size:14px;max-width:480px;line-height:1.6;margin:0 0 24px 0;">
         ${choose('هذا المستند المعماري جاهز للتنزيل المباشر أو الفتح عبر التطبيق الهندسي المختص.', 'This architectural document is ready for direct download or local desktop review.')}
       </p>
       <div style="display:flex;gap:12px;">

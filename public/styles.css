@@ -1,3 +1,11 @@
+/**
+ * @darc-module styles.css
+ * @darc-role Master Architectural CSS Aggregator
+ * @darc-authority Root CSS Import Pipeline
+ * @darc-dependencies all public/src/styles/*.css
+ * @darc-consumer index.html, Vite Bundler
+ */
+
 /* ==========================================================================
    DARC Design Team — Master Design System & Architectural Stylesheet
    Modularized Architecture (Tokens, Base, Auth, Components, Workspace,

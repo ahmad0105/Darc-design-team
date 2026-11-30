@@ -37,6 +37,9 @@ let _turnstileWidgetId = null;
 let _turnstileLoadPromise = null;
 let _cachedTurnstileToken = null;
 let _isInitializingTurnstile = false;
+let _turnstileSilentRenewalTimer = null;
+let _loginAbortController = null;
+let _isLoginSubmitting = false;
 
 export function loadTurnstileScript() {
   if (typeof window === 'undefined') return Promise.resolve();
@@ -72,6 +75,10 @@ export function loadTurnstileScript() {
 export function cleanupTurnstile() {
   if (typeof window === 'undefined') return;
   _cachedTurnstileToken = null;
+  if (_turnstileSilentRenewalTimer) {
+    clearTimeout(_turnstileSilentRenewalTimer);
+    _turnstileSilentRenewalTimer = null;
+  }
   if (window.turnstile && _turnstileWidgetId !== null) {
     try {
       window.turnstile.remove(_turnstileWidgetId);
@@ -129,6 +136,15 @@ export async function initTurnstile() {
       appearance: 'always',
       callback: (token) => {
         notifyTurnstileTokenResolved(token);
+        // Schedule proactive silent renewal at 4 minutes (240s) before Cloudflare 300s expiration
+        if (_turnstileSilentRenewalTimer) clearTimeout(_turnstileSilentRenewalTimer);
+        _turnstileSilentRenewalTimer = setTimeout(() => {
+          if (window.turnstile && _turnstileWidgetId !== null && !_isLoginSubmitting) {
+            try {
+              window.turnstile.reset(_turnstileWidgetId);
+            } catch (e) {}
+          }
+        }, 240 * 1000);
       },
       'error-callback': (err) => {
         console.warn('[Turnstile] Handshake notice (shielded):', err);
@@ -530,6 +546,8 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
 
   document.getElementById('login-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (_isLoginSubmitting) return; // Strict Synchronous Double-Click Debounce
+
     const form = new FormData(event.currentTarget);
     const email = String(form.get('email') || '').trim();
     const password = String(form.get('password') || '');
@@ -540,8 +558,16 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
     // Clear previous error
     showLoginError('');
 
-    button.disabled = true;
-    button.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${icon('clock', 15)} ${choose('جاري التحقق وتسجيل الدخول...', 'Verifying & signing in...')}</span>`;
+    _isLoginSubmitting = true;
+    if (button) {
+      button.disabled = true;
+      button.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${icon('clock', 15)} ${choose('جاري التحقق وتسجيل الدخول...', 'Verifying & signing in...')}</span>`;
+    }
+
+    if (_loginAbortController) {
+      _loginAbortController.abort();
+    }
+    _loginAbortController = new AbortController();
 
     const isDemo = email.trim().toLowerCase() === 'demo@darc-design.bond' || email.trim().toLowerCase() === 'demo@darc.local';
     let turnstileToken = 'bypass_dev';
@@ -552,8 +578,10 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
     try {
       const loginRes = await api('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password, turnstileToken })
+        signal: _loginAbortController.signal,
+        body: JSON.stringify({ email, password, turnstileToken, theme: state.theme, lang: state.lang })
       });
+      _isLoginSubmitting = false;
       cleanupTurnstile();
       if (typeof localStorage !== 'undefined') {
         if (loginRes?.token) {
@@ -597,6 +625,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       renderApp();
       if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
     } catch (error) {
+      _isLoginSubmitting = false;
       console.error("Login Error:", error);
       if (typeof window !== 'undefined' && window.turnstile && _turnstileWidgetId !== null) {
         try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}

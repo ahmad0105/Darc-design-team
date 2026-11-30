@@ -1,3 +1,11 @@
+/**
+ * @darc-module responsive.css
+ * @darc-role Global Media Queries, Breakpoint System & Print Stylesheet
+ * @darc-authority Cross-Screen Adaptation (Mobile, Tablet, Desktop, Print)
+ * @darc-dependencies tokens.css, base.css, components.css
+ * @darc-consumer all views
+ */
+
 /* ==========================================================================
    Mobile Menu Button Strict Visibility Rules
    Desktop & Laptop (> 880px): Sidebar is permanently visible, so hamburger MUST be hidden.
@@ -287,8 +295,7 @@ html, body {
     padding: 6px 10px !important;
   }
   .topbar {
-    padding-left: 6px !important;
-    padding-right: 6px !important;
+    padding-inline: 6px !important;
   }
 }
 
@@ -465,22 +472,9 @@ html, body {
   gap: 10px;
   font-size: 12px;
   line-height: 1.5;
-  border-left: 2px solid var(--line);
-  padding-left: 12px;
-  margin-left: 4px;
-  direction: ltr;
-  text-align: left;
-}
-
-[dir="rtl"] .diag-timeline-item {
-  border-left: none;
-  border-right: 2px solid var(--line);
-  padding-left: 0;
-  padding-right: 12px;
-  margin-left: 0;
-  margin-right: 4px;
-  direction: rtl;
-  text-align: right;
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 12px;
+  margin-inline-start: 4px;
 }
 
 .diag-timeline-item.cat-http { border-color: #2563eb; }
@@ -1292,19 +1286,26 @@ html, body {
    Enforces min 44px hit-target for all interactive elements on mobile/tablets
    ========================================================================== */
 @media (pointer: coarse), (max-width: 768px) {
-  button:not(.btn-inline), 
-  .btn, 
+  button:not(.btn-compact):not(.mini-icon-btn):not(.btn-tag):not(.badge):not(.avatar):not(.tab-icon):not(.category-icon):not(.btn-icon):not(.template-action):not(.view-toggle-btn):not([data-dropdown-item]):not(.table-action-btn):not(.btn-inline),
+  .btn:not(.btn-compact):not(.mini-icon-btn):not(.btn-tag):not(.btn-icon):not(.template-action),
   input[type="button"], 
   input[type="submit"], 
   .action-btn, 
   .tab-btn, 
   .nav-item,
   .btn-toolbar,
-  .segmented-control button {
+  .segmented-control button,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not(.input-compact),
+  select:not(.select-compact),
+  .clickable {
     min-height: 44px;
     touch-action: manipulation;
   }
   
+  .task-card {
+    touch-action: pan-y pan-x;
+  }
+
   /* Refined iOS tap indicator */
   * {
     -webkit-tap-highlight-color: rgba(13, 98, 105, 0.12);
@@ -1634,5 +1635,115 @@ html, body {
   }
   .analytics-devices-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   Motion Accessibility & Reduced Motion Defense
+   Respects user OS accessibility settings (WCAG 2.1 SC 2.3.3)
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ==========================================================================
+   Architectural Studio Vector Print Engine (A4 Portrait & A3 Landscape)
+   ISO 216 Precision Print Stylesheet for Project Blueprints & Reports
+   ========================================================================== */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 15mm;
+  }
+  @page landscape {
+    size: A3 landscape;
+    margin: 10mm;
+  }
+  
+  html, body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 10pt !important;
+    font-family: "Tajawal", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  
+  /* Suppress UI chrome and interactive widgets */
+  .sidebar,
+  .sidebar-backdrop,
+  .topbar,
+  .mobile-menu,
+  .tasks-toolbar,
+  .modal-backdrop,
+  .toast-stack,
+  .dnd-column-dock,
+  .dnd-edge-hotzone,
+  #active-drag-ghost,
+  .btn,
+  .button,
+  .action-btn,
+  .theme-toggle,
+  .lang-toggle,
+  .omnisearch-backdrop,
+  .omnisearch-box {
+    display: none !important;
+  }
+  
+  .app-shell {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  
+  .main-content {
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  
+  .board {
+    display: grid !important;
+    grid-template-columns: repeat(4, 1fr) !important;
+    gap: 8mm !important;
+    page-break-inside: avoid;
+  }
+  
+  .board-column {
+    border: 1pt solid #cbd5e1 !important;
+    background: #ffffff !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  
+  .task-card {
+    border: 0.5pt solid #94a3b8 !important;
+    box-shadow: none !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    margin-bottom: 3mm;
+  }
+  
+  .data-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    page-break-inside: auto;
+  }
+  
+  .data-table tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  
+  .data-table th,
+  .data-table td {
+    border: 0.5pt solid #cbd5e1 !important;
+    padding: 4pt 6pt !important;
   }
 }

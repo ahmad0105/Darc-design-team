@@ -159,7 +159,7 @@ app.use('/api/auth/change-password', authRateLimiter());
 app.post('/api/auth/login', async (c) => {
   const ip = getClientIp(c);
   const body = await c.req.json().catch(() => ({}));
-  const { email, password, turnstileToken } = body;
+  const { email, password, turnstileToken, theme: preferredTheme, lang: preferredLang } = body;
   const cleanEmail = (email || '').trim().toLowerCase();
 
   // 1. Cloudflare Turnstile Anti-Bot Security Verification
@@ -267,6 +267,12 @@ app.post('/api/auth/login', async (c) => {
     lastLoginAt: nowIso,
     lastActiveAt: nowIso
   };
+  if (preferredTheme && (preferredTheme === 'dark' || preferredTheme === 'light')) {
+    updatedCustomFields.theme = preferredTheme;
+  }
+  if (preferredLang && (preferredLang === 'ar' || preferredLang === 'en')) {
+    updatedCustomFields.lang = preferredLang;
+  }
 
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);

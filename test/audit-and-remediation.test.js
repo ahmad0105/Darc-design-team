@@ -19,7 +19,15 @@ test('--- Codebase Audit & Remediation Verification Suite ---', async (t) => {
             dbInsertedRows = rows;
           }
           return { data: rows, error: null };
-        }
+        },
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: null })
+          }),
+          limit: () => ({
+            maybeSingle: async () => ({ data: null })
+          })
+        })
       })
     };
 

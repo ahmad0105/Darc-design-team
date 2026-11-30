@@ -1,3 +1,11 @@
+/**
+ * @darc-module auth.css
+ * @darc-role Authentication & Login Shell Layout
+ * @darc-authority Login Portal, Session Forms & Turnstile Shield
+ * @darc-dependencies tokens.css, base.css
+ * @darc-consumer app.js, feature-auth.js
+ */
+
 .login-shell {
   min-height: 100vh;
   min-height: 100dvh;
@@ -10,6 +18,13 @@
   background:
     radial-gradient(circle at 16% 15%, rgba(29, 157, 143, .13), transparent 28%),
     radial-gradient(circle at 84% 78%, rgba(199, 131, 52, .10), transparent 29%),
+    #f7faf9;
+}
+
+.login-shell.is-ltr, [dir="ltr"] .login-shell {
+  background:
+    radial-gradient(circle at 84% 15%, rgba(29, 157, 143, .13), transparent 28%),
+    radial-gradient(circle at 16% 78%, rgba(199, 131, 52, .10), transparent 29%),
     #f7faf9;
 }
 

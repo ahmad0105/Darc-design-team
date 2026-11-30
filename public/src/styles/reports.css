@@ -1,3 +1,11 @@
+/**
+ * @darc-module reports.css
+ * @darc-role Executive Metrics, Analytics Panels, KPIs & Discipline Breakdown
+ * @darc-authority Studio Performance & Management Reporting UX
+ * @darc-dependencies tokens.css, base.css, components.css
+ * @darc-consumer app.js, feature-reports.js
+ */
+
 /* Responsive Reports Elements */
 .report-page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .report-actions { margin-top: 0; }

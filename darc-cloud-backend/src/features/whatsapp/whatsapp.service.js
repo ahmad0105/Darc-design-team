@@ -5,11 +5,17 @@ import { validateSafeExternalUrl } from '../../core/security.js';
 export async function getWhatsAppConfig(supabase) {
   try {
     let comp = null;
-    const { data } = await supabase.from('company').select('*').eq('id', 'default').maybeSingle();
-    comp = data;
-    if (!comp) {
-      const res = await supabase.from('companies').select('*').limit(1).maybeSingle();
-      comp = res.data;
+    const query = supabase?.from?.('company');
+    if (typeof query?.select === 'function') {
+      const { data } = await query.select('*').eq('id', 'default').maybeSingle();
+      comp = data;
+      if (!comp && typeof supabase?.from === 'function') {
+        const compQ = supabase.from('companies');
+        if (typeof compQ?.select === 'function') {
+          const res = await compQ.select('*').limit(1).maybeSingle();
+          comp = res?.data;
+        }
+      }
     }
     const cf = comp?.settings?.whatsapp || comp?.custom_fields?.whatsapp || {};
     return {

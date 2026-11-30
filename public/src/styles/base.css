@@ -1,3 +1,11 @@
+/**
+ * @darc-module base.css
+ * @darc-role Reset, Typography, Global HTML Primitives & Accessibility Base
+ * @darc-authority Root CSS Foundation & Universal Box Model
+ * @darc-dependencies tokens.css
+ * @darc-consumer all modules
+ */
+
 * { box-sizing: border-box; }
 
 html {
