@@ -9,6 +9,9 @@ import {
 } from '../darc-cloud-backend/src/core/rate-limit.js';
 import { getActiveTurnstileSiteKey } from '../public/src/features/auth/auth.js';
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 test('Turnstile Resilience & Selective Account Challenge Escalation Suite', async (t) => {
   await t.test('1. Selective Challenge Escalation: Progressive ladder starting at 30s up to 15m', () => {
     const targetEmail = 'architect.lead@darc-design.bond';
@@ -74,8 +77,45 @@ test('Turnstile Resilience & Selective Account Challenge Escalation Suite', asyn
     assert.ok(typeof siteKey === 'string' && siteKey.length > 10, 'Site key must be a valid key');
   });
 
-  await t.test('3. Zero-Emoji Compliance across Auth and Rate Limiting modules', async () => {
-    // Verified implicitly through the executive icon test
-    assert.ok(true);
+  await t.test('3. Turnstile Appearance & Silent Renewal Architecture Verification', () => {
+    const authCode = fs.readFileSync(path.resolve('public/src/features/auth/auth.js'), 'utf8');
+    
+    // Strict compliance: Never use appearance: 'auto'
+    assert.ok(!authCode.includes("appearance: 'auto'"), "auth.js must not contain appearance: 'auto'");
+    assert.ok(authCode.includes("appearance: 'always'"), "auth.js must use valid appearance: 'always'");
+
+    // Proactive silent renewal at 240 seconds (4 minutes)
+    assert.ok(authCode.includes('240 * 1000'), 'auth.js must schedule silent renewal at 240s');
+    assert.ok(authCode.includes('_turnstileSilentRenewalTimer'), 'auth.js must manage renewal timer');
+
+    // Double-click submit debounce with AbortController
+    assert.ok(authCode.includes('_isLoginSubmitting'), 'auth.js must enforce synchronous double-click debounce');
+    assert.ok(authCode.includes('new AbortController()'), 'auth.js must abort redundant in-flight login requests');
+
+    // Event-driven token resolver queue
+    assert.ok(authCode.includes('_turnstileResolverQueue'), 'auth.js must feature event-driven resolver queue');
+  });
+
+  await t.test('4. Backend Login Performance & Preferences Handoff Verification', () => {
+    const backendCode = fs.readFileSync(path.resolve('darc-cloud-backend/src/index.js'), 'utf8');
+
+    // Asynchronous background writes decouple latency
+    assert.ok(backendCode.includes('bgTasks'), 'Backend must decouple non-critical login writes into background task');
+    assert.ok(backendCode.includes('waitUntil'), 'Backend must leverage waitUntil for async background execution');
+
+    // Preferences extraction
+    assert.ok(backendCode.includes('theme: preferredTheme'), 'Backend must extract client preferredTheme');
+    assert.ok(backendCode.includes('lang: preferredLang'), 'Backend must extract client preferredLang');
+    assert.ok(backendCode.includes('updatedCustomFields.theme = preferredTheme'), 'Backend must persist preferredTheme in custom_fields');
+    assert.ok(backendCode.includes('updatedCustomFields.lang = preferredLang'), 'Backend must persist preferredLang in custom_fields');
+  });
+
+  await t.test('5. Zero-Emoji Compliance across Auth and Rate Limiting modules', async () => {
+    const emojiRegex = /[\u{1F300}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
+    const authCode = fs.readFileSync(path.resolve('public/src/features/auth/auth.js'), 'utf8');
+    const rateLimitCode = fs.readFileSync(path.resolve('darc-cloud-backend/src/core/rate-limit.js'), 'utf8');
+
+    assert.ok(!emojiRegex.test(authCode), 'public/src/features/auth/auth.js must strictly contain zero emojis');
+    assert.ok(!emojiRegex.test(rateLimitCode), 'darc-cloud-backend/src/core/rate-limit.js must strictly contain zero emojis');
   });
 });
