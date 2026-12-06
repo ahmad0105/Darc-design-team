@@ -30,8 +30,6 @@ export function openOmnisearch() {
             type="text" 
             autocomplete="off" 
             placeholder="${esc(placeholderText)}" 
-            onfocus="this.placeholder=''" 
-            onblur="if(!this.value) this.placeholder='${esc(placeholderText)}'"
           />
           <button class="btn btn-ghost btn-sm" data-action="close-omnisearch" style="padding:4px 8px;">
             <kbd class="shortcut-kbd">ESC</kbd>
@@ -64,6 +62,12 @@ export function openOmnisearch() {
 
   const input = document.getElementById('omnisearch-input');
   if (input) {
+    input.addEventListener('focus', () => {
+      input.placeholder = '';
+    });
+    input.addEventListener('blur', () => {
+      if (!input.value) input.placeholder = placeholderText;
+    });
     input.focus();
     let searchRaf = null;
     input.addEventListener('input', (e) => {
@@ -208,7 +212,7 @@ export function renderOmnisearchResults(rawQuery) {
           id: p.id,
           title: choose(p.nameAr, p.nameEn),
           sub: `${p.code} · ${choose(p.clientAr, p.clientEn) || ''}`,
-          badge: `${p.progress}%`,
+          badge: `${Number(p.progress) || 0}%`,
           icon: 'building'
         });
         if (!q && results.length >= 5) break; // In empty query state, limit top suggestions
@@ -229,7 +233,7 @@ export function renderOmnisearchResults(rawQuery) {
           id: t.id,
           title: choose(t.titleAr, t.titleEn),
           sub: t.dueDate ? `${dateLabel(t.dueDate)}` : (choose(t.categoryAr, t.categoryEn) || ''),
-          badge: `${t.progress}%`,
+          badge: `${Number(t.progress) || 0}%`,
           icon: 'checklist'
         });
         if (!q && results.length >= 10) break;

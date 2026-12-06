@@ -94,11 +94,10 @@ export function recordRecentLocalMutation(id) {
 }
 
 /**
- * Check if the client is currently authenticated
+ * Check if the client is currently authenticated via server-backed session indicator cookie
  */
 function isAuthenticated() {
-  if (typeof localStorage === 'undefined') return false;
-  return hasSessionIndicator() && Boolean(localStorage.getItem('darc_token'));
+  return hasSessionIndicator();
 }
 
 /**
@@ -111,7 +110,7 @@ export function isDemoSession() {
     state.currentUser?.isDemo ||
     (state.data?.user && (state.data.user.id === 'usr_demo' || state.data.user.isDemo)) ||
     (state.currentUser && (state.currentUser.id === 'usr_demo' || state.currentUser.isDemo)) ||
-    (typeof localStorage !== 'undefined' && (localStorage.getItem('darc_user_id') === 'usr_demo' || localStorage.getItem('darc_last_email') === 'demo@darc-design.bond'))
+    (typeof localStorage !== 'undefined' && localStorage.getItem('darc_user_id') === 'usr_demo')
   );
 }
 
@@ -192,7 +191,7 @@ export function recalculateProjectProgressInMemory(projectId) {
 /**
  * Update the notification indicator dot in the topbar directly in DOM
  */
-function updateNotificationDotInDom() {
+export function updateNotificationDotInDom() {
   if (typeof document === 'undefined') return;
   const notifBtn = document.querySelector('[data-action="show-notifications"]');
   if (!notifBtn) return;
@@ -633,7 +632,7 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
       }
     } else if (tableName === 'notifications') {
       updateNotificationDotInDom();
-      if (typeof showNotifications === 'function' && document.querySelector('.modal-shell.notifications')) {
+      if (typeof showNotifications === 'function' && document.querySelector('.modal[data-modal="notifications"], .modal-notifications')) {
         showNotifications();
       }
     }
@@ -673,7 +672,7 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
       }
     } else if (tableName === 'notifications') {
       updateNotificationDotInDom();
-      if (typeof showNotifications === 'function' && document.querySelector('.modal-shell.notifications')) {
+      if (typeof showNotifications === 'function' && document.querySelector('.modal[data-modal="notifications"], .modal-notifications')) {
         showNotifications();
       }
     }
@@ -704,14 +703,18 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
           ? (record.messageAr || record.bodyAr || record.content || '')
           : (record.messageEn || record.bodyEn || record.content || '');
 
+        const notifUrl = record.taskId
+          ? (record.projectId
+            ? `${window.location.origin}/#project-detail?id=${encodeURIComponent(record.projectId)}&task=${encodeURIComponent(record.taskId)}`
+            : `${window.location.origin}/#tasks?task=${encodeURIComponent(record.taskId)}`)
+          : (record.projectId ? `${window.location.origin}/#project-detail?id=${encodeURIComponent(record.projectId)}` : window.location.href);
+
         dispatchUniversalNotification({
           title,
           body: bodyMsg,
           icon: '/favicon.ico',
           tag: record.id || 'darc-alert',
-          url: record.taskId 
-            ? `${window.location.origin}/#workspace?task=${record.taskId}`
-            : (record.projectId ? `${window.location.origin}/#project-detail?id=${record.projectId}` : window.location.href)
+          url: notifUrl
         }).catch(() => {});
 
         if (typeof showNotifications === 'function' && document.querySelector('.modal-notifications')) {
@@ -1114,6 +1117,13 @@ function startIdleCheck() {
   }, 60000);
 }
 
+export function ensureRealtimeConnected() {
+  if (!isAuthenticated()) return;
+  _isHibernating = false;
+  _isExplicitlyDisconnected = false;
+  connectSupabaseRealtime();
+}
+
 /**
  * Initialize Realtime Connection and Lifecycle Governors
  */
@@ -1254,6 +1264,8 @@ export function notifyStateMutation(delta = null) {
 
 if (typeof window !== 'undefined') {
   window.isRealtimeConnected = isRealtimeConnected;
+  window.ensureRealtimeConnected = ensureRealtimeConnected;
+  window.updateNotificationDotInDom = updateNotificationDotInDom;
   window.notifyStateMutation = notifyStateMutation;
   window.disconnectSupabaseRealtime = disconnectSupabaseRealtime;
   window.recordRecentLocalMutation = recordRecentLocalMutation;

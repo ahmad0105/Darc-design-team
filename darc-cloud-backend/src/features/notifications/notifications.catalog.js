@@ -81,8 +81,8 @@ export const NOTIFICATION_CATALOG = {
     defaultTitleAr: 'موعد تسليم قريب ⏰',
     defaultTitleEn: 'Due Soon Reminder ⏰',
     formatMessage: ({ taskTitle, daysLeft }) => ({
-      ar: `المهمة "${taskTitle}" تستحق التسليم خلال ${daysLeft || 1} يوم.`,
-      en: `Task "${taskTitle}" is due in ${daysLeft || 1} days.`
+      ar: `المهمة "${taskTitle}" تستحق التسليم خلال ${daysLeft ?? 1} يوم.`,
+      en: `Task "${taskTitle}" is due in ${daysLeft ?? 1} days.`
     })
   },
   overdue: {

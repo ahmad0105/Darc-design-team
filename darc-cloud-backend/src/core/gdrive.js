@@ -1,18 +1,19 @@
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
+import { singleFlight } from './cache.js';
 
 let _cachedOAuthToken = null;
 let _cachedOAuthExpiry = 0;
 
 let _devVars = null;
 async function resolveEnv(env, key) {
-  if (env[key]) return env[key];
+  if (env?.[key]) return env[key];
   if (!_devVars) {
+    _devVars = {};
     try {
       const { default: fs } = await import('node:fs');
       if (fs.existsSync('.dev.vars')) {
         const txt = fs.readFileSync('.dev.vars', 'utf8');
-        _devVars = {};
         txt.split('\n').forEach(l => {
           const idx = l.indexOf('=');
           if (idx > 0) {
@@ -27,7 +28,7 @@ async function resolveEnv(env, key) {
       _devVars = {};
     }
   }
-  return _devVars?.[key] || env[key];
+  return _devVars?.[key] || env?.[key];
 }
 
 /**
@@ -155,7 +156,7 @@ export async function uploadToGoogleDrive(env, fileBuffer, fileName, mimeType, p
   const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${data.id}?fields=webViewLink,webContentLink`, {
     headers: { 'Authorization': `Bearer ${token}` }
   });
-  const fileInfo = await fileRes.json();
+  const fileInfo = await fileRes.json().catch(() => ({}));
 
   return {
     id: data.id,
@@ -192,51 +193,60 @@ export async function getOrCreateFolder(env, folderName, parentId) {
     return _folderCache.get(cacheKey);
   }
 
-  const token = await getAccessToken(env);
-  const safeName = folderName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-  const safeParentId = cleanParentId.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-  const q = `name = '${safeName}' and '${safeParentId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
-
-  try {
-    const searchRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)`,
-      { headers: { 'Authorization': `Bearer ${token}` } }
-    );
-    const searchData = await searchRes.json().catch(() => ({}));
-    if (searchData.files && searchData.files.length > 0) {
-      const foundId = searchData.files[0].id;
-      _folderCache.set(cacheKey, foundId);
-      return foundId;
+  return singleFlight(`gdrive_folder:${cacheKey}`, async () => {
+    if (_folderCache.has(cacheKey)) {
+      return _folderCache.get(cacheKey);
     }
-  } catch (e) {
-    console.warn('[GDrive] Search folder error:', e.message);
-  }
-
-  // Folder doesn't exist, create it immediately
-  try {
-    const createRes = await fetch('https://www.googleapis.com/drive/v3/files', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        name: folderName,
-        mimeType: 'application/vnd.google-apps.folder',
-        parents: [cleanParentId]
-      })
-    });
-    const createData = await createRes.json();
-    if (createRes.ok && createData.id) {
-      _folderCache.set(cacheKey, createData.id);
-      return createData.id;
+    if (_folderCache.size > 1000) {
+      _folderCache.clear();
     }
-    console.warn('[GDrive] Failed to create folder:', createData);
-  } catch (e) {
-    console.warn('[GDrive] Create folder error:', e.message);
-  }
 
-  return cleanParentId; // fallback
+    const token = await getAccessToken(env);
+    const safeName = folderName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const safeParentId = cleanParentId.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const q = `name = '${safeName}' and '${safeParentId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+
+    try {
+      const searchRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)`,
+        { headers: { 'Authorization': `Bearer ${token}` } }
+      );
+      const searchData = await searchRes.json().catch(() => ({}));
+      if (searchData.files && searchData.files.length > 0) {
+        const foundId = searchData.files[0].id;
+        _folderCache.set(cacheKey, foundId);
+        return foundId;
+      }
+    } catch (e) {
+      console.warn('[GDrive] Search folder error:', e.message);
+    }
+
+    // Folder doesn't exist, create it immediately
+    try {
+      const createRes = await fetch('https://www.googleapis.com/drive/v3/files', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          name: folderName,
+          mimeType: 'application/vnd.google-apps.folder',
+          parents: [cleanParentId]
+        })
+      });
+      const createData = await createRes.json().catch(() => ({}));
+      if (createRes.ok && createData.id) {
+        _folderCache.set(cacheKey, createData.id);
+        return createData.id;
+      }
+      console.warn('[GDrive] Failed to create folder:', createData);
+    } catch (e) {
+      console.warn('[GDrive] Create folder error:', e.message);
+    }
+
+    return cleanParentId; // fallback
+  });
 }
 
 /**
@@ -256,7 +266,7 @@ export async function resolveTargetFolder(env, supabase, { projectId, taskId } =
         .from('projects')
         .select('name_ar, name_en, code')
         .eq('id', projectId)
-        .single();
+        .maybeSingle();
 
       if (project) {
         const projName = project.name_ar || project.name_en || projectId;
@@ -275,7 +285,7 @@ export async function resolveTargetFolder(env, supabase, { projectId, taskId } =
         .from('tasks')
         .select('title_ar, title_en')
         .eq('id', taskId)
-        .single();
+        .maybeSingle();
 
       if (task) {
         const taskName = task.title_ar || task.title_en || taskId;

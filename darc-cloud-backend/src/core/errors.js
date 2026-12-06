@@ -57,8 +57,12 @@ export function createErrorHandler() {
           .then(m => m.recordErrorIncident(c.env, serverIncident))
           .catch(e => console.warn('[ErrorHandler] Failed to auto-record server incident:', e.message));
 
-        if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-          c.executionCtx.waitUntil(recordPromise);
+        try {
+          if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
+            c.executionCtx.waitUntil(recordPromise);
+          }
+        } catch (_) {
+          // No ExecutionContext (e.g. Node/unit tests); promise already catches errors
         }
       } catch (logErr) {
         console.warn('[ErrorHandler] Interceptor error:', logErr.message);

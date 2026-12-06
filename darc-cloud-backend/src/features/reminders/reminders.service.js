@@ -19,6 +19,20 @@ export async function processDueReminders(supabase) {
     let count = 0;
     for (const rem of dueReminders) {
       try {
+        if (!rem.user_id || rem.user_id === 'usr_demo' || String(rem.user_id).startsWith('usr_demo')) {
+          continue;
+        }
+        // Atomically claim the reminder so concurrent workers/crons cannot dispatch duplicate alerts
+        const { data: claimed, error: claimErr } = await supabase
+          .from('reminders')
+          .update({ is_sent: true, sent_at: new Date().toISOString() })
+          .eq('id', rem.id)
+          .eq('is_sent', false)
+          .select('id')
+          .maybeSingle();
+
+        if (claimErr || !claimed) continue;
+
         await createNotification(supabase, {
           userId: rem.user_id,
           type: 'reminder',
@@ -28,11 +42,6 @@ export async function processDueReminders(supabase) {
           messageEn: rem.note_en || rem.title_en || 'You have a scheduled reminder due now',
           taskId: rem.task_id || null
         });
-
-        await supabase
-          .from('reminders')
-          .update({ is_sent: true, sent_at: new Date().toISOString() })
-          .eq('id', rem.id);
 
         count++;
       } catch (err) {

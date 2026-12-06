@@ -461,6 +461,11 @@ function startWorkflowPolling() {
   if (_pollingInterval) clearInterval(_pollingInterval);
   let pollCount = 0;
   _pollingInterval = setInterval(async () => {
+    if (typeof document !== 'undefined' && !document.getElementById('vault-content-area')) {
+      clearInterval(_pollingInterval);
+      _pollingInterval = null;
+      return;
+    }
     if (typeof document !== 'undefined' && document.hidden) return;
     pollCount++;
     const runs = await fetchVaultWorkflowRuns();
@@ -627,6 +632,11 @@ export function openRestoreWizardModal(targetFilename = 'latest') {
     progressBar.style.width = '0%';
 
     _activeHoldTimer = setInterval(() => {
+      if (!holdBtn.isConnected) {
+        clearInterval(_activeHoldTimer);
+        _activeHoldTimer = null;
+        return;
+      }
       const elapsed = Date.now() - startTime;
       _holdProgress = Math.min((elapsed / VAULT_CONFIG.HOLD_LATCH_MS) * 100, 100);
       progressBar.style.width = _holdProgress + '%';

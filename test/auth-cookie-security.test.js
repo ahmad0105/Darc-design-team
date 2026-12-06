@@ -1,0 +1,297 @@
+import test from 'node:test';
+import assert from 'node:assert';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Hono } from 'hono';
+import {
+  SESSION_COOKIE_NAME,
+  CLIENT_INDICATOR_COOKIE,
+  isSecureRequest,
+  setSessionCookie,
+  clearSessionCookie,
+  getSessionToken
+} from '../darc-cloud-backend/src/core/cookie.js';
+import { csrfGuardMiddleware } from '../darc-cloud-backend/src/core/security.js';
+import worker from '../darc-cloud-backend/src/index.js';
+
+function getSetCookies(headers) {
+  if (typeof headers.getSetCookie === 'function') {
+    return headers.getSetCookie();
+  }
+  const single = headers.get('set-cookie');
+  return single ? [single] : [];
+}
+
+test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', async (t) => {
+  await t.test('1. setSessionCookie issues HttpOnly, Secure, SameSite=Strict cookie on HTTPS production', async () => {
+    const app = new Hono();
+    app.post('/login', (c) => {
+      setSessionCookie(c, 'jwt.header.payload', 604800);
+      return c.json({ ok: true });
+    });
+
+    const res = await app.fetch(
+      new Request('https://api.darc-design.bond/login', { method: 'POST' }),
+      { ENVIRONMENT: 'production' }
+    );
+
+    const setCookies = getSetCookies(res.headers);
+    const sessionCookie = setCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    const indicatorCookie = setCookies.find((c) => c.startsWith(`${CLIENT_INDICATOR_COOKIE}=`));
+
+    assert.ok(sessionCookie, 'Primary darc_session Set-Cookie header must be present');
+    assert.ok(sessionCookie.includes('darc_session=jwt.header.payload'), 'Session cookie must contain the JWT');
+    assert.ok(sessionCookie.includes('HttpOnly'), 'Session cookie must have HttpOnly flag');
+    assert.ok(sessionCookie.includes('Secure'), 'Session cookie must have Secure flag');
+    assert.ok(sessionCookie.includes('SameSite=Strict'), 'Session cookie must enforce SameSite=Strict');
+    assert.ok(sessionCookie.includes('Path=/'), 'Session cookie must scope to Path=/');
+    assert.ok(sessionCookie.includes('Domain=.darc-design.bond'), 'Session cookie must bind to .darc-design.bond');
+    assert.ok(sessionCookie.includes('Max-Age=604800'), 'Session cookie must set Max-Age');
+
+    assert.ok(indicatorCookie, 'Client presence indicator cookie must be present');
+    assert.ok(indicatorCookie.includes('darc_logged_in=1'), 'Indicator cookie must only contain presence flag');
+    assert.ok(!indicatorCookie.includes('HttpOnly'), 'Indicator cookie must be readable by frontend session checks');
+    assert.ok(indicatorCookie.includes('Secure'), 'Indicator cookie must have Secure flag');
+    assert.ok(indicatorCookie.includes('SameSite=Strict'), 'Indicator cookie must enforce SameSite=Strict');
+  });
+
+  await t.test('2. isSecureRequest is fail-secure (Secure=true everywhere except plain HTTP localhost dev)', () => {
+    const mockCtx = (url, headers = {}, env = {}) => ({
+      req: {
+        url,
+        header: (name) => headers[name.toLowerCase()] || undefined
+      },
+      env
+    });
+
+    assert.strictEqual(isSecureRequest(mockCtx('https://api.darc-design.bond/api/auth/login')), true);
+    assert.strictEqual(isSecureRequest(mockCtx('http://internal.worker/api/auth/login', { 'x-forwarded-proto': 'https' })), true);
+    assert.strictEqual(isSecureRequest(mockCtx('http://localhost:8787/api/auth/login', {}, { ENVIRONMENT: 'production' })), true);
+    assert.strictEqual(isSecureRequest(mockCtx('http://staging.darc-design.bond/api/auth/login')), true);
+    assert.strictEqual(isSecureRequest(mockCtx('http://localhost:8787/api/auth/login')), false);
+    assert.strictEqual(isSecureRequest(mockCtx('http://127.0.0.1:8787/api/auth/login')), false);
+  });
+
+  await t.test('3. getSessionToken reads strictly from HttpOnly cookie and rejects Authorization Bearer', async () => {
+    const app = new Hono();
+    app.get('/whoami', (c) => c.json({ token: getSessionToken(c) }));
+
+    // Valid HttpOnly cookie
+    const resCookie = await app.fetch(
+      new Request('https://api.darc-design.bond/whoami', {
+        headers: { Cookie: `${SESSION_COOKIE_NAME}=valid_cookie_jwt` }
+      })
+    );
+    const dataCookie = await resCookie.json();
+    assert.strictEqual(dataCookie.token, 'valid_cookie_jwt', 'Must read JWT from darc_session cookie');
+
+    // Authorization Bearer ONLY (no cookie) -> MUST BE REJECTED
+    const resBearer = await app.fetch(
+      new Request('https://api.darc-design.bond/whoami', {
+        headers: { Authorization: 'Bearer leaked_localstorage_jwt' }
+      })
+    );
+    const dataBearer = await resBearer.json();
+    assert.strictEqual(dataBearer.token, null, 'Must reject Authorization Bearer header without HttpOnly cookie');
+
+    // Browser preference cookies + Authorization Bearer -> MUST BE REJECTED
+    const resMixed = await app.fetch(
+      new Request('https://api.darc-design.bond/whoami', {
+        headers: {
+          Cookie: 'darc_theme=dark; darc_lang=ar',
+          Authorization: 'Bearer ghost_session_jwt'
+        }
+      })
+    );
+    const dataMixed = await resMixed.json();
+    assert.strictEqual(dataMixed.token, null, 'Must never resurrect deleted cookie session via Bearer header');
+  });
+
+  await t.test('4. clearSessionCookie expires cookies with matching HttpOnly, Secure, SameSite=Strict attributes', async () => {
+    const app = new Hono();
+    app.post('/logout', (c) => {
+      clearSessionCookie(c);
+      return c.json({ ok: true });
+    });
+
+    const res = await app.fetch(
+      new Request('https://api.darc-design.bond/logout', { method: 'POST' }),
+      { ENVIRONMENT: 'production' }
+    );
+
+    const setCookies = getSetCookies(res.headers);
+    const clearedSession = setCookies.filter((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    assert.ok(clearedSession.length >= 2, 'Must clear both domain-scoped and host-only session cookies');
+    for (const cookieStr of clearedSession) {
+      assert.ok(cookieStr.includes('HttpOnly'), 'Cleared session cookie must preserve HttpOnly');
+      assert.ok(cookieStr.includes('Secure'), 'Cleared session cookie must preserve Secure');
+      assert.ok(cookieStr.includes('SameSite=Strict'), 'Cleared session cookie must preserve SameSite=Strict');
+      assert.ok(cookieStr.includes('Max-Age=0') || cookieStr.includes('Expires=Thu, 01 Jan 1970'), 'Cleared cookie must expire immediately');
+    }
+  });
+
+  await t.test('5. End-to-End Worker Login, Protected Route, and Logout enforce HttpOnly cookie auth (zero JWT in JSON)', async () => {
+    const testEnv = {
+      ENVIRONMENT: 'production',
+      JWT_SECRET: 'test_super_secret_key_for_cookie_auth_suite_2026'
+    };
+
+    // A. Login via real worker endpoint (demo sandbox avoids external DB)
+    const loginRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Origin': 'https://panel.darc-design.bond'
+        },
+        body: JSON.stringify({
+          email: 'demo@darc-design.bond',
+          password: 'demo123456',
+          turnstileToken: 'bypass_dev'
+        })
+      }),
+      testEnv
+    );
+
+    assert.strictEqual(loginRes.status, 200, 'Login must succeed with 200 OK');
+    const loginJson = await loginRes.json();
+    assert.strictEqual(loginJson.token, undefined, 'Login JSON response MUST NOT expose JWT token to frontend JS');
+    assert.strictEqual(loginJson.ok, true, 'Login JSON response must confirm ok: true');
+    assert.ok(loginJson.user, 'Login JSON response must include safe user profile');
+
+    const setCookies = getSetCookies(loginRes.headers);
+    const sessionHeader = setCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    assert.ok(sessionHeader, 'Login must emit darc_session Set-Cookie');
+    assert.ok(sessionHeader.includes('HttpOnly'), 'Login darc_session must be HttpOnly');
+    assert.ok(sessionHeader.includes('Secure'), 'Login darc_session must be Secure');
+    assert.ok(sessionHeader.includes('SameSite=Strict'), 'Login darc_session must be SameSite=Strict');
+
+    const jwtValue = sessionHeader.split(';')[0].split('=')[1];
+    assert.ok(jwtValue && jwtValue.split('.').length === 3, 'darc_session cookie must contain a valid 3-part JWT');
+
+    // B. Protected route with HttpOnly Cookie succeeds
+    const bootstrapCookieRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/bootstrap', {
+        method: 'GET',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Cookie': `${SESSION_COOKIE_NAME}=${jwtValue}`
+        }
+      }),
+      testEnv
+    );
+    assert.strictEqual(bootstrapCookieRes.status, 200, 'Protected route must succeed when valid HttpOnly cookie is sent');
+
+    // C. Protected route with Authorization Bearer ONLY (without cookie) is rejected with 401
+    const bootstrapBearerRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/bootstrap', {
+        method: 'GET',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Authorization': `Bearer ${jwtValue}`
+        }
+      }),
+      testEnv
+    );
+    assert.strictEqual(bootstrapBearerRes.status, 401, 'Protected route must reject Authorization Bearer without HttpOnly cookie');
+
+    // D. Logout clears the HttpOnly cookie
+    const logoutRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/logout', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Cookie': `${SESSION_COOKIE_NAME}=${jwtValue}`
+        }
+      }),
+      testEnv
+    );
+    assert.strictEqual(logoutRes.status, 200, 'Logout must succeed');
+    const logoutCookies = getSetCookies(logoutRes.headers);
+    const cleared = logoutCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    assert.ok(cleared && cleared.includes('SameSite=Strict') && cleared.includes('HttpOnly'), 'Logout must clear HttpOnly SameSite=Strict cookie');
+  });
+
+  await t.test('6. CSRF Guard blocks cookie-authenticated state-changing requests without valid Origin/Referer', async () => {
+    const app = new Hono();
+    app.use('/api/*', csrfGuardMiddleware());
+    app.post('/api/test-mutation', (c) => c.json({ ok: true }));
+
+    // Cookie present + missing Origin/Referer (even if Authorization header is spoofed) -> 403
+    const missingOriginRes = await app.fetch(
+      new Request('https://api.darc-design.bond/api/test-mutation', {
+        method: 'POST',
+        headers: {
+          'Cookie': `${SESSION_COOKIE_NAME}=jwt.val.sig`,
+          'Authorization': 'Bearer dummy'
+        }
+      })
+    );
+    assert.strictEqual(missingOriginRes.status, 403, 'Cookie-authenticated mutation without Origin/Referer must be blocked');
+
+    // Cross-site Origin -> 403
+    const evilOriginRes = await app.fetch(
+      new Request('https://api.darc-design.bond/api/test-mutation', {
+        method: 'POST',
+        headers: {
+          'Cookie': `${SESSION_COOKIE_NAME}=jwt.val.sig`,
+          'Origin': 'https://evil-attacker.example'
+        }
+      })
+    );
+    assert.strictEqual(evilOriginRes.status, 403, 'Cross-site Origin must be rejected');
+
+    // Allowed same-site Origin -> 200
+    const allowedOriginRes = await app.fetch(
+      new Request('https://api.darc-design.bond/api/test-mutation', {
+        method: 'POST',
+        headers: {
+          'Cookie': `${SESSION_COOKIE_NAME}=jwt.val.sig`,
+          'Origin': 'https://panel.darc-design.bond'
+        }
+      })
+    );
+    assert.strictEqual(allowedOriginRes.status, 200, 'Allowed Origin must pass CSRF guard');
+  });
+
+  await t.test('7. Static Audit: Frontend never stores/reads/sends JWT in localStorage or Authorization header', () => {
+    const frontendFiles = [
+      'public/src/core/api.js',
+      'public/src/core/events.js',
+      'public/src/core/realtime.js',
+      'public/src/core/router.js',
+      'public/src/core/utils.js',
+      'public/src/features/auth/auth.js'
+    ];
+
+    for (const relPath of frontendFiles) {
+      const code = fs.readFileSync(path.resolve(relPath), 'utf8');
+      assert.ok(!code.includes('darc_token'), `${relPath} must not reference localStorage darc_token`);
+      assert.ok(!code.includes('Bearer ${'), `${relPath} must not construct Authorization Bearer headers`);
+    }
+
+    const apiCode = fs.readFileSync(path.resolve('public/src/core/api.js'), 'utf8');
+    assert.ok(apiCode.includes("credentials: 'include'"), 'api.js must send credentials: include for HttpOnly cookies');
+
+    const eventsCode = fs.readFileSync(path.resolve('public/src/core/events.js'), 'utf8');
+    assert.ok(eventsCode.includes('xhr.withCredentials = true'), 'events.js XHR uploads must use xhr.withCredentials = true');
+
+    const indexHtml = fs.readFileSync(path.resolve('public/index.html'), 'utf8');
+    assert.ok(indexHtml.includes("localStorage.removeItem('darc_token')"), 'index.html pre-flight must purge legacy localStorage darc_token');
+
+    const utilsCode = fs.readFileSync(path.resolve('public/src/core/utils.js'), 'utf8');
+    assert.ok(utilsCode.includes('SameSite=Strict'), 'utils.js session indicator cookie must align with SameSite=Strict');
+  });
+
+  await t.test('8. Static Audit: Backend auth endpoints never leak JWT in JSON responses', () => {
+    const authRoutes = fs.readFileSync(path.resolve('darc-cloud-backend/src/features/auth/auth.routes.js'), 'utf8');
+    assert.ok(!authRoutes.includes('token: sessionToken'), 'auth.routes.js must never return sessionToken in JSON');
+
+    const usersRoutes = fs.readFileSync(path.resolve('darc-cloud-backend/src/features/users/users.routes.js'), 'utf8');
+    assert.ok(!usersRoutes.includes('{ ok: true, token,'), 'users.routes.js impersonate must never return JWT in JSON');
+
+    const indexCode = fs.readFileSync(path.resolve('darc-cloud-backend/src/index.js'), 'utf8');
+    assert.ok(!indexCode.includes('return c.json({ token,'), 'index.js demo login must never return JWT in JSON');
+    assert.ok(!indexCode.includes('return c.json({\n    token,'), 'index.js login must never return JWT in JSON');
+  });
+});

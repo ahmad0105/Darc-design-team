@@ -394,8 +394,12 @@ export async function recordErrorIncident(env, report = {}) {
 
   const nowIso = new Date().toISOString();
 
-  // Deduplication & Aggregation: Check if an active incident with matching fingerprint exists in recent memory
-  const existing = _telemetryStore.recentIncidents.find(i => i.fingerprint === fingerprint && i.status === 'active');
+  // Deduplication & Aggregation: Check if an active incident with matching fingerprint exists within the same sandbox (demo vs real)
+  const existing = _telemetryStore.recentIncidents.find(i =>
+    i.fingerprint === fingerprint &&
+    i.status === 'active' &&
+    Boolean(i.isDemo || String(i.userId || '').startsWith('usr_demo')) === isDemoUser
+  );
   if (existing) {
     existing.occurrences = (existing.occurrences || 1) + 1;
     existing.lastSeenAt = nowIso;
@@ -416,8 +420,7 @@ export async function recordErrorIncident(env, report = {}) {
           await supabase.from('audit_logs')
             .update({ details: existing })
             .eq('entity_type', 'incident')
-            .eq('entity_id', existing.id)
-            .catch(() => {});
+            .eq('entity_id', existing.id);
         }
       } catch (e) {}
     }
@@ -436,6 +439,7 @@ export async function recordErrorIncident(env, report = {}) {
   // Create new Incident record
   const incident = {
     id: 'inc_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6),
+    isDemo: isDemoUser,
     fingerprint,
     occurrences: 1,
     firstSeenAt: nowIso,
@@ -514,24 +518,28 @@ export async function recordErrorIncident(env, report = {}) {
     try {
       const supabase = getDB(env);
       if (supabase) {
-        await supabase.from('audit_logs').insert([{
+        const isValidRealUserId = typeof userId === 'string' && userId.startsWith('usr_') && !userId.startsWith('usr_demo');
+        const { error: audErr } = await supabase.from('audit_logs').insert([{
           id: 'aud_' + incident.id,
-          user_id: userId.startsWith('usr_') && !userId.startsWith('usr_demo') ? userId : null,
+          user_id: isValidRealUserId ? userId : null,
           action: 'error_incident',
           entity_type: 'incident',
           entity_id: incident.id,
           details: incident
-        }]).catch(e => console.warn('[Telemetry] Supabase audit log insert error:', e.message));
+        }]);
+        if (audErr) console.warn('[Telemetry] Supabase audit log insert error:', audErr.message);
 
-        await createNotification(supabase, {
-          userId,
-          type: 'escalation',
-          titleAr: `🚨 ${incident.titleAr}`,
-          titleEn: `🚨 ${incident.titleEn}`,
-          messageAr: `المستخدم: ${profile.name} (${profile.email})\n${incident.errorMessage}\nتم إرسال بريد تنبيه للإدارة.`,
-          messageEn: `User: ${profile.name} (${profile.email})\n${incident.errorMessage}\nAlert email sent to admin.`,
-          content: incident.errorMessage
-        }).catch(() => {});
+        if (isValidRealUserId) {
+          await createNotification(supabase, {
+            userId,
+            type: 'escalation',
+            titleAr: `🚨 ${incident.titleAr}`,
+            titleEn: `🚨 ${incident.titleEn}`,
+            messageAr: `المستخدم: ${profile.name} (${profile.email})\n${incident.errorMessage}\nتم إرسال بريد تنبيه للإدارة.`,
+            messageEn: `User: ${profile.name} (${profile.email})\n${incident.errorMessage}\nAlert email sent to admin.`,
+            content: incident.errorMessage
+          }).catch(() => {});
+        }
       }
     } catch (err) {
       console.warn('[Telemetry] Error persisting incident to Supabase:', err);
@@ -996,13 +1004,19 @@ export function trackIpTimeframeVisit(rawIp, isNewVisit, clientContext = {}) {
     _timeframeData.allTimeVisits++;
   }
 
-  // Deduplicate unique visitors by anonymized composite key:
-  // If this device/IP has already visited within the time window, adding to Set does not increase its size
-  _timeframeData.todayIps.add(compositeVisitorKey);
-  _timeframeData.weekIps.add(compositeVisitorKey);
-  _timeframeData.monthIps.add(compositeVisitorKey);
-  _timeframeData.yearIps.add(compositeVisitorKey);
-  _timeframeData.allTimeIps.add(compositeVisitorKey);
+  // Deduplicate unique visitors by anonymized composite key with bounded memory caps:
+  const addBounded = (set, val, limit = 10000) => {
+    set.add(val);
+    if (set.size > limit) {
+      const oldest = set.values().next().value;
+      if (oldest) set.delete(oldest);
+    }
+  };
+  addBounded(_timeframeData.todayIps, compositeVisitorKey);
+  addBounded(_timeframeData.weekIps, compositeVisitorKey);
+  addBounded(_timeframeData.monthIps, compositeVisitorKey);
+  addBounded(_timeframeData.yearIps, compositeVisitorKey);
+  addBounded(_timeframeData.allTimeIps, compositeVisitorKey);
 }
 
 export function recordTelemetryHeartbeat(env, {
@@ -1021,7 +1035,8 @@ export function recordTelemetryHeartbeat(env, {
   errorCount = 0,
   longTaskCount = 0,
   currentView = 'dashboard',
-  isDemo = false
+  isDemo = false,
+  suppressAnomaly = false
 }) {
   // Shield: Demo sessions do not mutate production live visits, IP logs, or active visitor maps
   if (isDemo || userId === 'usr_demo' || (userId && String(userId).startsWith('usr_demo'))) {
@@ -1030,6 +1045,9 @@ export function recordTelemetryHeartbeat(env, {
   const normCountry = (country && country.toUpperCase()) || 'AE';
   const normCity = city || (normCountry === 'AE' ? 'Dubai' : normCountry === 'SA' ? 'Riyadh' : 'Cairo');
   const safeDuration = Math.min(Math.max(Number(durationSeconds) || 30, 5), 3600);
+  const safeMemoryMb = Math.max(0, Math.min(Number(memoryMb) || 0, 4096));
+  const safeErrorCount = Math.max(0, Math.min(Math.round(Number(errorCount) || 0), 1000));
+  const safeLongTaskCount = Math.max(0, Math.min(Math.round(Number(longTaskCount) || 0), 1000));
   const now = Date.now();
 
   const cleanIp = ip.replace(/\.\d+$/, '.xxx');
@@ -1048,9 +1066,9 @@ export function recordTelemetryHeartbeat(env, {
     trackIpTimeframeVisit(ip, false, { deviceType, browser, os });
     existingSession.lastPing = now;
     existingSession.durationSeconds += safeDuration;
-    existingSession.memoryMb = Math.round(memoryMb || existingSession.memoryMb);
+    existingSession.memoryMb = Math.round(safeMemoryMb || existingSession.memoryMb);
     existingSession.currentView = currentView;
-    if (errorCount > 0) existingSession.errorCount += errorCount;
+    if (safeErrorCount > 0) existingSession.errorCount += safeErrorCount;
 
     _telemetryStore.liveDurationSeconds += safeDuration;
     sessionEntry = existingSession;
@@ -1083,8 +1101,8 @@ export function recordTelemetryHeartbeat(env, {
       browser,
       os,
       durationSeconds: safeDuration,
-      memoryMb: Math.round(memoryMb || 45),
-      errorCount: errorCount || 0,
+      memoryMb: Math.round(safeMemoryMb || 45),
+      errorCount: safeErrorCount,
       currentView
     };
 
@@ -1095,6 +1113,10 @@ export function recordTelemetryHeartbeat(env, {
 
     if (visitorId && !_seenVisitorsSet.has(visitorId)) {
       _seenVisitorsSet.add(visitorId);
+      if (_seenVisitorsSet.size > 10000) {
+        const oldestVisitor = _seenVisitorsSet.values().next().value;
+        if (oldestVisitor) _seenVisitorsSet.delete(oldestVisitor);
+      }
     }
 
     // Increment geographic and technical counters strictly on NEW visits
@@ -1120,31 +1142,36 @@ export function recordTelemetryHeartbeat(env, {
     }
   }
 
-  // Periodic cleanup of inactive sessions (>60 mins) to prevent memory leak
+  // Periodic cleanup of inactive sessions (>60 mins) and hard cap to prevent memory leak
   if (_activeSessionsMap.size > 200) {
     for (const [k, v] of _activeSessionsMap.entries()) {
       if (now - v.lastPing > 60 * 60 * 1000) {
         _activeSessionsMap.delete(k);
       }
     }
+    while (_activeSessionsMap.size > 500) {
+      const oldestKey = _activeSessionsMap.keys().next().value;
+      if (!oldestKey) break;
+      _activeSessionsMap.delete(oldestKey);
+    }
   }
 
   // Anomaly & Excessive Resource Consumption Detection
-  const isHighMemory = memoryMb > 135;
-  const isHighErrors = errorCount >= 2;
-  const isHighLongTasks = longTaskCount >= 4;
+  const isHighMemory = safeMemoryMb > 135;
+  const isHighErrors = safeErrorCount >= 2;
+  const isHighLongTasks = safeLongTaskCount >= 4;
 
-  if (isHighMemory || isHighErrors || isHighLongTasks) {
+  if (!suppressAnomaly && (isHighMemory || isHighErrors || isHighLongTasks)) {
     const anomalyType = isHighMemory ? 'high_memory' : (isHighErrors ? 'client_errors' : 'cpu_longtasks');
     const severity = isHighMemory && isHighErrors ? 'critical' : 'high';
 
     const titleAr = isHighMemory
-      ? `⚠️ استهلاك ذاكرة مرتفع (${Math.round(memoryMb)}MB) على جهاز مسجل`
-      : `⚠️ رصد أخطاء متكررة (${errorCount}) على جهاز المستخدم`;
+      ? `⚠️ استهلاك ذاكرة مرتفع (${Math.round(safeMemoryMb)}MB) على جهاز مسجل`
+      : `⚠️ رصد أخطاء متكررة (${safeErrorCount}) على جهاز المستخدم`;
 
     const titleEn = isHighMemory
-      ? `⚠️ High Memory Consumption (${Math.round(memoryMb)}MB) Detected`
-      : `⚠️ Client Runtime Errors (${errorCount}) Detected`;
+      ? `⚠️ High Memory Consumption (${Math.round(safeMemoryMb)}MB) Detected`
+      : `⚠️ Client Runtime Errors (${safeErrorCount}) Detected`;
 
     const detailAr = `تم تحسس استهلاك غير معتاد للموارد من جهاز (${deviceType}/${browser}) في ${normCity}، ${COUNTRY_NAMES[normCountry]?.nameAr || normCountry}. تم تفعيل التنظيف التلقائي للحفاظ على أداء المنصة.`;
     const detailEn = `Abnormal resource usage detected from device (${deviceType}/${browser}) in ${normCity}, ${normCountry}. Auto-mitigation and sandbox bounds enforced.`;
@@ -1180,7 +1207,7 @@ export function recordTelemetryHeartbeat(env, {
       errorMessage: detailAr,
       deviceType,
       browser,
-      memoryMb,
+      memoryMb: safeMemoryMb,
       country: normCountry,
       city: normCity,
       ip: maskIp(sessionEntry.ip),
@@ -1202,7 +1229,7 @@ export function getTelemetryAnalytics() {
   const countries = [];
   for (const [code, visits] of _telemetryStore.countriesMap.entries()) {
     const meta = COUNTRY_NAMES[code] || { nameAr: code, nameEn: code, flag: '🌐' };
-    const percent = Math.min(100, Math.round((visits / totalVisits) * 1000) / 10);
+    const percent = totalVisits > 0 ? Math.min(100, Math.round((visits / totalVisits) * 1000) / 10) : 0;
     countries.push({
       code,
       nameAr: meta.nameAr,

@@ -10,13 +10,14 @@ export async function createNotification(supabase, entry) {
       const { addDemoNotification } = await import('../demo/demo.service.js');
       return addDemoNotification(entry);
     }
+    if (!supabase || !targetUserId) return null;
 
     const std = buildStandardNotification(entry);
     const id = 'notif_' + (crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(8).toString('hex'));
 
-    await supabase.from('notifications').insert([{
+    const { error } = await supabase.from('notifications').insert([{
       id,
-      user_id: entry.userId || entry.user_id,
+      user_id: targetUserId,
       type: std.type,
       title_ar: std.titleAr,
       title_en: std.titleEn,
@@ -31,19 +32,21 @@ export async function createNotification(supabase, entry) {
       read_at: null,
       created_at: new Date().toISOString()
     }]);
+    if (error) {
+      console.warn('[Notifications] Insert failed:', error.message);
+      return null;
+    }
 
     // Dispatch WhatsApp alert to the individual user if they have a real phone number configured
-    if (targetUserId) {
-      import('../whatsapp/whatsapp.service.js').then(({ dispatchDirectNotificationAlert }) => {
-        dispatchDirectNotificationAlert(supabase, targetUserId, {
-          title: std.titleAr,
-          content: std.messageAr,
-          type: std.type,
-          taskId: entry.taskId || entry.task_id,
-          projectId: entry.projectId || entry.project_id
-        }).catch(err => console.warn('[WhatsApp Direct Alert]', err.message));
-      }).catch(() => {});
-    }
+    import('../whatsapp/whatsapp.service.js').then(({ dispatchDirectNotificationAlert }) => {
+      dispatchDirectNotificationAlert(supabase, targetUserId, {
+        title: std.titleAr,
+        content: std.messageAr,
+        type: std.type,
+        taskId: entry.taskId || entry.task_id,
+        projectId: entry.projectId || entry.project_id
+      }).catch(err => console.warn('[WhatsApp Direct Alert]', err.message));
+    }).catch(() => {});
   } catch(e) {
     console.warn('[Notifications] Could not create:', e.message);
   }
@@ -71,31 +74,39 @@ export async function createBatchNotifications(supabase, entries = []) {
       }
     }
 
-    if (realEntries.length === 0) return;
+    if (realEntries.length === 0 || !supabase) return;
 
-    const rows = realEntries.map(entry => {
-      const std = buildStandardNotification(entry);
-      const id = 'notif_' + (crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(8).toString('hex'));
-      return {
-        id,
-        user_id: entry.userId || entry.user_id,
-        type: std.type,
-        title_ar: std.titleAr,
-        title_en: std.titleEn,
-        message_ar: std.messageAr,
-        message_en: std.messageEn,
-        body_ar: std.messageAr,
-        body_en: std.messageEn,
-        content: std.content,
-        task_id: entry.taskId || entry.task_id || null,
-        project_id: entry.projectId || entry.project_id || null,
-        read: false,
-        read_at: null,
-        created_at: new Date().toISOString()
-      };
-    });
+    const rows = realEntries
+      .filter(entry => Boolean(entry.userId || entry.user_id))
+      .map(entry => {
+        const std = buildStandardNotification(entry);
+        const id = 'notif_' + (crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(8).toString('hex'));
+        return {
+          id,
+          user_id: entry.userId || entry.user_id,
+          type: std.type,
+          title_ar: std.titleAr,
+          title_en: std.titleEn,
+          message_ar: std.messageAr,
+          message_en: std.messageEn,
+          body_ar: std.messageAr,
+          body_en: std.messageEn,
+          content: std.content,
+          task_id: entry.taskId || entry.task_id || null,
+          project_id: entry.projectId || entry.project_id || null,
+          read: false,
+          read_at: null,
+          created_at: new Date().toISOString()
+        };
+      });
 
-    await supabase.from('notifications').insert(rows);
+    if (rows.length === 0) return;
+
+    const { error } = await supabase.from('notifications').insert(rows);
+    if (error) {
+      console.warn('[Notifications] Batch insert failed:', error.message);
+      return;
+    }
 
     // Dispatch WhatsApp direct alerts in parallel
     import('../whatsapp/whatsapp.service.js').then(({ dispatchDirectNotificationAlert }) => {
@@ -118,13 +129,14 @@ export async function createBatchNotifications(supabase, entries = []) {
 
 export function extractMentions(content, users) {
   const mentioned = [];
+  if (!content || typeof content !== 'string') return mentioned;
   const regex = /@([\p{L}\p{N}_.\-]+)/gu;
   let match;
   while ((match = regex.exec(content)) !== null) {
     const handle = match[1].toLowerCase();
     const user = (users || []).find(u =>
-      (u.name || '').toLowerCase().replace(/\s/g,'').includes(handle) ||
-      (u.nameEn || u.name_en || '').toLowerCase().replace(/\s/g,'').includes(handle) ||
+      (u.name || '').toLowerCase().replace(/\s+/g, '') === handle ||
+      (u.nameEn || u.name_en || '').toLowerCase().replace(/\s+/g, '') === handle ||
       (u.email || '').toLowerCase().split('@')[0] === handle ||
       (u.id || '').toLowerCase() === handle
     );

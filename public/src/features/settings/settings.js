@@ -186,7 +186,7 @@ export function exportAuditLogsXLS(logs = null) {
       <tr>
         <th colspan="7" class="title" style="font-size:18px;font-weight:bold;background:#0d6269;color:#ffffff;text-align:center;padding:12px;">
           ${logoUrl ? `<img src="${esc(logoUrl)}" height="38" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:10px;" />` : ''}
-          <span style="vertical-align:middle;">${choose('سجل الرقابة والتدقيق الأمني والعمليات — ' + companyName, 'Audit & Security Trail Report — ' + companyName)}</span>
+          <span style="vertical-align:middle;">${choose('سجل الرقابة والتدقيق الأمني والعمليات — ' + esc(companyName), 'Audit & Security Trail Report — ' + esc(companyName))}</span>
         </th>
       </tr>
       <tr>
@@ -223,7 +223,7 @@ export function exportAuditLogsXLS(logs = null) {
       detailsStr = log.details.title || log.details.name;
     } else if (log.action === 'status_change') {
       detailsStr = `${statusText(log.details?.oldStatus)} → ${statusText(log.details?.newStatus)}`;
-    } else if (typeof log.details === 'object') {
+    } else if (log.details && typeof log.details === 'object') {
       detailsStr = JSON.stringify(log.details);
     } else {
       detailsStr = String(log.details || log.entityId || '—');
@@ -299,7 +299,7 @@ export function printAuditReport(logs = null) {
       detailsStr = log.details.title || log.details.name;
     } else if (log.action === 'status_change') {
       detailsStr = `${statusText(log.details?.oldStatus)} → ${statusText(log.details?.newStatus)}`;
-    } else if (typeof log.details === 'object') {
+    } else if (log.details && typeof log.details === 'object') {
       detailsStr = JSON.stringify(log.details);
     } else {
       detailsStr = String(log.details || log.entityId || '—');
@@ -1011,7 +1011,7 @@ export function renderSettings() {
                             <button class="btn btn-soft btn-sm" data-action="open-user" data-user-id="${esc(user.id)}">${t('edit')}</button>
                             ${user.id !== state.data?.user?.id ? `
                               <button class="btn btn-soft btn-sm" data-action="force-password-user" data-user-id="${esc(user.id)}" title="${user.status === 'pending' ? choose('تفعيل الحساب يدوياً', 'Activate manually') : choose('تغيير كلمة المرور', 'Change password')}">${icon(user.status === 'pending' ? 'check' : 'settings', 13)}</button>
-                              ${canImpersonate ? `<button class="btn btn-soft btn-sm" data-action="impersonate-user" data-user-id="${esc(user.id)}" title="دخول كـ هذا الحساب">${icon('user', 13)}</button>` : ''}
+                              ${canImpersonate ? `<button class="btn btn-soft btn-sm" data-action="impersonate-user" data-user-id="${esc(user.id)}" title="${choose('دخول كـ هذا الحساب', 'Impersonate this account')}">${icon('user', 13)}</button>` : ''}
                             ` : ''}
                             ${user.id !== state.data?.user?.id && user.email ? `<button class="btn btn-ghost btn-sm" data-action="invite-user" data-user-id="${esc(user.id)}">${icon('send', 13)}</button>` : ''}
                             ${user.id !== state.data?.user?.id ? `<button class="btn btn-danger btn-sm" data-action="deactivate-user" data-user-id="${esc(user.id)}">${icon('trash', 13)}</button>` : ''}
@@ -1049,7 +1049,7 @@ export function renderSettings() {
                   ${role.builtIn ? `<span class="role-system-badge">${icon('shield', 11)} ${t('builtIn')}</span>` : ''}
                 </div>
                 <p class="role-desc">${esc(choose(role.descriptionAr, role.descriptionEn))}</p>
-                <div class="role-meta">${role.permissions.includes('*') ? choose('صلاحية كاملة', 'Full access') : `${role.permissions.length} ${t('permissionCount')}`}</div>
+                <div class="role-meta">${(role.permissions || []).includes('*') ? choose('صلاحية كاملة', 'Full access') : `${(role.permissions || []).length} ${t('permissionCount')}`}</div>
               </div>
               <div class="role-actions">
                 <button class="btn btn-soft btn-sm" data-action="open-role" data-role-id="${esc(role.id)}">${icon('edit', 13)} ${t('edit')}</button>
@@ -1208,7 +1208,7 @@ export function renderSettings() {
                         ${isProject
           ? `<span class="mini-badge" style="background:var(--mint);color:var(--teal);">${choose('مشروع رئيسي', 'Primary Project')}</span>`
           : (parentDisplayName
-            ? `${icon('building', 11)} <span>${esc(parentDisplayName)}${parentCode ? ` (${esc(parentCode)})` : ''}</span>${isDoc && item.taskTitleAr ? ` <span style="font-size:11px;color:var(--muted)">· ${esc(item.taskTitleAr)}</span>` : ''}`
+            ? `${icon('building', 11)} <span>${esc(parentDisplayName)}${parentCode ? ` (${esc(parentCode)})` : ''}</span>${isDoc && (item.taskTitleAr || item.taskTitleEn) ? ` <span style="font-size:11px;color:var(--muted)">· ${esc(choose(item.taskTitleAr, item.taskTitleEn || item.taskTitleAr))}</span>` : ''}`
             : `<span style="color:var(--muted)">—</span>`
           )
         }
@@ -1308,7 +1308,7 @@ export function renderSettings() {
         const actionStr = (actionLabel || log.action || '').toLowerCase();
         const entityStr = (entityLabel || log.entityType || '').toLowerCase();
         const idStr = (log.id || log.entityId || '').toLowerCase();
-        const detailsStr = typeof log.details === 'object' ? JSON.stringify(log.details).toLowerCase() : String(log.details || '').toLowerCase();
+        const detailsStr = (log.details && typeof log.details === 'object') ? JSON.stringify(log.details).toLowerCase() : String(log.details || '').toLowerCase();
 
         const match = authorName.includes(searchQuery) ||
           actionStr.includes(searchQuery) ||
@@ -1526,9 +1526,9 @@ export function renderSettings() {
               <strong style="display:block;font-size:14px;color:var(--ink);margin-bottom:4px;">${choose('تفعيل إرسال التنبيهات عبر واتساب', 'Enable WhatsApp Notifications')}</strong>
               <span style="font-size:12px;color:var(--muted);">${choose('إرسال إشعارات فورية لمهندسي الموقع والإدارة عند حدوث تغييرات حرجة.', 'Send instant alerts to field engineers & management upon critical updates.')}</span>
             </div>
-            <label class="switch" style="position:relative;display:inline-block;width:44px;height:24px;flex-shrink:0;">
-              <input type="checkbox" name="enabled" ${wa.enabled ? 'checked' : ''} style="opacity:0;width:0;height:0;" id="wa-toggle-enabled" />
-              <span class="slider round" style="position:absolute;cursor:pointer;top:0;left:0;right:0;bottom:0;background-color:var(--line);transition:.3s;border-radius:24px;"></span>
+            <label class="switch">
+              <input type="checkbox" name="enabled" ${wa.enabled ? 'checked' : ''} id="wa-toggle-enabled" />
+              <span class="slider round"></span>
             </label>
           </div>
 
@@ -1780,8 +1780,8 @@ export function openUserModal(user = null) {
   if (user?.id === 'usr_ahmad' && state.data?.user?.id !== 'usr_ahmad') {
     return showToast(choose('لا يمكن تعديل حساب مدير ومطور النظام.', 'System Developer account is protected.'), true);
   }
-  if (!user && !isAdmin()) return showToast(t('adminOnly'), true);
-  const permissionOnly = !isAdmin();
+  if (!user && !isAdmin() && !can('manage_users')) return showToast(t('adminOnly'), true);
+  const permissionOnly = !isAdmin() && !can('manage_users');
   const locked = permissionOnly ? 'disabled' : '';
   const availableRoles = (state.data?.roles || []).filter((role) => isAdmin() || role.id !== 'admin');
   const form = `<form id="user-form" data-user-id="${esc(user?.id || '')}" data-permission-only="${permissionOnly}"><div class="form-grid"><div class="field full"><label>${t('nameAr')}</label><input name="name" value="${esc(user?.name || '')}" ${locked} required /></div><div class="field"><label>${t('nameEn')}</label><input name="nameEn" value="${esc(user?.nameEn || '')}" ${locked} /></div><div class="field"><label>${t('jobTitle')}</label><input name="jobTitleAr" value="${esc(user?.jobTitleAr || '')}" ${locked} /></div><div class="field"><label>${t('email')}</label><input name="email" type="email" value="${esc(user?.email || '')}" placeholder="name@darc.com" ${locked} /></div><div class="field"><label>${choose('رقم الواتساب للتنبيهات', 'WhatsApp Phone')}</label><input name="phone" type="tel" dir="ltr" value="${esc(user?.phone || user?.customFields?.phone || '')}" placeholder="مثال: +966501234567" pattern="^\\+?[0-9]{7,16}$" ${locked} /></div><div class="field"><label>${t('role')}</label><select name="roleId">${availableRoles.map((role) => `<option value="${esc(role.id)}" ${user?.roleId === role.id ? 'selected' : ''}>${esc(choose(role.nameAr, role.nameEn))}</option>`).join('')}</select></div></div><div class="field-hint">${permissionOnly ? choose('يمكنك هنا تغيير دور الحساب الموجود فقط. إدارة الاسم والبريد والحذف وإضافة الحسابات محصورة بأحمد مدير النظام.', 'Here you can change the role of an existing account only. Names, email, deletion, and account creation remain restricted to Ahmed, the system administrator.') : choose('إذا تركت البريد فارغًا يبقى الحساب مسجلًا داخل الفريق بانتظار دعوة. عند إضافة بريد يمكنك إرسال دعوة من قائمة الحسابات.', 'If email is left blank, the member remains in the team directory awaiting an invite. Add an email to send an invitation from Accounts.')}</div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">${t('cancel')}</button><button type="submit" class="btn btn-primary">${icon('check', 14)} ${user ? (permissionOnly ? choose('حفظ الصلاحية', 'Save permission') : t('save')) : t('create')}</button></div></form>`;

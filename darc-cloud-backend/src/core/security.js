@@ -76,13 +76,14 @@ export function edgeSentryMiddleware() {
     if (jailInfo) {
       if (now < jailInfo.jailUntil) {
         const remainingSec = Math.ceil((jailInfo.jailUntil - now) / 1000);
-        c.res.headers.set('Retry-After', String(remainingSec));
-        c.res.headers.set('X-Edge-Defense', 'JAILED');
         return c.json({
           error: 'تم حظر اتصالك مؤقتاً عبر نظام الحماية الدفاعية (DARC Edge Sentry) نظراً لرصد أنشطة مريبة أو محاولات فحص غير مصرح بها.',
           code: 'EDGE_SECURITY_JAIL',
           remainingSeconds: remainingSec
-        }, 403);
+        }, 403, {
+          'Retry-After': String(remainingSec),
+          'X-Edge-Defense': 'JAILED'
+        });
       }
       _jailedIps.delete(ip);
     }
@@ -229,24 +230,41 @@ const ALLOWED_ORIGINS = [
   'https://wa.darc-design.bond'
 ];
 
-function isAllowedOrigin(originStr) {
+export function isAllowedOrigin(originStr) {
   if (!originStr || typeof originStr !== 'string') return false;
+  if (!originStr.startsWith('http://') && !originStr.startsWith('https://')) return false;
   try {
-    const parsed = originStr.startsWith('http') ? new URL(originStr).origin : originStr;
-    return (
-      ALLOWED_ORIGINS.includes(parsed) ||
-      parsed.startsWith('http://localhost:') ||
-      parsed.startsWith('http://127.0.0.1:') ||
-      parsed === 'https://darc-design-team.netlify.app' ||
-      parsed.endsWith('.darc-design-team.netlify.app') ||
-      parsed === 'https://darc-design-team.workers.dev' ||
-      parsed === 'https://darc-design-team.ahmad-hashmi-c.workers.dev' ||
-      parsed === 'https://darc-cloud-backend.ahmad-hashmi-c.workers.dev' ||
-      parsed.endsWith('.darc-design.bond') ||
-      parsed === 'https://darc-design.bond' ||
-      parsed === 'https://panel.darc-design.bond' ||
-      parsed.endsWith('.darc.local')
-    );
+    const parsedUrl = new URL(originStr);
+    const origin = parsedUrl.origin;
+    const protocol = parsedUrl.protocol;
+    const hostname = parsedUrl.hostname.toLowerCase();
+
+    if (ALLOWED_ORIGINS.includes(origin)) return true;
+
+    // Local development origins (strict hostname match prevents localhost:80@evil.com or localhost.evil.com)
+    if ((protocol === 'http:' || protocol === 'https:') && (hostname === 'localhost' || hostname === '127.0.0.1')) {
+      return true;
+    }
+    if ((protocol === 'http:' || protocol === 'https:') && hostname.endsWith('.darc.local')) {
+      return true;
+    }
+
+    // Production/staging wildcard subdomains MUST strictly use HTTPS
+    if (protocol === 'https:') {
+      if (
+        hostname === 'darc-design.bond' ||
+        hostname.endsWith('.darc-design.bond') ||
+        hostname === 'darc-design-team.netlify.app' ||
+        hostname.endsWith('.darc-design-team.netlify.app') ||
+        hostname === 'darc-design-team.workers.dev' ||
+        hostname === 'darc-design-team.ahmad-hashmi-c.workers.dev' ||
+        hostname === 'darc-cloud-backend.ahmad-hashmi-c.workers.dev'
+      ) {
+        return true;
+      }
+    }
+
+    return false;
   } catch {
     return false;
   }
@@ -300,16 +318,11 @@ export function csrfGuardMiddleware() {
     }
 
     // 4. If neither Origin nor Referer is provided:
-    // Only allow if client provides explicit non-cookie credentials (Authorization header)
-    const hasAuthHeader = !!c.req.header('authorization');
-    if (!hasAuthHeader) {
-      return c.json(
-        { error: 'طلب محجوب: يجب تحديد مصدر الطلب (Missing Origin/Referer in state-changing request).' },
-        403
-      );
-    }
-
-    await next();
+    // Reject all state-changing requests missing Origin/Referer (strict cookie-auth CSRF defense)
+    return c.json(
+      { error: 'طلب محجوب: يجب تحديد مصدر الطلب (Missing Origin/Referer in state-changing request).' },
+      403
+    );
   };
 }
 
@@ -330,9 +343,12 @@ export function validateSafeExternalUrl(urlStr) {
     return { ok: false, error: 'صيغة الرابط غير صالحة.' };
   }
 
-  // 1. Only allow HTTP and HTTPS protocols
+  // 1. Only allow HTTP and HTTPS protocols, and disallow embedded credentials
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return { ok: false, error: 'بروتوكول الرابط غير مدعوم، يجب أن يكون http أو https.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'لا يُسمح بتضمين بيانات اعتماد داخل الرابط (SSRF Protection).' };
   }
 
   const hostname = parsed.hostname.toLowerCase();
@@ -356,17 +372,20 @@ export function validateSafeExternalUrl(urlStr) {
     return { ok: false, error: 'لا يمكن استخدام نطاقات شبكة محلية أو داخلية (SSRF Protection).' };
   }
 
-  // 4. Reject IPv6 loopback / unique local / link local
+  // 4. Reject IPv6 loopback / unspecified / IPv4-mapped / unique local / link local / multicast
+  const bareHost = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
   if (
-    hostname === '::1' ||
-    hostname === '[::1]' ||
-    hostname === '0:0:0:0:0:0:0:1' ||
-    hostname.startsWith('fc00:') ||
-    hostname.startsWith('fd00:') ||
-    hostname.startsWith('fe80:') ||
-    hostname.startsWith('[fc') ||
-    hostname.startsWith('[fd') ||
-    hostname.startsWith('[fe')
+    bareHost === '::' ||
+    bareHost === '::1' ||
+    bareHost === '0:0:0:0:0:0:0:0' ||
+    bareHost === '0:0:0:0:0:0:0:1' ||
+    bareHost.includes('%') ||
+    bareHost.startsWith('::ffff:') ||
+    bareHost.startsWith('0:0:0:0:0:ffff:') ||
+    bareHost.startsWith('fc') ||
+    bareHost.startsWith('fd') ||
+    bareHost.startsWith('fe80:') ||
+    bareHost.startsWith('ff')
   ) {
     return { ok: false, error: 'عناوين IPv6 المحلية والداخلية محظورة (SSRF Protection).' };
   }
@@ -440,4 +459,21 @@ export function generateSecureId(prefix = 'id_') {
   const now = Date.now().toString(36);
   const rnd = Array.from({ length: 16 }, () => Math.floor(Math.random() * 36).toString(36)).join('');
   return prefix + now + rnd;
+}
+
+/**
+ * Safely schedules an async background promise on Cloudflare ExecutionContext when available,
+ * without throwing when running in Node.js tests or non-Worker runtimes.
+ */
+export function runInBackground(c, promise) {
+  if (!promise || typeof promise.then !== 'function') return;
+  try {
+    if (c?.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
+      c.executionCtx.waitUntil(promise);
+      return;
+    }
+  } catch (_) {
+    // Context has no ExecutionContext (Node/unit tests)
+  }
+  promise.catch(() => {});
 }

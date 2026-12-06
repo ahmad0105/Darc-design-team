@@ -66,7 +66,10 @@ export async function requestUniversalNotificationPermission() {
   // 3. Fallback for environments with Service Worker Push
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     try {
-      const reg = await navigator.serviceWorker.ready;
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((resolve) => setTimeout(() => resolve(null), 800))
+      ]);
       if (reg && 'pushManager' in reg) {
         return { status: 'granted' };
       }
@@ -107,7 +110,10 @@ export async function dispatchUniversalNotification({
   // 3. Service Worker showNotification (Mandatory for Android Chrome & mobile PWAs)
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     try {
-      const reg = await navigator.serviceWorker.ready;
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((resolve) => setTimeout(() => resolve(null), 800))
+      ]);
       if (reg && typeof reg.showNotification === 'function') {
         const perm = getNotificationPermission();
         if (perm === 'granted') {

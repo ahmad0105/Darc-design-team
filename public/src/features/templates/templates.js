@@ -57,7 +57,7 @@ export function renderTemplates() {
     <div class="view-toolbar-start">
       <div class="search-box">
         ${icon('search', 15)}
-        <input data-search="templates" value="${esc(state.searches.templates)}" placeholder="${t('search')}" />
+        <input data-search="templates" value="${esc(state.searches?.templates || '')}" placeholder="${t('search')}" />
       </div>
     </div>
   </div>
@@ -158,7 +158,7 @@ export function isTemplateCodeReserved(code, excludeTemplateId = null, templates
 }
 
 export function openTemplateModal(template = null) {
-  if (!can('manage_templates')) return showToast(t('permissionDenied'), true);
+  if (!can('manage_templates')) return showToast(choose('ليس لديك صلاحية تنفيذ هذا الإجراء.', 'You do not have permission to perform this action.'), true);
 
   const categoryOptions = TEMPLATE_CATEGORIES.map((c) => `<option value="${esc(c.id)}" ${template?.categoryId === c.id ? 'selected' : ''}>${esc(choose(c.ar, c.en))}</option>`).join('');
   const isEdit = Boolean(template && template.id);
@@ -210,13 +210,13 @@ export function openTemplateModal(template = null) {
       </div>
     </div>
     <div class="modal-actions" style="display:flex;justify-content:space-between;width:100%">
-      ${template ? `<button type="button" class="btn btn-ghost" data-action="delete-template" data-template-id="${esc(template.id)}" style="color:var(--red)">${icon('trash', 14)} ${t('delete')}</button>` : '<div></div>'}
+      ${isEdit ? `<button type="button" class="btn btn-ghost" data-action="delete-template" data-template-id="${esc(template.id)}" style="color:var(--red)">${icon('trash', 14)} ${t('delete')}</button>` : '<div></div>'}
       <div style="display:flex;gap:10px;">
         <button type="button" class="btn btn-ghost" data-action="close-modal">${t('cancel')}</button>
-        <button type="submit" class="btn btn-primary">${icon('check', 14)} ${template ? t('save') : t('create')}</button>
+        <button type="submit" class="btn btn-primary">${icon('check', 14)} ${isEdit ? t('save') : t('create')}</button>
       </div>
     </div>
   </form>`;
 
-  document.getElementById('modal-root').innerHTML = modalShell(template ? choose('تعديل قالب', 'Edit Template') : choose('إضافة قالب جديد', 'Add New Template'), choose('القوالب تساعد الفريق على إدراج المهام بسرعة وبمعايير ثابتة.', 'Templates help the team insert tasks quickly with standard criteria.'), form, 'template');
+  document.getElementById('modal-root').innerHTML = modalShell(isEdit ? choose('تعديل قالب', 'Edit Template') : choose('إضافة قالب جديد', 'Add New Template'), choose('القوالب تساعد الفريق على إدراج المهام بسرعة وبمعايير ثابتة.', 'Templates help the team insert tasks quickly with standard criteria.'), form, 'template');
 }

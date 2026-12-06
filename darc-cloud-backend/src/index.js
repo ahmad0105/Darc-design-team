@@ -29,7 +29,7 @@ import { processDueReminders } from './features/reminders/reminders.service.js';
 
 // Core Security, Error Resilience & Performance
 import { createErrorHandler } from './core/errors.js';
-import { securityHeadersMiddleware, csrfGuardMiddleware, correlationIdMiddleware, payloadLimitMiddleware, edgeSentryMiddleware, computeClientFingerprint, computeDeviceFingerprint } from './core/security.js';
+import { securityHeadersMiddleware, csrfGuardMiddleware, correlationIdMiddleware, payloadLimitMiddleware, edgeSentryMiddleware, computeClientFingerprint, computeDeviceFingerprint, isAllowedOrigin, runInBackground } from './core/security.js';
 import { authRateLimiter, forgotPasswordRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter, isTurnstileMandatoryForAccount, getAccountAuthLockRemainingSeconds, recordAccountAuthFailure, clearAccountAuthFailure } from './core/rate-limit.js';
 import { getDB } from './core/db.js';
 import { getUserTokenRecord, invalidateBootstrapCache, getBootstrapCache } from './core/cache.js';
@@ -60,7 +60,7 @@ import {
   clearReadDemoNotifications,
   deleteDemoNotification
 } from './features/demo/demo.service.js';
-import { toCamelCase } from './utils/transformers.js';
+import { toCamelCase, sanitizeUserCustomFields } from './utils/transformers.js';
 export { toCamelCase };
 
 const app = new Hono();
@@ -75,31 +75,7 @@ app.use('*', edgeSentryMiddleware());
 // 3. Security Headers & Strict CSP (nosniff, DENY, HSTS, CSP)
 app.use('*', securityHeadersMiddleware());
 
-// 3. CORS Guard: Strictly allow only authorized domains
-const ALLOWED_ORIGINS = [
-  'http://localhost:4318',
-  'http://127.0.0.1:4318',
-  'http://localhost:8787',
-  'http://127.0.0.1:8787',
-  'https://darc-design-team.netlify.app',
-  'https://darc-design-team.workers.dev',
-  'https://darc-design-team.ahmad-hashmi-c.workers.dev',
-  'https://darc-cloud-backend.ahmad-hashmi-c.workers.dev',
-  'https://darc-design.bond',
-  'https://panel.darc-design.bond',
-  'https://api.darc-design.bond',
-  'https://wa.darc-design.bond'
-];
-const ALLOWED_ORIGIN_SET = new Set(ALLOWED_ORIGINS);
-
-function isAllowedOrigin(origin) {
-  if (!origin) return false;
-  if (ALLOWED_ORIGIN_SET.has(origin)) return true;
-  if (origin.endsWith('.darc.local') || origin.endsWith('.darc-design.bond') || origin.endsWith('.darc-design-team.netlify.app')) return true;
-  if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) return true;
-  return false;
-}
-
+// 3. CORS Guard: Strictly allow only authorized domains (reuses hardened isAllowedOrigin from security.js)
 app.use('*', cors({
   origin: (origin) => {
     if (!origin) return 'https://panel.darc-design.bond';
@@ -126,12 +102,16 @@ app.onError(createErrorHandler());
 
 function toSafeUser(row) {
   const { password_hash, invite_token, ...safe } = row;
+  if (safe.custom_fields) {
+    safe.custom_fields = sanitizeUserCustomFields(safe.custom_fields);
+  }
   return toCamelCase(safe);
 }
 
 async function verifyPassword(password, stored) {
-  if (!stored || !stored.includes(':')) return false;
+  if (typeof password !== 'string' || !password || !stored || !stored.includes(':')) return false;
   const [salt, digest] = stored.split(':');
+  if (!salt || !digest) return false;
   return new Promise((resolve) => {
     crypto.scrypt(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (err, derivedKey) => {
       if (err) resolve(false);
@@ -160,11 +140,12 @@ app.post('/api/auth/login', async (c) => {
   const ip = getClientIp(c);
   const body = await c.req.json().catch(() => ({}));
   const { email, password, turnstileToken, theme: preferredTheme, lang: preferredLang } = body;
-  const cleanEmail = (email || '').trim().toLowerCase();
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const cleanPassword = typeof password === 'string' ? password : '';
 
   // 1. Cloudflare Turnstile Anti-Bot Security Verification
-  const turnstileSecret = c.env.TURNSTILE_SECRET_KEY;
-  const isProd = c.env.ENVIRONMENT === 'production' || (!ip.startsWith('127.0.0.1') && !ip.startsWith('localhost') && c.req.url.startsWith('https://'));
+  const turnstileSecret = c.env?.TURNSTILE_SECRET_KEY;
+  const isProd = c.env?.ENVIRONMENT === 'production' || (!ip.startsWith('127.0.0.1') && !ip.startsWith('localhost') && c.req.url.startsWith('https://'));
   const isDemoUser = (cleanEmail === 'demo@darc-design.bond' || cleanEmail === 'demo@darc.local');
   const hasGenuineTurnstile = Boolean(turnstileToken && turnstileToken !== 'bypass_dev' && turnstileToken !== 'fallback_client');
   const isFallback = !hasGenuineTurnstile;
@@ -212,7 +193,7 @@ app.post('/api/auth/login', async (c) => {
 
   // 2. Dedicated Isolated Demo Sandbox Login (100% Shielded from Production DB)
   if (cleanEmail === 'demo@darc-design.bond' || cleanEmail === 'demo@darc.local') {
-    if (password === 'demo123456') {
+    if (cleanPassword === 'demo123456') {
       clearAuthFailure(ip);
       const demoData = getDemoPayload();
       const payload = {
@@ -224,14 +205,23 @@ app.post('/api/auth/login', async (c) => {
       };
       const token = await sign(payload, c.env.JWT_SECRET);
       setSessionCookie(c, token, 604800);
-      return c.json({ token, user: demoData.user, bootstrap: demoData });
+      return c.json({ ok: true, user: demoData.user, bootstrap: demoData });
     } else {
       recordAuthFailure(ip);
       return c.json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' }, 401);
     }
   }
 
+  if (!cleanEmail || !cleanPassword) {
+    recordAuthFailure(ip);
+    if (cleanEmail) recordAccountAuthFailure(cleanEmail, isFallback);
+    return c.json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' }, 401);
+  }
+
   const supabase = getDB(c.env);
+  if (!supabase) {
+    return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+  }
   const { data: users, error } = await supabase
     .from('users')
     .select('id, name, name_en, email, password_hash, status, role_id, avatar_color, custom_fields')
@@ -248,7 +238,7 @@ app.post('/api/auth/login', async (c) => {
     recordAccountAuthFailure(cleanEmail, isFallback);
     return c.json({ error: 'حسابك غير مفعل أو موقوف' }, 401);
   }
-  const isValid = await verifyPassword(password, user.password_hash);
+  const isValid = await verifyPassword(cleanPassword, user.password_hash);
   if (!isValid) {
     recordAuthFailure(ip);
     recordAccountAuthFailure(cleanEmail, isFallback);
@@ -297,14 +287,10 @@ app.post('/api/auth/login', async (c) => {
     }
   };
 
-  if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-    c.executionCtx.waitUntil(bgTasks());
-  } else {
-    bgTasks().catch(() => {});
-  }
+  runInBackground(c, bgTasks());
 
   // Ultra-fast login path: serve cached bootstrap immediately if warm (<1ms),
-  // otherwise stream response instantly with user & token, letting background or client fetch fresh bootstrap asynchronously
+  // otherwise stream response instantly with user (JWT is delivered strictly via HttpOnly cookie)
   let bootstrapData = null;
   const cacheKey = `${user.id}:${user.role_id}`;
   const warmCache = getBootstrapCache(cacheKey);
@@ -319,15 +305,11 @@ app.post('/api/auth/login', async (c) => {
         /* background pre-warm notice */
       }
     };
-    if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-      c.executionCtx.waitUntil(warmUpTask());
-    } else {
-      warmUpTask().catch(() => {});
-    }
+    runInBackground(c, warmUpTask());
   }
 
   return c.json({
-    token,
+    ok: true,
     user: toSafeUser({ ...user, custom_fields: updatedCustomFields, last_login_at: nowIso, last_active_at: nowIso }),
     bootstrap: bootstrapData
   });
@@ -367,13 +349,20 @@ app.use('/api/*', async (c, next) => {
       c.set('isDemo', true);
       return next();
     }
+    if (!payload || !payload.userId) {
+      clearSessionCookie(c);
+      return c.json({ error: 'الجلسة غير صالحة' }, 401);
+    }
     const supabase = getDB(c.env);
+    if (!supabase) {
+      return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+    }
     const userRec = await getUserTokenRecord(supabase, payload.userId);
     if (userRec.status && userRec.status !== 'active') {
       clearSessionCookie(c);
       return c.json({ error: 'تم تعطيل أو تعليق هذا الحساب، يرجى مراجعة إدارة النظام.' }, 401);
     }
-    if (payload.v && payload.v < userRec.ver) {
+    if (Number(payload.v || 0) < userRec.ver) {
       clearSessionCookie(c);
       return c.json({ error: 'تم تسجيل الخروج من هذه الجلسة، يرجى تسجيل الدخول مجدداً' }, 401);
     }
@@ -404,17 +393,20 @@ app.use('/api/*', async (c, next) => {
     // Sliding Session Window: If token has less than 2 days remaining, refresh session cookie seamlessly
     const remainingSeconds = (payload.exp || 0) - Math.floor(Date.now() / 1000);
     if (remainingSeconds > 0 && remainingSeconds < 2 * 24 * 3600 && payload.userId !== 'usr_demo') {
-      const refreshedPayload = {
-        userId: payload.userId,
-        roleId: payload.roleId,
-        v: payload.v || 1,
-        fpt: payload.fpt,
-        dfpt: payload.dfpt,
-        exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60
-      };
-      sign(refreshedPayload, c.env.JWT_SECRET).then(newToken => {
+      try {
+        const refreshedPayload = {
+          userId: payload.userId,
+          roleId: userRec.roleId || payload.roleId,
+          v: userRec.ver || payload.v || 1,
+          fpt: payload.fpt,
+          dfpt: payload.dfpt,
+          exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60
+        };
+        const newToken = await sign(refreshedPayload, c.env.JWT_SECRET);
         setSessionCookie(c, newToken, 604800);
-      }).catch(() => {});
+      } catch (refreshErr) {
+        /* non-blocking refresh error */
+      }
     }
   } catch (err) {
     clearSessionCookie(c);
@@ -426,11 +418,13 @@ app.use('/api/*', async (c, next) => {
     const now = Date.now();
     const lastRecorded = _lastActiveThrottles.get(payload.userId) || 0;
     if (now - lastRecorded > 3 * 60 * 1000) {
+      if (_lastActiveThrottles.size > 2000) _lastActiveThrottles.clear();
       _lastActiveThrottles.set(payload.userId, now);
       const updateActiveTask = async () => {
         try {
           const nowIso = new Date().toISOString();
           const supabase = getDB(c.env);
+          if (!supabase) return;
           const { data: uRec } = await supabase.from('users').select('custom_fields').eq('id', payload.userId).maybeSingle();
           if (uRec) {
             const cf = { ...(uRec.custom_fields || {}), lastActiveAt: nowIso };
@@ -441,15 +435,7 @@ app.use('/api/*', async (c, next) => {
           }
         } catch (err) { /* silent */ }
       };
-      try {
-        if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-          c.executionCtx.waitUntil(updateActiveTask());
-        } else {
-          updateActiveTask().catch(() => {});
-        }
-      } catch (e) {
-        updateActiveTask().catch(() => {});
-      }
+      runInBackground(c, updateActiveTask());
     }
   } catch (e) { /* non-blocking */ }
 
@@ -489,6 +475,7 @@ app.use('/api/*', async (c, next) => {
     if (path.startsWith('/api/projects/')) {
       const id = path.split('/')[3];
       const p = demoData.projects.find(x => x.id === id) || demoData.projects[0];
+      if (!p) return c.json({ error: 'المشروع غير موجود' }, 404);
       return c.json({ project: p });
     }
     if (path === '/api/users' || path === '/api/users/') return c.json({ users: demoData.users });
@@ -520,6 +507,7 @@ app.use('/api/*', async (c, next) => {
     if (path.startsWith('/api/documents/')) {
       const id = path.split('/')[3];
       const d = demoData.documents.find(x => x.id === id) || demoData.documents.find(x => x.originalName === id) || demoData.documents[0];
+      if (!d) return c.json({ error: 'المستند غير موجود' }, 404);
       const isDownload = c.req.query('download') === '1' || c.req.query('export') === 'download';
       const isStream = c.req.query('stream') === '1';
 
@@ -753,7 +741,8 @@ app.use('/api/*', async (c, next) => {
   const status = c.res.status;
   
   if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method) && status >= 200 && status < 400) {
-    if (!c.req.path.startsWith('/api/auth/login') && !c.req.path.startsWith('/api/auth/logout')) {
+    // Demo mutations must NEVER invalidate production bootstrap cache or broadcast to production Realtime
+    if (!c.get('isDemo') && !c.req.path.startsWith('/api/auth/login') && !c.req.path.startsWith('/api/auth/logout')) {
       // Prevent cache wipe during chunk uploads (308 Resume Incomplete)
       if (status !== 308) {
         invalidateBootstrapCache();
@@ -794,8 +783,16 @@ app.use('/api/*', async (c, next) => {
             delete sanitized.password;
             delete sanitized.password_hash;
             delete sanitized.token;
+            delete sanitized.invite_token;
+            delete sanitized.inviteToken;
             delete sanitized.apiKey;
             delete sanitized.secret;
+            if (sanitized.custom_fields) {
+              sanitized.custom_fields = sanitizeUserCustomFields(sanitized.custom_fields);
+            }
+            if (sanitized.customFields) {
+              sanitized.customFields = sanitizeUserCustomFields(sanitized.customFields);
+            }
             delta = { ...delta, record: sanitized };
           }
 
@@ -831,9 +828,7 @@ app.use('/api/*', async (c, next) => {
             console.warn('[Realtime Broadcast Network Failure]', err?.message);
           });
 
-          if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-            c.executionCtx.waitUntil(broadcastPromise);
-          }
+          runInBackground(c, broadcastPromise);
         }
       }
     }
@@ -848,8 +843,8 @@ app.use('*', async (c, next) => {
   if (now - _lastOpportunisticDrain > 5 * 60 * 1000) {
     _lastOpportunisticDrain = now;
     try {
-      if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-        const supabase = getDB(c.env);
+      const supabase = getDB(c.env);
+      if (supabase && c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
         c.executionCtx.waitUntil(processWhatsAppQueue(supabase));
         c.executionCtx.waitUntil(processDueReminders(supabase));
       }
@@ -881,6 +876,7 @@ export default {
   async scheduled(event, env, ctx) {
     try {
       const supabase = getDB(env);
+      if (!supabase) return;
       const tasks = [];
 
       // 1. Drain queued WhatsApp messages for safe hours

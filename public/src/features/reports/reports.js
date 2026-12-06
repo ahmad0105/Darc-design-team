@@ -1,5 +1,5 @@
 import { state } from '../../core/state.js';
-import { choose, esc, icon, avatar, statusText, t, can, isAdmin, roleName, sanitizeForSpreadsheet, formatReportDate, formatReportTime, dateLabel, isOverdue, parseEndOfDay, getDaysOverdue, getCompanyBranding, exportXLS, runInWorker } from '../../core/utils.js';
+import { choose, esc, icon, avatar, statusText, priorityText, t, can, isAdmin, roleName, sanitizeForSpreadsheet, formatReportDate, formatReportTime, dateLabel, isOverdue, parseEndOfDay, getDaysOverdue, getCompanyBranding, exportXLS, runInWorker } from '../../core/utils.js';
 import { showToast } from '../../shared/ui.js';
 
 export { getDaysOverdue } from '../../core/utils.js';
@@ -129,7 +129,9 @@ export function computeTeamWorkload(tasks = [], users = []) {
 }
 
 export function renderReports() {
-  const { projects = [], tasks = [], users = [], documents = [] } = state.data || {};
+  const { projects: rawProjects = [], tasks: rawTasks = [], users = [], documents = [] } = state.data || {};
+  const projects = rawProjects.filter(p => !p.deletedAt && !p.deleted_at);
+  const tasks = rawTasks.filter(t => !t.deletedAt && !t.deleted_at);
   const canExport = can('export_reports') || isAdmin();
 
   // Active filters and tab from state
@@ -385,7 +387,7 @@ function renderOverviewTab(data) {
           <div style="background:var(--surface);padding:12px 14px;border-radius:10px;border:1px solid var(--line);">
             <span style="font-size:11px;color:var(--muted);font-weight:700;display:flex;align-items:center;gap:5px;margin-bottom:4px;">${icon('trendingUp', 12)} ${choose('المشروع الأكثر تقدماً', 'Top Progressing Project')}</span>
             <strong style="font-size:13px;color:var(--ink);display:block;">${esc(highestProject ? choose(highestProject.nameAr, highestProject.nameEn) : '—')}</strong>
-            <span style="font-size:11px;color:var(--brand-teal);font-weight:bold;">${highestProject ? `${highestProject.progress}% ${choose('إنجاز', 'completed')}` : ''}</span>
+            <span style="font-size:11px;color:var(--brand-teal);font-weight:bold;">${highestProject ? `${Number(highestProject.progress) || 0}% ${choose('إنجاز', 'completed')}` : ''}</span>
           </div>
 
           <div style="background:var(--surface);padding:12px 14px;border-radius:10px;border:1px solid var(--line);">
@@ -720,7 +722,7 @@ function renderRisksTab(overdueTasks, filteredProjects, blockedTasksCount) {
                     <td>${esc(assigneeName)}</td>
                     <td>
                       <span class="badge ${t.priority === 'urgent' ? 'badge-red' : t.priority === 'high' ? 'badge-amber' : 'badge-blue'}" style="font-size:10.5px;">
-                        ${esc(statusText(t.priority || 'medium'))}
+                        ${esc(priorityText(t.priority || 'medium'))}
                       </span>
                     </td>
                     <td style="font-size:12px;color:var(--ink);">${dateLabel(t.dueDate, true)}</td>
@@ -786,7 +788,7 @@ function renderRisksTab(overdueTasks, filteredProjects, blockedTasksCount) {
                   <td>${dateLabel(p.dueDate, true)}</td>
                   <td style="text-align:end;">
                     <button class="btn btn-soft btn-xs" data-action="open-project" data-project-id="${esc(p.id)}" style="display:inline-flex;align-items:center;gap:4px;">
-                      <span>${choose('عرض', 'View')}</span> ${icon('chevron', 12)}
+                      <span>${choose('عرض', 'View')}</span> ${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrow', 12)}
                     </button>
                   </td>
                 </tr>
@@ -915,10 +917,12 @@ function renderDrawingsSubmittalsTab(filteredDocs, filteredProjects) {
 
 export async function exportDisciplinesExcel() {
   if (!can('export_reports') && !isAdmin()) {
-    showToast(t('permissionDenied'), true);
+    showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
     return;
   }
-  const { projects = [], tasks = [] } = state.data || {};
+  const { projects: rawProjects = [], tasks: rawTasks = [] } = state.data || {};
+  const projects = rawProjects.filter(p => !p.deletedAt && !p.deleted_at);
+  const tasks = rawTasks.filter(t => !t.deletedAt && !t.deleted_at);
   const projectFilter = state.reportProjectFilter || 'all';
   const timeframeFilter = state.reportTimeframe || 'all';
 
@@ -931,14 +935,15 @@ export async function exportDisciplinesExcel() {
   }
 
   const branding = getCompanyBranding();
+  const targetProj = projectFilter === 'all' ? null : projects.find(p => p.id === projectFilter);
   const projectName = projectFilter === 'all'
     ? choose('كافة مشاريع المحفظة', 'All Portfolio Projects')
-    : projects.find(p => p.id === projectFilter)?.nameAr || projectFilter;
+    : (targetProj ? choose(targetProj.nameAr, targetProj.nameEn) : projectFilter);
 
   const exportPayload = {
-    title: `${sanitizeForSpreadsheet(branding.displayName)} - ${choose('تقرير تحليل التخصصات الهندسية والمخرجات', 'Engineering Disciplines & Deliverables Report')}`,
-    subtitle: `${choose('نطاق المشروع:', 'Project Scope:')} ${sanitizeForSpreadsheet(projectName)} | ${choose('الفترة:', 'Timeframe:')} ${sanitizeForSpreadsheet(timeframeFilter)}`,
-    meta: `${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}`,
+    title: `${esc(sanitizeForSpreadsheet(branding.displayName))} - ${choose('تقرير تحليل التخصصات الهندسية والمخرجات', 'Engineering Disciplines & Deliverables Report')}`,
+    subtitle: `${choose('نطاق المشروع:', 'Project Scope:')} ${esc(sanitizeForSpreadsheet(projectName))} | ${choose('الفترة:', 'Timeframe:')} ${esc(sanitizeForSpreadsheet(timeframeFilter))}`,
+    meta: `${choose('تاريخ التصدير:', 'Export Date:')} ${esc(formatReportDate(new Date()))} ${esc(formatReportTime(new Date()))}`,
     headers: [
       choose('التخصص الهندسي', 'Engineering Discipline'),
       choose('إجمالي المخرجات', 'Total Deliverables'),
@@ -950,7 +955,7 @@ export async function exportDisciplinesExcel() {
     rows: disciplines.map(d => {
       const share = filteredTasks.length ? Math.round((d.total / filteredTasks.length) * 100) : 0;
       return [
-        { val: sanitizeForSpreadsheet(d.name) },
+        { val: esc(sanitizeForSpreadsheet(d.name)) },
         { val: d.total, style: 'text-align:center;' },
         { val: d.done, style: 'text-align:center;' },
         { val: `${d.percentage}%`, style: 'text-align:center;' },
@@ -984,10 +989,11 @@ export async function exportDisciplinesExcel() {
 
 export async function exportTeamWorkloadExcel() {
   if (!can('export_reports') && !isAdmin()) {
-    showToast(t('permissionDenied'), true);
+    showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
     return;
   }
-  const { tasks = [], users = [] } = state.data || {};
+  const { tasks: rawTasks = [], users = [] } = state.data || {};
+  const tasks = rawTasks.filter(t => !t.deletedAt && !t.deleted_at);
   const projectFilter = state.reportProjectFilter || 'all';
   const timeframeFilter = state.reportTimeframe || 'all';
 
@@ -1002,9 +1008,9 @@ export async function exportTeamWorkloadExcel() {
   const branding = getCompanyBranding();
 
   const exportPayload = {
-    title: `${sanitizeForSpreadsheet(branding.displayName)} - ${choose('تقرير أداء وحمولة فريق العمل الهندسي', 'Engineering Team Workload & Capacity Report')}`,
+    title: `${esc(sanitizeForSpreadsheet(branding.displayName))} - ${choose('تقرير أداء وحمولة فريق العمل الهندسي', 'Engineering Team Workload & Capacity Report')}`,
     subtitle: `${choose('إجمالي أعضاء الفريق:', 'Total Members:')} ${teamWorkload.length} | ${choose('المهام الإجمالية:', 'Total Tasks:')} ${filteredTasks.length}`,
-    meta: `${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}`,
+    meta: `${choose('تاريخ التصدير:', 'Export Date:')} ${esc(formatReportDate(new Date()))} ${esc(formatReportTime(new Date()))}`,
     headers: [
       choose('عضو الفريق', 'Member Name'),
       choose('المسمى الوظيفي', 'Job Title'),
@@ -1015,13 +1021,13 @@ export async function exportTeamWorkloadExcel() {
       choose('حالة الحمولة', 'Capacity')
     ],
     rows: teamWorkload.map(row => [
-      { val: sanitizeForSpreadsheet(choose(row.user.name, row.user.nameEn || row.user.name)) },
-      { val: sanitizeForSpreadsheet(choose(row.user.jobTitleAr, row.user.jobTitleEn || row.user.jobTitleAr) || '—') },
+      { val: esc(sanitizeForSpreadsheet(choose(row.user.name, row.user.nameEn || row.user.name))) },
+      { val: esc(sanitizeForSpreadsheet(choose(row.user.jobTitleAr, row.user.jobTitleEn || row.user.jobTitleAr) || '—')) },
       { val: row.total, style: 'text-align:center;' },
       { val: row.active, style: 'text-align:center;' },
       { val: row.done, style: 'text-align:center;color:#16a34a;' },
       { val: row.overdue, style: `text-align:center;color:${row.overdue > 0 ? '#dc2626' : '#16a34a'};` },
-      { val: sanitizeForSpreadsheet(row.capacityLabel), style: 'text-align:center;' }
+      { val: esc(sanitizeForSpreadsheet(row.capacityLabel)), style: 'text-align:center;' }
     ])
   };
 
@@ -1049,10 +1055,12 @@ export async function exportTeamWorkloadExcel() {
 
 export async function exportRisksExcel() {
   if (!can('export_reports') && !isAdmin()) {
-    showToast(t('permissionDenied'), true);
+    showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
     return;
   }
-  const { projects = [], tasks = [] } = state.data || {};
+  const { projects: rawProjects = [], tasks: rawTasks = [] } = state.data || {};
+  const projects = rawProjects.filter(p => !p.deletedAt && !p.deleted_at);
+  const tasks = rawTasks.filter(t => !t.deletedAt && !t.deleted_at);
   const projectFilter = state.reportProjectFilter || 'all';
 
   const filteredTasks = getReportFilteredTasks(tasks, projectFilter, 'all');
@@ -1069,8 +1077,8 @@ export async function exportRisksExcel() {
   const branding = getCompanyBranding();
 
   const exportPayload = {
-    title: `${sanitizeForSpreadsheet(branding.displayName)} - ${choose('سجل المخاطر والتأخيرات الهندسية (Risk & Delay Register)', 'Engineering Risk & Delay Register')}`,
-    exportDate: `${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}`,
+    title: `${esc(sanitizeForSpreadsheet(branding.displayName))} - ${choose('سجل المخاطر والتأخيرات الهندسية (Risk & Delay Register)', 'Engineering Risk & Delay Register')}`,
+    exportDate: `${choose('تاريخ التصدير:', 'Export Date:')} ${esc(formatReportDate(new Date()))} ${esc(formatReportTime(new Date()))}`,
     section1Title: `${choose('المهام والمخرجات المتأخرة عن موعدها', 'Overdue Deliverables & Tasks')} (${overdueTasks.length})`,
     headers1: [
       choose('المهمة / المخرج', 'Deliverable'),
@@ -1086,12 +1094,12 @@ export async function exportRisksExcel() {
       const days = getDaysOverdue(t.dueDate);
       const assignee = t.assignee ? choose(t.assignee.name, t.assignee.nameEn || t.assignee.name) : '—';
       return [
-        { val: sanitizeForSpreadsheet(choose(t.titleAr, t.titleEn)) },
-        { val: sanitizeForSpreadsheet(proj?.code || '—'), style: 'text-align:center;' },
-        { val: sanitizeForSpreadsheet(proj ? choose(proj.nameAr, proj.nameEn) : '—') },
-        { val: sanitizeForSpreadsheet(assignee) },
-        { val: sanitizeForSpreadsheet(statusText(t.priority || 'medium')), style: 'text-align:center;' },
-        { val: dateLabel(t.dueDate, true), style: 'text-align:center;' },
+        { val: esc(sanitizeForSpreadsheet(choose(t.titleAr, t.titleEn))) },
+        { val: esc(sanitizeForSpreadsheet(proj?.code || '—')), style: 'text-align:center;' },
+        { val: esc(sanitizeForSpreadsheet(proj ? choose(proj.nameAr, proj.nameEn) : '—')) },
+        { val: esc(sanitizeForSpreadsheet(assignee)) },
+        { val: esc(sanitizeForSpreadsheet(priorityText(t.priority || 'medium'))), style: 'text-align:center;' },
+        { val: esc(dateLabel(t.dueDate, true)), style: 'text-align:center;' },
         { val: days, style: 'text-align:center;color:#dc2626;font-weight:bold;' }
       ];
     }),
@@ -1105,12 +1113,12 @@ export async function exportRisksExcel() {
       choose('الإنجاز', 'Progress')
     ],
     rows2: atRiskProjects.map(p => [
-      { val: sanitizeForSpreadsheet(p.code), style: 'text-align:center;font-weight:bold;' },
-      { val: sanitizeForSpreadsheet(choose(p.nameAr, p.nameEn)), colspan: 2 },
-      { val: sanitizeForSpreadsheet(choose(p.clientAr, p.clientEn) || '—') },
-      { val: sanitizeForSpreadsheet(p.manager ? choose(p.manager.name, p.manager.nameEn || p.manager.name) : '—') },
-      { val: sanitizeForSpreadsheet(statusText(p.health)), style: `text-align:center;color:${p.health === 'off_track' ? '#dc2626' : '#d97706'};` },
-      { val: `${p.progress}%`, style: 'text-align:center;' }
+      { val: esc(sanitizeForSpreadsheet(p.code)), style: 'text-align:center;font-weight:bold;' },
+      { val: esc(sanitizeForSpreadsheet(choose(p.nameAr, p.nameEn))), colspan: 2 },
+      { val: esc(sanitizeForSpreadsheet(choose(p.clientAr, p.clientEn) || '—')) },
+      { val: esc(sanitizeForSpreadsheet(p.manager ? choose(p.manager.name, p.manager.nameEn || p.manager.name) : '—')) },
+      { val: esc(sanitizeForSpreadsheet(statusText(p.health))), style: `text-align:center;color:${p.health === 'off_track' ? '#dc2626' : '#d97706'};` },
+      { val: `${Number(p.progress) || 0}%`, style: 'text-align:center;' }
     ])
   };
 
@@ -1157,15 +1165,16 @@ export async function exportRisksExcel() {
 
 export async function exportDrawingsExcel() {
   if (!can('export_reports') && !isAdmin()) {
-    showToast(t('permissionDenied'), true);
+    showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
     return;
   }
-  const { projects = [], documents = [] } = state.data || {};
+  const { projects: rawProjects = [], documents = [] } = state.data || {};
+  const projects = rawProjects.filter(p => !p.deletedAt && !p.deleted_at);
   const projectFilter = state.reportProjectFilter || 'all';
 
   const filteredDocs = projectFilter === 'all'
-    ? (documents || []).filter(d => !d.deletedAt)
-    : (documents || []).filter(d => d.projectId === projectFilter && !d.deletedAt);
+    ? (documents || []).filter(d => !d.deletedAt && !d.deleted_at)
+    : (documents || []).filter(d => d.projectId === projectFilter && !d.deletedAt && !d.deleted_at);
 
   if (!filteredDocs.length) {
     showToast(choose('لا توجد مخططات مرفوعة لتصديرها.', 'No drawings to export.'), true);
@@ -1173,14 +1182,15 @@ export async function exportDrawingsExcel() {
   }
 
   const branding = getCompanyBranding();
+  const targetProj = projectFilter === 'all' ? null : projects.find(p => p.id === projectFilter);
   const projectName = projectFilter === 'all'
     ? choose('كافة مشاريع المحفظة', 'All Portfolio Projects')
-    : projects.find(p => p.id === projectFilter)?.nameAr || projectFilter;
+    : (targetProj ? choose(targetProj.nameAr, targetProj.nameEn) : projectFilter);
 
   const exportPayload = {
-    title: `${sanitizeForSpreadsheet(branding.displayName)} - ${choose('سجل المخططات والمستندات الهندسية (Drawings Register)', 'Drawings & Blueprints Submittals Register')}`,
-    subtitle: `${choose('نطاق المشروع:', 'Project Scope:')} ${sanitizeForSpreadsheet(projectName)} | ${choose('إجمالي المخططات:', 'Total Blueprints:')} ${filteredDocs.length}`,
-    meta: `${choose('تاريخ التصدير:', 'Export Date:')} ${formatReportDate(new Date())} ${formatReportTime(new Date())}`,
+    title: `${esc(sanitizeForSpreadsheet(branding.displayName))} - ${choose('سجل المخططات والمستندات الهندسية (Drawings Register)', 'Drawings & Blueprints Submittals Register')}`,
+    subtitle: `${choose('نطاق المشروع:', 'Project Scope:')} ${esc(sanitizeForSpreadsheet(projectName))} | ${choose('إجمالي المخططات:', 'Total Blueprints:')} ${filteredDocs.length}`,
+    meta: `${choose('تاريخ التصدير:', 'Export Date:')} ${esc(formatReportDate(new Date()))} ${esc(formatReportTime(new Date()))}`,
     headers: [
       choose('اسم المخطط / الملف', 'File / Blueprint Name'),
       choose('رمز المشروع', 'Project Code'),
@@ -1196,12 +1206,12 @@ export async function exportDrawingsExcel() {
         : Math.round((doc.size || 0) / 1024) + ' KB';
 
       return [
-        { val: sanitizeForSpreadsheet(doc.originalName || doc.name || 'Drawing.pdf') },
-        { val: sanitizeForSpreadsheet(proj?.code || '—'), style: 'text-align:center;' },
-        { val: sanitizeForSpreadsheet(proj ? choose(proj.nameAr, proj.nameEn) : '—') },
-        { val: sanitizeForSpreadsheet(statusText(doc.status || 'draft')), style: 'text-align:center;' },
-        { val: sizeMB, style: 'text-align:center;' },
-        { val: dateLabel(doc.createdAt, true), style: 'text-align:center;' }
+        { val: esc(sanitizeForSpreadsheet(doc.originalName || doc.name || 'Drawing.pdf')) },
+        { val: esc(sanitizeForSpreadsheet(proj?.code || '—')), style: 'text-align:center;' },
+        { val: esc(sanitizeForSpreadsheet(proj ? choose(proj.nameAr, proj.nameEn) : '—')) },
+        { val: esc(sanitizeForSpreadsheet(statusText(doc.status || 'draft'))), style: 'text-align:center;' },
+        { val: esc(sizeMB), style: 'text-align:center;' },
+        { val: esc(dateLabel(doc.createdAt, true)), style: 'text-align:center;' }
       ];
     })
   };

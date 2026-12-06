@@ -8,6 +8,38 @@ import { computeClientFingerprint, computeDeviceFingerprint } from '../../core/s
 import { sendEmail } from '../email/email.service.js';
 
 const isValidEntityId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(id);
+const PRIVILEGED_ROLES = new Set(['admin', 'owner', 'superadmin']);
+const VALID_USER_STATUSES = new Set(['active', 'inactive', 'pending']);
+
+function escapeHtml(val) {
+  return String(val ?? '').replace(/[&<>'"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch]));
+}
+
+async function assertAssignableRole(supabase, currentRoleId, targetRoleId) {
+  if (currentRoleId !== 'admin' && PRIVILEGED_ROLES.has(targetRoleId)) {
+    return { ok: false, status: 403, error: 'لا يمكن لغير مدير النظام تعيين رتبة مدير النظام.' };
+  }
+  const { data: targetRole } = await supabase.from('roles').select('id, permissions').eq('id', targetRoleId).maybeSingle();
+  if (!targetRole) {
+    return { ok: false, status: 400, error: 'الدور الوظيفي المحدد غير موجود.' };
+  }
+  if (currentRoleId !== 'admin') {
+    const targetPerms = Array.isArray(targetRole.permissions) ? targetRole.permissions : [];
+    if (targetPerms.includes('*')) {
+      return { ok: false, status: 403, error: 'لا يمكن منح رتبة ذات صلاحية كاملة (*) إلا من قِبل مدير النظام.' };
+    }
+    const { data: callerRole } = await supabase.from('roles').select('permissions').eq('id', currentRoleId).maybeSingle();
+    const callerPerms = new Set(callerRole?.permissions || []);
+    if (!callerPerms.has('*')) {
+      for (const perm of targetPerms) {
+        if (!callerPerms.has(perm)) {
+          return { ok: false, status: 403, error: `لا يمكنك تعيين رتبة تحتوي على صلاحية (${perm}) لا تمتلكها.` };
+        }
+      }
+    }
+  }
+  return { ok: true };
+}
 
 const app = new Hono();
 
@@ -30,7 +62,11 @@ const requireManageUsers = async (c, next) => {
 
 
 app.use('*', async (c, next) => {
-  c.set('supabase', getDB(c.env));
+  const supabase = getDB(c.env);
+  if (!supabase) {
+    return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+  }
+  c.set('supabase', supabase);
   await next();
 });
 
@@ -53,7 +89,7 @@ app.get('/', async (c) => {
     avatar_color: u.avatar_color,
     avatar_url: u.avatar_url || u.custom_fields?.avatarUrl || null,
     specialty: u.specialty || u.custom_fields?.specialty || '',
-    phone: u.custom_fields?.phone || null,
+    phone: u.phone || u.custom_fields?.phone || null,
     custom_fields: sanitizeUserCustomFields(u.custom_fields),
     ...(canViewActivity ? {
       last_login_at: u.last_login_at || u.custom_fields?.lastLoginAt || null,
@@ -76,13 +112,11 @@ app.patch('/me', async (c) => {
   const supabase = c.get('supabase');
 
   const { data: userRec } = await supabase.from('users').select('custom_fields').eq('id', currentUserId).maybeSingle();
+  // Preserve internal auth fields (tokenVersion, etc.) in DB so profile edits never resurrect revoked JWTs
   const customFields = { ...(userRec?.custom_fields || {}) };
   delete customFields.__proto__;
   delete customFields.constructor;
   delete customFields.prototype;
-  delete customFields.tokenVersion;
-  delete customFields.resetToken;
-  delete customFields.resetExpiresAt;
 
   const updates = {
     updated_at: new Date().toISOString()
@@ -126,9 +160,9 @@ app.patch('/me', async (c) => {
       if (body.avatarUrl.length > 250 * 1024) {
         return c.json({ error: 'حجم بيانات الصورة كبير جداً ويتجاوز الحد الأقصى المسموح به (250KB). يرجى ضغط الصورة.' }, 400);
       }
-      const isSafeRaster = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(body.avatarUrl);
+      const isSafeRaster = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(body.avatarUrl);
       const isHttpsOrRelative = body.avatarUrl.startsWith('https://') || (body.avatarUrl.startsWith('/') && !body.avatarUrl.startsWith('//'));
-      const isDangerousSvgOrScript = /\.svg($|\?)|<|>|javascript:/i.test(body.avatarUrl);
+      const isDangerousSvgOrScript = /\.svg($|\?)|<|>|["'\s]|javascript:/i.test(body.avatarUrl);
       if ((!isSafeRaster && !isHttpsOrRelative) || isDangerousSvgOrScript) {
         return c.json({ error: 'نوع ملف الصورة غير مدعوم أو غير آمن. يرجى استخدام صورة نقطية آمنة (PNG, JPEG, WebP).' }, 400);
       }
@@ -177,6 +211,7 @@ app.patch('/me', async (c) => {
     delete data.invite_token;
     data.avatar_url = data.avatar_url || data.custom_fields?.avatarUrl || null;
     data.phone = data.phone || data.custom_fields?.phone || null;
+    data.custom_fields = sanitizeUserCustomFields(data.custom_fields);
   }
   return c.json({ ok: true, user: toCamelCase(data) });
 });
@@ -186,16 +221,18 @@ app.post('/', requireManageUsers, async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const supabase = c.get('supabase');
   const currentRoleId = c.get('roleId');
+  const targetRoleId = typeof body.roleId === 'string' && body.roleId.trim() ? body.roleId.trim() : 'team_member';
 
-  if (currentRoleId !== 'admin' && body.roleId === 'admin') {
-    return c.json({ error: 'لا يمكن لغير مدير النظام إنشاء حسابات برتبة مدير النظام.' }, 403);
+  const roleCheck = await assertAssignableRole(supabase, currentRoleId, targetRoleId);
+  if (!roleCheck.ok) {
+    return c.json({ error: roleCheck.error }, roleCheck.status);
   }
 
-  const email = String(body.email || '').trim().toLowerCase();
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return c.json({ error: 'صيغة البريد الإلكتروني غير صالحة.' }, 400);
   }
-  const name = String(body.nameAr || body.name || '').trim();
+  const name = typeof (body.nameAr ?? body.name) === 'string' ? String(body.nameAr ?? body.name).trim().slice(0, 100) : '';
   if (!name) {
     return c.json({ error: 'اسم العضو مطلوب.' }, 400);
   }
@@ -221,13 +258,13 @@ app.post('/', requireManageUsers, async (c) => {
   const userData = {
     id,
     name,
-    name_en: body.nameEn || name,
+    name_en: typeof body.nameEn === 'string' ? body.nameEn.trim().slice(0, 100) || name : name,
     email,
-    job_title_ar: body.jobTitleAr || '',
-    job_title_en: body.jobTitleEn || '',
-    role_id: body.roleId || 'member',
+    job_title_ar: typeof body.jobTitleAr === 'string' ? body.jobTitleAr.trim().slice(0, 100) : '',
+    job_title_en: typeof body.jobTitleEn === 'string' ? body.jobTitleEn.trim().slice(0, 100) : '',
+    role_id: targetRoleId,
     status: 'pending',
-    avatar_color: body.avatarColor || '#0d6269',
+    avatar_color: (typeof body.avatarColor === 'string' && /^#[0-9a-f]{6}$/i.test(body.avatarColor)) ? body.avatarColor : '#0d6269',
     custom_fields: customFields
   };
   
@@ -241,6 +278,7 @@ app.post('/', requireManageUsers, async (c) => {
     delete data.password_hash;
     delete data.invite_token;
     data.phone = data.phone || data.custom_fields?.phone || null;
+    data.custom_fields = sanitizeUserCustomFields(data.custom_fields);
   }
 
   return c.json({ ok: true, user: toCamelCase(data) });
@@ -259,15 +297,16 @@ app.patch('/:id', async (c) => {
     return c.json({ error: 'محظور: لا يمكن تعديل أو تعطيل حساب مدير ومطور النظام.' }, 403);
   }
 
-  const canManage = (currentRoleId === 'admin') ||
-    (await hasPermission(supabase, currentUserId, currentRoleId, 'manage_users')) ||
+  const hasManageUsers = (currentRoleId === 'admin') ||
+    (await hasPermission(supabase, currentUserId, currentRoleId, 'manage_users'));
+  const hasPermOnly = !hasManageUsers &&
     (await hasPermission(supabase, currentUserId, currentRoleId, 'manage_existing_account_permissions'));
 
-  if (!canManage) {
+  if (!hasManageUsers && !hasPermOnly) {
     return c.json({ error: 'غير مصرح لك بتنفيذ هذه العملية، هذه الصلاحية للمشرف فقط' }, 403);
   }
 
-  const { data: targetUser } = await supabase.from('users').select('id, role_id, custom_fields').eq('id', userId).single();
+  const { data: targetUser } = await supabase.from('users').select('id, email, role_id, status, custom_fields').eq('id', userId).maybeSingle();
   if (!targetUser) {
     return c.json({ error: 'المستخدم غير موجود' }, 404);
   }
@@ -276,38 +315,78 @@ app.patch('/:id', async (c) => {
 
   // If not full admin, enforce strict privilege escalation & account hijacking guards
   if (currentRoleId !== 'admin') {
-    if (targetUser.role_id === 'admin') {
+    if (PRIVILEGED_ROLES.has(targetUser.role_id)) {
       return c.json({ error: 'لا يمكن لغير مدير النظام تعديل حسابات مدراء النظام.' }, 403);
     }
-    if (body.roleId !== undefined && body.roleId !== targetUser.role_id) {
-      return c.json({ error: 'لا يمكن تعديل رتبة الحسابات إلا من قِبل مدير النظام.' }, 403);
+    if (userId === currentUserId) {
+      if (body.roleId !== undefined && body.roleId !== targetUser.role_id) {
+        return c.json({ error: 'لا يمكنك تعديل رتبة حسابك الخاص.' }, 403);
+      }
+      if (body.status !== undefined && body.status !== targetUser.status) {
+        return c.json({ error: 'لا يمكنك تعديل حالة حسابك الخاص.' }, 403);
+      }
+    }
+    if (hasPermOnly) {
+      // manage_existing_account_permissions only permits changing roleId on existing non-privileged accounts
+      const forbiddenFields = ['name', 'nameAr', 'nameEn', 'email', 'jobTitleAr', 'jobTitleEn', 'status', 'specialty', 'phone'];
+      for (const f of forbiddenFields) {
+        if (body[f] !== undefined) {
+          return c.json({ error: 'صلاحيتك تقتصر على تعديل أدوار الحسابات الموجودة فقط.' }, 403);
+        }
+      }
     }
     if (body.email !== undefined) {
-      return c.json({ error: 'لا يمكن تعديل البريد الإلكتروني للحسابات إلا من قِبل مدير النظام.' }, 403);
-    }
-    if (userId === currentUserId && body.status !== undefined) {
-      return c.json({ error: 'لا يمكنك تعديل حالة حسابك الخاص.' }, 403);
+      const incomingEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (incomingEmail !== String(targetUser.email || '').toLowerCase()) {
+        return c.json({ error: 'لا يمكن تعديل البريد الإلكتروني للحسابات إلا من قِبل مدير النظام.' }, 403);
+      }
     }
   }
   
   const updates = {};
-  if (body.nameAr !== undefined || body.name !== undefined) updates.name = body.nameAr || body.name;
-  if (body.nameEn !== undefined) updates.name_en = body.nameEn;
+  if (body.nameAr !== undefined || body.name !== undefined) {
+    const rawName = body.nameAr !== undefined ? body.nameAr : body.name;
+    const trimmedName = typeof rawName === 'string' ? rawName.trim().slice(0, 100) : '';
+    if (!trimmedName) return c.json({ error: 'اسم العضو مطلوب.' }, 400);
+    updates.name = trimmedName;
+  }
+  if (body.nameEn !== undefined) {
+    updates.name_en = typeof body.nameEn === 'string' ? body.nameEn.trim().slice(0, 100) : '';
+  }
   if (body.email !== undefined) {
-    const newEmail = String(body.email || '').trim().toLowerCase();
+    const newEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     if (!newEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
       return c.json({ error: 'صيغة البريد الإلكتروني غير صالحة.' }, 400);
     }
-    const { data: duplicate } = await supabase.from('users').select('id').eq('email', newEmail).neq('id', userId).maybeSingle();
-    if (duplicate) {
-      return c.json({ error: 'هذا البريد الإلكتروني مسجل مسبقاً لمستخدم آخر.' }, 400);
+    if (newEmail !== String(targetUser.email || '').toLowerCase()) {
+      const { data: duplicate } = await supabase.from('users').select('id').eq('email', newEmail).neq('id', userId).maybeSingle();
+      if (duplicate) {
+        return c.json({ error: 'هذا البريد الإلكتروني مسجل مسبقاً لمستخدم آخر.' }, 400);
+      }
+      updates.email = newEmail;
     }
-    updates.email = newEmail;
   }
-  if (body.jobTitleAr !== undefined) updates.job_title_ar = body.jobTitleAr;
-  if (body.jobTitleEn !== undefined) updates.job_title_en = body.jobTitleEn;
-  if (body.roleId !== undefined) updates.role_id = body.roleId;
-  if (body.status !== undefined) updates.status = body.status;
+  if (body.jobTitleAr !== undefined) updates.job_title_ar = typeof body.jobTitleAr === 'string' ? body.jobTitleAr.trim().slice(0, 100) : '';
+  if (body.jobTitleEn !== undefined) updates.job_title_en = typeof body.jobTitleEn === 'string' ? body.jobTitleEn.trim().slice(0, 100) : '';
+  if (body.roleId !== undefined) {
+    if (typeof body.roleId !== 'string' || !body.roleId.trim()) {
+      return c.json({ error: 'معرف الدور غير صالح.' }, 400);
+    }
+    const nextRoleId = body.roleId.trim();
+    if (nextRoleId !== targetUser.role_id) {
+      const roleCheck = await assertAssignableRole(supabase, currentRoleId, nextRoleId);
+      if (!roleCheck.ok) {
+        return c.json({ error: roleCheck.error }, roleCheck.status);
+      }
+    }
+    updates.role_id = nextRoleId;
+  }
+  if (body.status !== undefined) {
+    if (!VALID_USER_STATUSES.has(body.status)) {
+      return c.json({ error: 'حالة المستخدم غير صالحة.' }, 400);
+    }
+    updates.status = body.status;
+  }
 
   if (body.specialty !== undefined) {
     const validSpecs = ['architecture', 'structure', 'mep', 'interior', 'landscape', 'civil', 'project_management', 'general'];
@@ -332,14 +411,17 @@ app.patch('/:id', async (c) => {
     updates.custom_fields = customFields;
   }
 
-  // Privilege Revocation Shield (CWE-270): If role is altered or account deactivated, immediately revoke all existing sessions
-  if (updates.role_id !== undefined || updates.status === 'inactive') {
+  // Privilege Revocation Shield (CWE-270): Revoke existing sessions only if role, email, or inactive status actually changed
+  const roleChanged = updates.role_id !== undefined && updates.role_id !== targetUser.role_id;
+  const emailChanged = updates.email !== undefined && updates.email !== String(targetUser.email || '').toLowerCase();
+  const deactivated = updates.status === 'inactive';
+  if (roleChanged || emailChanged || deactivated) {
     const currentVer = Number(targetUser.custom_fields?.tokenVersion || 1);
     const nextVer = currentVer + 1;
     const existingCF = updates.custom_fields || targetUser.custom_fields || {};
     updates.custom_fields = { ...existingCF, tokenVersion: nextVer };
     setUserTokenVersion(userId, nextVer);
-    if (updates.role_id) setUserRole(userId, updates.role_id);
+    if (roleChanged) setUserRole(userId, updates.role_id);
   }
 
   updates.updated_at = new Date().toISOString();
@@ -355,6 +437,7 @@ app.patch('/:id', async (c) => {
     delete data.password_hash;
     delete data.invite_token;
     data.phone = data.phone || data.custom_fields?.phone || null;
+    data.custom_fields = sanitizeUserCustomFields(data.custom_fields);
   }
   
   return c.json({ ok: true, user: toCamelCase(data) });
@@ -365,17 +448,19 @@ app.post('/:id/deactivate', requireManageUsers, async (c) => {
   if (!isValidEntityId(targetId)) return c.json({ error: 'معرف غير صالح' }, 400);
   const currentUserId = c.get('userId');
   const currentRoleId = c.get('roleId');
+  if (targetId === currentUserId) return c.json({ error: 'لا يمكنك تعطيل حسابك الخاص.' }, 400);
   if ((targetId === 'usr_ahmad' || targetId === 'usr_ahmed') && currentUserId !== 'usr_ahmad') {
     return c.json({ error: 'محظور: لا يمكن تعديل أو تعطيل حساب مدير ومطور النظام.' }, 403);
   }
   const supabase = c.get('supabase');
-  const { data: user } = await supabase.from('users').select('role_id, custom_fields').eq('id', targetId).single();
-  if (user?.role_id === 'admin' && currentRoleId !== 'admin') {
+  const { data: user } = await supabase.from('users').select('role_id, custom_fields').eq('id', targetId).maybeSingle();
+  if (!user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
+  if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام تعطيل حسابات مدراء النظام.' }, 403);
   }
-  const currentVer = Number(user?.custom_fields?.tokenVersion || 1);
+  const currentVer = Number(user.custom_fields?.tokenVersion || 1);
   const nextVer = currentVer + 1;
-  const newFields = { ...(user?.custom_fields || {}), tokenVersion: nextVer };
+  const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
   const { error } = await supabase.from('users').update({ status: 'inactive', custom_fields: newFields, updated_at: new Date().toISOString() }).eq('id', targetId);
   if (error) throw error;
   setUserTokenVersion(targetId, nextVer);
@@ -395,13 +480,14 @@ app.delete('/:id', requireManageUsers, async (c) => {
     return c.json({ error: 'محظور: لا يمكن تعديل أو تعطيل حساب مدير ومطور النظام.' }, 403);
   }
   const supabase = c.get('supabase');
-  const { data: user } = await supabase.from('users').select('role_id, custom_fields').eq('id', targetId).single();
-  if (user?.role_id === 'admin' && currentRoleId !== 'admin') {
+  const { data: user } = await supabase.from('users').select('role_id, custom_fields').eq('id', targetId).maybeSingle();
+  if (!user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
+  if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام تعطيل أو حذف حسابات مدراء النظام.' }, 403);
   }
-  const currentVer = Number(user?.custom_fields?.tokenVersion || 1);
+  const currentVer = Number(user.custom_fields?.tokenVersion || 1);
   const nextVer = currentVer + 1;
-  const newFields = { ...(user?.custom_fields || {}), tokenVersion: nextVer };
+  const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
   const { error } = await supabase.from('users').update({ status: 'inactive', custom_fields: newFields, updated_at: new Date().toISOString() }).eq('id', targetId);
   if (error) throw error;
   setUserTokenVersion(targetId, nextVer);
@@ -432,22 +518,27 @@ app.post('/:id/force-password', requireManageUsers, async (c) => {
   }
   const supabase = c.get('supabase');
   const body = await c.req.json().catch(() => ({}));
-  const newPassword = String(body.newPassword || body.password || '');
+  const rawPassword = body.newPassword !== undefined ? body.newPassword : body.password;
+  const newPassword = typeof rawPassword === 'string' ? rawPassword : '';
   if (newPassword.length < 10) return c.json({ error: 'كلمة المرور قصيرة جداً (10 أحرف كحد أدنى).' }, 400);
 
-  const { data: user } = await supabase.from('users').select('role_id, custom_fields').eq('id', targetId).single();
-  if (user?.role_id === 'admin' && currentRoleId !== 'admin') {
+  const { data: user } = await supabase.from('users').select('role_id, custom_fields').eq('id', targetId).maybeSingle();
+  if (!user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
+  if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام تغيير كلمة مرور حسابات مدراء النظام.' }, 403);
   }
-  const currentVer = Number(user?.custom_fields?.tokenVersion || 1);
+  const currentVer = Number(user.custom_fields?.tokenVersion || 1);
   const nextVer = currentVer + 1;
-  const newFields = { ...(user?.custom_fields || {}), tokenVersion: nextVer };
+  const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
+  delete newFields.resetToken;
+  delete newFields.resetExpiresAt;
 
   const hashedNew = await hashPassword(newPassword);
   const updates = { password_hash: hashedNew, status: 'active', custom_fields: newFields, updated_at: new Date().toISOString() };
   const { error } = await supabase.from('users').update(updates).eq('id', targetId);
   if (error) throw error;
   setUserTokenVersion(targetId, nextVer);
+  setUserStatus(targetId, 'active');
   invalidateUsersCache();
   invalidateBootstrapCache();
   return c.json({ ok: true });
@@ -464,7 +555,7 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
   const supabase = c.get('supabase');
   const { data: user, error } = await supabase.from('users').select('id, role_id, email, name, name_en').eq('id', targetId).maybeSingle();
   if (error || !user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
-  if (user.role_id === 'admin' && currentRoleId !== 'admin') {
+  if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام دعوة حسابات برتبة مدير النظام.' }, 403);
   }
   if (!user.email) return c.json({ error: 'لا يوجد بريد إلكتروني لهذا المستخدم.' }, 400);
@@ -473,15 +564,17 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
   const { default: cryptoMod } = await import('node:crypto');
   const token = cryptoMod.randomBytes(24).toString('hex');
   const expires = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
-  await supabase.from('users').update({ invite_token: token, invite_expires_at: expires }).eq('id', targetId);
+  const { error: inviteErr } = await supabase.from('users').update({ invite_token: token, invite_expires_at: expires }).eq('id', targetId);
+  if (inviteErr) throw inviteErr;
 
   const activateUrl = `https://panel.darc-design.bond/#activate?token=${token}`;
   const userName = user.name || user.name_en || 'المهندس الكريم';
+  const safeUserName = escapeHtml(userName);
   const subject = '🎉 دعوة للانضمام إلى منصة DARC Design Team';
   const html = `
     <div style="font-family:sans-serif;direction:rtl;text-align:right;padding:24px;background:#0f172a;color:#f8fafc;border-radius:12px;max-width:560px;margin:auto;">
       <h2 style="color:#38bdf8;margin:0 0 14px;">دعوة للانضمام إلى فريق DARC</h2>
-      <p style="color:#cbd5e1;font-size:14px;line-height:1.7;">مرحباً ${userName}،<br>تمت دعوتك للانضمام إلى مساحة العمل الهندسية في منصة DARC Design Team. اضغط على الزر أدناه لتفعيل حسابك وتعيين كلمة المرور:</p>
+      <p style="color:#cbd5e1;font-size:14px;line-height:1.7;">مرحباً ${safeUserName}،<br>تمت دعوتك للانضمام إلى مساحة العمل الهندسية في منصة DARC Design Team. اضغط على الزر أدناه لتفعيل حسابك وتعيين كلمة المرور:</p>
       <div style="text-align:center;margin:28px 0;">
         <a href="${activateUrl}" style="background:#0284c7;color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;font-weight:700;display:inline-block;box-shadow:0 4px 6px -1px rgba(0,0,0,0.3);">تفعيل الحساب الآن</a>
       </div>
@@ -526,8 +619,11 @@ app.post('/:id/impersonate', requireAdmin, async (c) => {
     return c.json({ error: 'محظور: لا يمكن الدخول كـ حساب مدير ومطور النظام.' }, 403);
   }
   const supabase = c.get('supabase');
-  const { data: user, error } = await supabase.from('users').select('id, role_id, custom_fields').eq('id', targetId).single();
+  const { data: user, error } = await supabase.from('users').select('id, role_id, status, custom_fields').eq('id', targetId).maybeSingle();
   if (error || !user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
+  if (user.status !== 'active') {
+    return c.json({ error: 'لا يمكن تقمص حساب غير مفعل أو موقوف.' }, 400);
+  }
   const { sign } = await import('hono/jwt');
   const { setSessionCookie } = await import('../../core/cookie.js');
   const secret = c.env.JWT_SECRET;
@@ -538,7 +634,7 @@ app.post('/:id/impersonate', requireAdmin, async (c) => {
   const token = await sign({ userId: user.id, roleId: user.role_id, v: tokenVer, fpt: clientFpt, dfpt: clientDeviceFpt, exp }, secret);
   setSessionCookie(c, token, 60 * 60 * 4);
   await logAudit(supabase, { userId: currentUserId, action: 'impersonate', entityType: 'user', entityId: targetId });
-  return c.json({ ok: true, token, user: { id: user.id, roleId: user.role_id } });
+  return c.json({ ok: true, user: { id: user.id, roleId: user.role_id } });
 });
 
 export default app;

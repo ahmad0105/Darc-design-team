@@ -234,7 +234,7 @@ button[data-action="toggle-sidebar"] {
 
 .metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin-bottom: 25px; }
 .metric-card { position: relative; min-height: 117px; padding: 17px 18px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
-.metric-card::after { content: ""; position: absolute; width: 70px; height: 70px; left: -35px; bottom: -37px; border: 1px solid #d9ebe8; border-radius: 50%; }
+.metric-card::after { content: ""; position: absolute; width: 70px; height: 70px; inset-inline-end: -35px; bottom: -37px; border: 1px solid #d9ebe8; border-radius: 50%; }
 .metric-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .metric-label { color: var(--ink-soft); font-size: 11px; font-weight: 800; }
 .metric-icon { width: 31px; height: 31px; display: grid; place-items: center; border-radius: 10px; }

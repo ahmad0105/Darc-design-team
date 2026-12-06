@@ -8,11 +8,24 @@ const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 export function sanitizeString(val) {
   if (typeof val !== 'string') return val;
   let clean = val.trim();
-  // Strip raw script tags
-  clean = clean.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
+  // Strip raw script tags iteratively (handles nested <scr<script>ipt> patterns)
+  let prev;
+  do {
+    prev = clean;
+    clean = clean.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
+  } while (clean !== prev);
   // Strip javascript: pseudo-protocols
   clean = clean.replace(/javascript\s*:/gi, '');
   return clean;
+}
+
+function sanitizeArray(arr) {
+  return arr.map((item) => {
+    if (typeof item === 'string') return sanitizeString(item);
+    if (Array.isArray(item)) return sanitizeArray(item);
+    if (item !== null && typeof item === 'object') return sanitizeObject(item);
+    return item;
+  });
 }
 
 /**
@@ -26,12 +39,15 @@ export function sanitizeObject(obj, allowedKeys = null) {
 
   for (const key of keys) {
     if (DANGEROUS_KEYS.has(key)) continue;
+    if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
     if (obj[key] === undefined) continue;
 
     const val = obj[key];
     if (typeof val === 'string') {
       result[key] = sanitizeString(val);
-    } else if (val !== null && typeof val === 'object' && !Array.isArray(val)) {
+    } else if (Array.isArray(val)) {
+      result[key] = sanitizeArray(val);
+    } else if (val !== null && typeof val === 'object') {
       result[key] = sanitizeObject(val);
     } else {
       result[key] = val;

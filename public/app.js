@@ -29,7 +29,6 @@ import * as Auth from './src/features/auth/auth.js';
 import * as Dashboard from './src/features/dashboard/dashboard.js';
 import * as Projects from './src/features/projects/projects.js';
 import * as Tasks from './src/features/tasks/tasks.js';
-import { drawTimelineArrows } from './src/features/tasks/tasks.js';
 import * as Templates from './src/features/templates/templates.js';
 import * as Notifications from './src/features/notifications/notifications.js';
 import * as Router from './src/core/router.js';
@@ -122,17 +121,6 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && typeof closeModal === 'function') closeModal();
-});
-let _resizeRaf = null;
-window.addEventListener('resize', () => {
-  if (state.view === 'project-detail' && state.projectTab === 'timeline') {
-    if (!_resizeRaf) {
-      _resizeRaf = requestAnimationFrame(() => {
-        _resizeRaf = null;
-        if (typeof drawTimelineArrows === 'function') drawTimelineArrows();
-      });
-    }
-  }
 });
 
 // Global runtime error boundaries with automated reporting & email alert trigger

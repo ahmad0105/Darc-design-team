@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
 import { toCamelCase } from '../../utils/transformers.js';
-import { createNotification } from './notifications.service.js';
+import { sanitizeString } from '../../core/validator.js';
+import { createNotification, NOTIFICATION_CATALOG } from './notifications.service.js';
 
 const app = new Hono();
 
@@ -24,6 +25,7 @@ app.get('/', async (c) => {
   }
   const userId = c.get('userId');
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const { data, error } = await supabase.from('notifications').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(30);
   if (error) return c.json({ notifications: [] });
   return c.json({ notifications: toCamelCase(data || []) });
@@ -37,8 +39,10 @@ app.post('/read-all', async (c) => {
   }
   const userId = c.get('userId');
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const now = new Date().toISOString();
-  await supabase.from('notifications').update({ read: true, read_at: now }).eq('user_id', userId).eq('read', false);
+  const { error } = await supabase.from('notifications').update({ read: true, read_at: now }).eq('user_id', userId).eq('read', false);
+  if (error) throw error;
   return c.json({ ok: true });
 });
 
@@ -50,7 +54,9 @@ app.post('/clear-read', async (c) => {
   }
   const userId = c.get('userId');
   const supabase = c.get('supabase');
-  await supabase.from('notifications').delete().eq('user_id', userId).eq('read', true);
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
+  const { error } = await supabase.from('notifications').delete().eq('user_id', userId).eq('read', true);
+  if (error) throw error;
   return c.json({ ok: true });
 });
 
@@ -65,14 +71,24 @@ app.patch('/:id', async (c) => {
   if (c.get('isDemo')) {
     const { setDemoNotificationReadStatus } = await import('../demo/demo.service.js');
     const updated = setDemoNotificationReadStatus(notificationId, isRead);
+    if (!updated) return c.json({ error: 'الإشعار غير موجود' }, 404);
     return c.json({ ok: true, isDemo: true, notification: toCamelCase(updated) });
   }
 
   const userId = c.get('userId');
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const now = new Date().toISOString();
-  await supabase.from('notifications').update({ read: isRead, read_at: isRead ? now : null }).eq('id', notificationId).eq('user_id', userId);
-  return c.json({ ok: true });
+  const { data: updated, error } = await supabase
+    .from('notifications')
+    .update({ read: isRead, read_at: isRead ? now : null })
+    .eq('id', notificationId)
+    .eq('user_id', userId)
+    .select()
+    .maybeSingle();
+  if (error) throw error;
+  if (!updated) return c.json({ error: 'الإشعار غير موجود' }, 404);
+  return c.json({ ok: true, notification: toCamelCase(updated) });
 });
 
 app.delete('/:id', async (c) => {
@@ -82,13 +98,16 @@ app.delete('/:id', async (c) => {
   }
   if (c.get('isDemo')) {
     const { deleteDemoNotification } = await import('../demo/demo.service.js');
-    deleteDemoNotification(notificationId);
+    const deleted = deleteDemoNotification(notificationId);
+    if (!deleted) return c.json({ error: 'الإشعار غير موجود' }, 404);
     return c.json({ ok: true, isDemo: true });
   }
 
   const userId = c.get('userId');
   const supabase = c.get('supabase');
-  await supabase.from('notifications').delete().eq('id', notificationId).eq('user_id', userId);
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
+  const { error } = await supabase.from('notifications').delete().eq('id', notificationId).eq('user_id', userId);
+  if (error) throw error;
   return c.json({ ok: true });
 });
 
@@ -98,13 +117,14 @@ app.post('/test', async (c) => {
   const supabase = c.get('supabase');
   const body = await c.req.json().catch(() => ({}));
   
+  const safeType = (typeof body.type === 'string' && NOTIFICATION_CATALOG[body.type]) ? body.type : 'general';
   const testEntry = {
     userId,
-    type: body.type || 'general',
-    titleAr: body.titleAr || 'إشعار فحص النظام المباشر 🔔',
-    titleEn: body.titleEn || 'Live System Test Notification 🔔',
-    messageAr: body.messageAr || 'هذا إشعار تجريبي مباشر للتأكد من اتصال السيرفر والربط اللحظي بنجاح!',
-    messageEn: body.messageEn || 'This live test notification verifies backend dispatch and real-time connectivity!'
+    type: safeType,
+    titleAr: sanitizeString(String(body.titleAr || 'إشعار فحص النظام المباشر 🔔')).slice(0, 200),
+    titleEn: sanitizeString(String(body.titleEn || 'Live System Test Notification 🔔')).slice(0, 200),
+    messageAr: sanitizeString(String(body.messageAr || 'هذا إشعار تجريبي مباشر للتأكد من اتصال السيرفر والربط اللحظي بنجاح!')).slice(0, 1000),
+    messageEn: sanitizeString(String(body.messageEn || 'This live test notification verifies backend dispatch and real-time connectivity!')).slice(0, 1000)
   };
 
   if (isDemo) {
@@ -113,6 +133,7 @@ app.post('/test', async (c) => {
     return c.json({ ok: true, isDemo: true, notification: toCamelCase(notif), message: 'تم إرسال الإشعار التجريبي بنجاح' });
   }
 
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   await createNotification(supabase, testEntry);
   return c.json({ ok: true, message: 'تم إرسال الإشعار التجريبي بنجاح' });
 });

@@ -3,6 +3,7 @@ import { getDB } from '../../core/db.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 import { deleteFromGoogleDrive } from '../../core/gdrive.js';
+import { getDemoTrash, emptyDemoTrash, purgeDemoTrashItem } from '../demo/demo.service.js';
 
 const app = new Hono();
 
@@ -20,14 +21,18 @@ function extractDriveFileId(url) {
 
 // GET /api/trash — returns soft-deleted projects, tasks, and documents filtered by project membership / role
 app.get('/', async (c) => {
+  if (c.get('isDemo')) {
+    return c.json(getDemoTrash());
+  }
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
   const isGlobalAdmin = roleId === 'admin' || userId === 'usr_ahmad';
   let hasManageTrash = isGlobalAdmin;
   if (!hasManageTrash && roleId) {
-    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).single();
+    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
     hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
   }
 
@@ -52,9 +57,9 @@ app.get('/', async (c) => {
       .limit(200)
   ]);
 
-  const auditMap = new Map(); // entity_id -> userId who deleted it
+  const auditMap = new Map(); // entity_id -> most recent userId who deleted it
   (auditRes.data || []).forEach(a => {
-    if (a.entity_id && a.user_id) auditMap.set(a.entity_id, a.user_id);
+    if (a.entity_id && a.user_id && !auditMap.has(a.entity_id)) auditMap.set(a.entity_id, a.user_id);
   });
 
   // 2. Fetch project metadata for display
@@ -99,8 +104,8 @@ app.get('/', async (c) => {
     });
   }
 
-  // 4. Filter Projects in Trash
-  let rawProjects = projRes.data || [];
+  // 4. Filter Projects in Trash (exclude demo rows)
+  let rawProjects = (projRes.data || []).filter(p => !String(p.id || '').startsWith('prj_demo_'));
   if (!hasManageTrash) {
     rawProjects = rawProjects.filter(p => {
       const isMember = userProjectIds.has(p.id);
@@ -125,16 +130,12 @@ app.get('/', async (c) => {
     type: 'project'
   }));
 
-  // 5. Filter Tasks in Trash
-  let rawTasks = taskRes.data || [];
+  // 5. Filter Tasks in Trash (exclude demo rows)
+  let rawTasks = (taskRes.data || []).filter(t => !String(t.id || '').startsWith('tsk_demo_') && !String(t.project_id || '').startsWith('prj_demo_'));
   if (!hasManageTrash) {
     rawTasks = rawTasks.filter(t => {
-      // Must be a member of the project to see its deleted tasks
       if (!t.project_id || !userProjectIds.has(t.project_id)) return false;
-      const isAssignee = t.assignee_id === userId;
-      const isDeleter = auditMap.get(t.id) === userId;
-      const isManager = managedProjectIds.has(t.project_id);
-      return isAssignee || isDeleter || isManager || true; // All members of this project can see its deleted tasks
+      return true;
     });
   }
 
@@ -159,14 +160,14 @@ app.get('/', async (c) => {
     };
   });
 
-  // 6. Filter Documents in Trash
-  let rawDocs = docRes.data || [];
+  // 6. Filter Documents in Trash (exclude demo rows)
+  let rawDocs = (docRes.data || []).filter(d => !String(d.id || '').startsWith('doc_demo_') && !String(d.project_id || '').startsWith('prj_demo_'));
   if (!hasManageTrash) {
     rawDocs = rawDocs.filter(d => {
-      // User must belong to the document's project to see it in trash
-      if (!d.project_id || !userProjectIds.has(d.project_id)) return false;
       const isUploader = d.uploader_id === userId;
       const isDeleter = auditMap.get(d.id) === userId;
+      if (!d.project_id) return isUploader || isDeleter;
+      if (!userProjectIds.has(d.project_id)) return false;
       const isManager = managedProjectIds.has(d.project_id);
       return isUploader || isDeleter || isManager;
     });
@@ -209,11 +210,17 @@ app.get('/', async (c) => {
 
 // DELETE /api/trash/empty — Permanently purges all items currently in the trash bin
 app.delete('/empty', async (c) => {
+  if (c.get('isDemo')) {
+    emptyDemoTrash();
+    return c.json({ ok: true, isDemo: true, message: 'تم إفراغ سلة المهملات في بيئة العرض التجريبية.' });
+  }
+  const userId = c.get('userId');
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
-  let hasManageTrash = roleId === 'admin';
-  if (!hasManageTrash) {
-    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).single();
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
+  let hasManageTrash = roleId === 'admin' || userId === 'usr_ahmad';
+  if (!hasManageTrash && roleId) {
+    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
     hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
   }
 
@@ -240,7 +247,13 @@ app.delete('/empty', async (c) => {
     const taskIds = (delTasks || []).map(t => t.id);
 
     if (taskIds.length > 0) {
+      const { data: orphanTaskDocs } = await supabase.from('documents').select('id, disk_filename').in('task_id', taskIds);
+      for (const d of (orphanTaskDocs || [])) {
+        const fileId = extractDriveFileId(d.disk_filename);
+        if (fileId) await deleteFromGoogleDrive(c.env, fileId).catch(e => console.warn('[Drive Delete]', e.message));
+      }
       await Promise.all([
+        supabase.from('documents').delete().in('task_id', taskIds),
         supabase.from('comments').delete().in('task_id', taskIds),
         supabase.from('task_history').delete().in('task_id', taskIds),
         supabase.from('reminders').delete().in('task_id', taskIds),
@@ -264,6 +277,11 @@ app.delete('/empty', async (c) => {
           supabase.from('notifications').delete().in('task_id', remainingTaskIds)
         ]);
         await supabase.from('tasks').delete().in('id', remainingTaskIds);
+      }
+      const { data: remainingProjDocs } = await supabase.from('documents').select('id, disk_filename').in('project_id', projectIds);
+      for (const d of (remainingProjDocs || [])) {
+        const fileId = extractDriveFileId(d.disk_filename);
+        if (fileId) await deleteFromGoogleDrive(c.env, fileId).catch(e => console.warn('[Drive Delete]', e.message));
       }
       await supabase.from('documents').delete().in('project_id', projectIds);
       await supabase.from('projects').delete().in('id', projectIds);
@@ -297,14 +315,21 @@ app.delete('/:type/:id', async (c) => {
     return c.json({ error: 'معرف غير صالح' }, 400);
   }
 
+  if (c.get('isDemo')) {
+    const purged = purgeDemoTrashItem(type, id);
+    if (!purged) return c.json({ error: 'العنصر غير موجود في سلة المحذوفات' }, 404);
+    return c.json({ ok: true, isDemo: true, message: 'تم الحذف النهائي بنجاح في بيئة العرض.' });
+  }
+
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  const isGlobalAdmin = roleId === 'admin';
+  const isGlobalAdmin = roleId === 'admin' || userId === 'usr_ahmad';
   let hasManageTrash = isGlobalAdmin;
-  if (!hasManageTrash) {
-    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).single();
+  if (!hasManageTrash && roleId) {
+    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
     hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
   }
 
@@ -314,7 +339,7 @@ app.delete('/:type/:id', async (c) => {
 
   try {
     if (type === 'document') {
-      const { data: doc } = await supabase.from('documents').select('*').eq('id', id).single();
+      const { data: doc } = await supabase.from('documents').select('*').eq('id', id).maybeSingle();
       if (!doc) return c.json({ error: 'المستند غير موجود' }, 404);
       if (!doc.deleted_at) {
         return c.json({ error: 'المستند ليس في سلة المحذوفات' }, 400);
@@ -322,9 +347,13 @@ app.delete('/:type/:id', async (c) => {
 
       if (!isGlobalAdmin && doc.uploader_id !== userId) {
         // Check if user is manager of the project or the one who deleted it
-        const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').single();
+        const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').order('created_at', { ascending: false }).limit(1).maybeSingle();
         if (audit?.user_id !== userId) {
-          const { data: proj } = await supabase.from('projects').select('manager_id').eq('id', doc.project_id).single();
+          let proj = null;
+          if (doc.project_id) {
+            const res = await supabase.from('projects').select('manager_id').eq('id', doc.project_id).maybeSingle();
+            proj = res.data;
+          }
           if (proj?.manager_id !== userId) {
             return c.json({ error: 'غير مصرح لك بالحذف النهائي لهذا المستند' }, 403);
           }
@@ -341,15 +370,19 @@ app.delete('/:type/:id', async (c) => {
       if (error) throw error;
 
     } else if (type === 'task') {
-      const { data: task } = await supabase.from('tasks').select('project_id, assignee_id, deleted_at').eq('id', id).single();
+      const { data: task } = await supabase.from('tasks').select('project_id, assignee_id, deleted_at').eq('id', id).maybeSingle();
       if (!task) return c.json({ error: 'المهمة غير موجودة' }, 404);
       if (!task.deleted_at) {
         return c.json({ error: 'المهمة ليست في سلة المحذوفات' }, 400);
       }
 
       if (!isGlobalAdmin) {
-        const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').single();
-        const { data: proj } = await supabase.from('projects').select('manager_id').eq('id', task.project_id).single();
+        const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').order('created_at', { ascending: false }).limit(1).maybeSingle();
+        let proj = null;
+        if (task.project_id) {
+          const res = await supabase.from('projects').select('manager_id').eq('id', task.project_id).maybeSingle();
+          proj = res.data;
+        }
         if (audit?.user_id !== userId && proj?.manager_id !== userId && task.assignee_id !== userId) {
           return c.json({ error: 'غير مصرح لك بالحذف النهائي لهذه المهمة' }, 403);
         }
@@ -375,7 +408,7 @@ app.delete('/:type/:id', async (c) => {
       if (error) throw error;
 
     } else if (type === 'project') {
-      const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', id).single();
+      const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', id).maybeSingle();
       if (!proj) return c.json({ error: 'المشروع غير موجود' }, 404);
       if (!proj.deleted_at) {
         return c.json({ error: 'المشروع ليس في سلة المحذوفات' }, 400);
@@ -423,19 +456,36 @@ app.delete('/:type/:id', async (c) => {
 });
 
 export async function purgeExpiredTrash(supabase, env, daysThreshold = 30) {
+  if (!supabase) return { ok: false, error: 'Database not configured' };
   const cutoffDate = new Date(Date.now() - daysThreshold * 24 * 60 * 60 * 1000).toISOString();
   let deletedDocsCount = 0;
   let deletedTasksCount = 0;
   let deletedProjectsCount = 0;
 
   try {
-    // 1. Clean up expired documents
-    const { data: expiredDocs } = await supabase.from('documents')
-      .select('id, disk_filename')
-      .not('deleted_at', 'is', null)
-      .lt('deleted_at', cutoffDate);
+    // 1. Clean up expired documents + any documents attached to expired tasks/projects
+    const [expDocsRes, expTaskIdsRes, expProjIdsRes] = await Promise.all([
+      supabase.from('documents').select('id, disk_filename').not('deleted_at', 'is', null).lt('deleted_at', cutoffDate),
+      supabase.from('tasks').select('id').not('deleted_at', 'is', null).lt('deleted_at', cutoffDate),
+      supabase.from('projects').select('id').not('deleted_at', 'is', null).lt('deleted_at', cutoffDate)
+    ]);
 
-    if (expiredDocs && expiredDocs.length > 0) {
+    const docMap = new Map();
+    for (const d of (expDocsRes.data || [])) docMap.set(d.id, d);
+
+    const expTaskIds = (expTaskIdsRes.data || []).map(t => t.id);
+    if (expTaskIds.length > 0) {
+      const { data: tDocs } = await supabase.from('documents').select('id, disk_filename').in('task_id', expTaskIds);
+      for (const d of (tDocs || [])) docMap.set(d.id, d);
+    }
+    const expProjIds = (expProjIdsRes.data || []).map(p => p.id);
+    if (expProjIds.length > 0) {
+      const { data: pDocs } = await supabase.from('documents').select('id, disk_filename').in('project_id', expProjIds);
+      for (const d of (pDocs || [])) docMap.set(d.id, d);
+    }
+
+    const expiredDocs = Array.from(docMap.values());
+    if (expiredDocs.length > 0) {
       for (const d of expiredDocs) {
         const fileId = extractDriveFileId(d.disk_filename);
         if (fileId && env) await deleteFromGoogleDrive(env, fileId).catch(e => console.warn(e));

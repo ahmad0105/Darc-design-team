@@ -45,86 +45,124 @@ export function resetDemoPayload() {
   return payload;
 }
 
+function calculateDemoAutoProgress(status) {
+  switch (status) {
+    case 'not_started': return 0;
+    case 'in_progress': return 50;
+    case 'review':
+    case 'approval': return 80;
+    case 'done':
+    case 'completed': return 100;
+    default: return null;
+  }
+}
+
+function recalculateDemoProjectProgress(projectId) {
+  if (!projectId) return;
+  const project = (_demoStore.projects || []).find(p => p.id === projectId);
+  if (!project) return;
+  const pTasks = (_demoStore.tasks || []).filter(t => t.projectId === project.id && t.status !== 'canceled');
+  let totalW = 0;
+  let weightedProg = 0;
+  for (const t of pTasks) {
+    const w = Number(t.weight) || 1;
+    const prog = Number(t.progress) || (t.status === 'done' || t.status === 'completed' ? 100 : 0);
+    totalW += w;
+    weightedProg += w * (prog / 100);
+  }
+  project.progress = totalW > 0 ? Math.round((weightedProg / totalW) * 100) : 0;
+  project.totalWeight = totalW;
+
+  const hasTasks = pTasks.length > 0;
+  const allDone = hasTasks && pTasks.every(t => t.status === 'done' || t.status === 'completed');
+  if (hasTasks && allDone && project.progress === 100) {
+    project.lifecycle = 'completed';
+  } else if (project.lifecycle === 'completed' && (!allDone || project.progress < 100)) {
+    project.lifecycle = 'active';
+  }
+}
+
+function sanitizeDemoPatch(updates) {
+  if (!updates || typeof updates !== 'object' || Array.isArray(updates)) return {};
+  const clean = { ...updates };
+  delete clean.__proto__;
+  delete clean.constructor;
+  delete clean.prototype;
+  return clean;
+}
+
 export function applyDemoTaskUpdate(taskId, updates) {
   checkAndAutoReset();
   const task = _demoStore.tasks.find(t => t.id === taskId);
   if (task) {
-    const cleanUpdates = (updates && typeof updates === 'object' && !Array.isArray(updates)) ? { ...updates } : {};
-    delete cleanUpdates.__proto__;
-    delete cleanUpdates.constructor;
-    delete cleanUpdates.prototype;
+    const cleanUpdates = sanitizeDemoPatch(updates);
     const oldStatus = task.status;
     Object.assign(task, cleanUpdates, { updatedAt: new Date().toISOString() });
-    if (cleanUpdates.status) {
-      if (task.status === 'done') {
-        task.progress = 100;
-      } else if (task.status === 'not_started') {
-        task.progress = 0;
-      } else if (task.status === 'in_progress' && (task.progress === 0 || !task.progress)) {
-        task.progress = 50;
-      } else if (['review', 'approval'].includes(task.status) && (task.progress || 0) < 80) {
-        task.progress = 80;
-      }
-
-      // Record simulated audit log for status change
-      if (oldStatus !== cleanUpdates.status && Array.isArray(_demoStore.auditLogs)) {
-        _demoStore.auditLogs.unshift({
-          id: 'aud_demo_' + Math.random().toString(36).substring(2, 8),
-          userId: 'usr_demo',
-          action: 'status_change',
-          entityType: 'task',
-          entityId: task.id,
-          details: {
-            title: task.titleAr || task.titleEn || task.title || 'Demo Task',
-            oldStatus,
-            newStatus: cleanUpdates.status
-          },
-          createdAt: new Date().toISOString()
-        });
+    if (cleanUpdates.status && cleanUpdates.progress === undefined) {
+      const autoP = calculateDemoAutoProgress(task.status);
+      if (autoP !== null) {
+        task.progress = autoP;
       }
     }
-    // Recalculate demo project progress
-    const project = _demoStore.projects.find(p => p.id === task.projectId);
-    if (project) {
-      const pTasks = _demoStore.tasks.filter(t => t.projectId === project.id);
-      let totalW = 0, doneW = 0;
-      pTasks.forEach(t => {
-        const w = Number(t.weight) || 1;
-        totalW += w;
-        if (t.status === 'done') doneW += w;
+    if (cleanUpdates.status && oldStatus !== cleanUpdates.status && Array.isArray(_demoStore.auditLogs)) {
+      _demoStore.auditLogs.unshift({
+        id: 'aud_demo_' + Math.random().toString(36).substring(2, 8),
+        userId: 'usr_demo',
+        action: 'status_change',
+        entityType: 'task',
+        entityId: task.id,
+        details: {
+          title: task.titleAr || task.titleEn || task.title || 'Demo Task',
+          oldStatus,
+          newStatus: cleanUpdates.status
+        },
+        createdAt: new Date().toISOString()
       });
-      project.progress = totalW > 0 ? Math.round((doneW / totalW) * 100) : project.progress;
     }
+    recalculateDemoProjectProgress(task.projectId);
+    bumpDemoVersion();
     return task;
   }
   return null;
 }
 
-export function createDemoTask(taskData) {
+export function createDemoTask(taskData = {}) {
   checkAndAutoReset();
+  const status = ['not_started', 'in_progress', 'review', 'approval', 'done', 'blocked', 'canceled'].includes(taskData.status) ? taskData.status : 'not_started';
+  let progress;
+  if (taskData.progress !== undefined && taskData.progress !== null && !isNaN(Number(taskData.progress))) {
+    progress = Math.max(0, Math.min(100, Math.round(Number(taskData.progress))));
+  } else {
+    const autoP = calculateDemoAutoProgress(status);
+    progress = autoP !== null ? autoP : 0;
+  }
+  const rawWeight = Number(taskData.weight);
+  const weight = (!isNaN(rawWeight) && rawWeight >= 1) ? Math.min(100, Math.round(rawWeight)) : 5;
   const newTask = {
-    id: 'tsk_demo_' + Math.random().toString(36).substr(2, 6),
+    id: taskData.id || ('tsk_demo_' + Math.random().toString(36).substr(2, 6)),
     projectId: taskData.projectId || 'prj_demo_villa',
     titleAr: taskData.titleAr || taskData.title || 'مهمة تجريبية جديدة',
     titleEn: taskData.titleEn || taskData.title || 'New Demo Task',
     descriptionAr: taskData.descriptionAr || '',
     descriptionEn: taskData.descriptionEn || '',
-    status: taskData.status || 'not_started',
-    priority: taskData.priority || 'medium',
-    weight: Number(taskData.weight) || 5,
-    progress: taskData.status === 'done' ? 100 : (taskData.status === 'in_progress' ? 50 : 0),
+    status,
+    priority: ['low', 'medium', 'high', 'urgent'].includes(taskData.priority) ? taskData.priority : 'medium',
+    weight,
+    progress,
     assigneeId: taskData.assigneeId || 'usr_demo_arch',
-    reviewerId: 'usr_demo',
+    reviewerId: taskData.reviewerId || 'usr_demo',
     startDate: taskData.startDate || new Date().toISOString().split('T')[0],
     dueDate: taskData.dueDate || new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0],
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
   };
   _demoStore.tasks.unshift(newTask);
+  recalculateDemoProjectProgress(newTask.projectId);
+  bumpDemoVersion();
   return newTask;
 }
 
-export function addDemoDocument(docData) {
+export function addDemoDocument(docData = {}) {
   checkAndAutoReset();
   const originalName = docData.originalName || docData.compiledName || docData.name || 'DARC-VILLA-ARCH-A101_Rev03.pdf';
   const newDoc = {
@@ -142,6 +180,7 @@ export function addDemoDocument(docData) {
     createdAt: new Date().toISOString()
   };
   _demoStore.documents.unshift(newDoc);
+  bumpDemoVersion();
   return newDoc;
 }
 
@@ -149,13 +188,15 @@ export function updateDemoDocument(docId, updates = {}) {
   checkAndAutoReset();
   const doc = _demoStore.documents.find(d => d.id === docId);
   if (doc) {
-    if (updates.status) doc.status = updates.status;
-    if (updates.originalName) {
-      doc.originalName = updates.originalName;
-      doc.diskFilename = `/assets/${encodeURIComponent(updates.originalName)}`;
+    const clean = sanitizeDemoPatch(updates);
+    if (clean.status) doc.status = clean.status;
+    if (clean.originalName) {
+      doc.originalName = clean.originalName;
+      doc.diskFilename = `/assets/${encodeURIComponent(clean.originalName)}`;
       doc.viewLink = doc.diskFilename;
     }
     doc.updatedAt = new Date().toISOString();
+    bumpDemoVersion();
     return doc;
   }
   return null;
@@ -169,6 +210,7 @@ export function deleteDemoDocument(docId) {
     const trashed = { ...doc, type: 'document', deletedAt: new Date().toISOString() };
     if (!_demoStore.trash) _demoStore.trash = [];
     _demoStore.trash.unshift(trashed);
+    bumpDemoVersion();
     return true;
   }
   return false;
@@ -179,9 +221,22 @@ export function deleteDemoTask(taskId) {
   const idx = _demoStore.tasks.findIndex(t => t.id === taskId);
   if (idx !== -1) {
     const [task] = _demoStore.tasks.splice(idx, 1);
-    const trashed = { ...task, type: 'task', deletedAt: new Date().toISOString() };
+    const now = new Date().toISOString();
+    const trashed = { ...task, type: 'task', deletedAt: now };
     if (!_demoStore.trash) _demoStore.trash = [];
     _demoStore.trash.unshift(trashed);
+
+    const remainingDocs = [];
+    for (const d of _demoStore.documents) {
+      if (d.taskId === taskId) {
+        _demoStore.trash.unshift({ ...d, type: 'document', deletedAt: now });
+      } else {
+        remainingDocs.push(d);
+      }
+    }
+    _demoStore.documents = remainingDocs;
+    recalculateDemoProjectProgress(task.projectId);
+    bumpDemoVersion();
     return true;
   }
   return false;
@@ -230,6 +285,7 @@ export function createDemoProject(data = {}) {
   };
 
   _demoStore.projects.unshift(newProject);
+  bumpDemoVersion();
   return newProject;
 }
 
@@ -237,11 +293,9 @@ export function updateDemoProject(id, updates = {}) {
   checkAndAutoReset();
   const proj = _demoStore.projects.find(p => p.id === id);
   if (proj) {
-    const cleanUpdates = (updates && typeof updates === 'object' && !Array.isArray(updates)) ? { ...updates } : {};
-    delete cleanUpdates.__proto__;
-    delete cleanUpdates.constructor;
-    delete cleanUpdates.prototype;
+    const cleanUpdates = sanitizeDemoPatch(updates);
     Object.assign(proj, cleanUpdates, { updatedAt: new Date().toISOString() });
+    bumpDemoVersion();
     return proj;
   }
   return null;
@@ -278,6 +332,7 @@ export function deleteDemoProject(projectId) {
     }
     _demoStore.documents = remainingDocs;
 
+    bumpDemoVersion();
     return true;
   }
   return false;
@@ -302,19 +357,60 @@ export function restoreDemoItem(type, id) {
   if (idx === -1) return false;
 
   const [item] = _demoStore.trash.splice(idx, 1);
+  const deletedAtMs = item.deletedAt ? new Date(item.deletedAt).getTime() : 0;
   delete item.deletedAt;
 
   if (type === 'project' || item.type === 'project') {
     delete item.type;
     item.lifecycle = 'active';
     _demoStore.projects.unshift(item);
+
+    // Cascade-restore tasks and documents deleted with this project
+    const remainingTrash = [];
+    for (const entry of _demoStore.trash) {
+      const entryMs = entry.deletedAt ? new Date(entry.deletedAt).getTime() : 0;
+      const isCascade = entry.projectId === item.id && (!deletedAtMs || entryMs >= deletedAtMs - 5000);
+      if (isCascade && entry.type === 'task') {
+        const restoredTask = { ...entry };
+        delete restoredTask.deletedAt;
+        delete restoredTask.type;
+        _demoStore.tasks.unshift(restoredTask);
+      } else if (isCascade && entry.type === 'document') {
+        const restoredDoc = { ...entry };
+        delete restoredDoc.deletedAt;
+        delete restoredDoc.type;
+        _demoStore.documents.unshift(restoredDoc);
+      } else {
+        remainingTrash.push(entry);
+      }
+    }
+    _demoStore.trash = remainingTrash;
+    recalculateDemoProjectProgress(item.id);
   } else if (type === 'task' || item.type === 'task') {
     delete item.type;
     _demoStore.tasks.unshift(item);
+
+    // Cascade-restore documents deleted with this task
+    const remainingTrash = [];
+    for (const entry of _demoStore.trash) {
+      const entryMs = entry.deletedAt ? new Date(entry.deletedAt).getTime() : 0;
+      const isCascade = entry.type === 'document' && entry.taskId === item.id && (!deletedAtMs || entryMs >= deletedAtMs - 5000);
+      if (isCascade) {
+        const restoredDoc = { ...entry };
+        delete restoredDoc.deletedAt;
+        delete restoredDoc.type;
+        _demoStore.documents.unshift(restoredDoc);
+      } else {
+        remainingTrash.push(entry);
+      }
+    }
+    _demoStore.trash = remainingTrash;
+    recalculateDemoProjectProgress(item.projectId);
   } else if (type === 'document' || item.type === 'document') {
     delete item.type;
     _demoStore.documents.unshift(item);
   }
+  bumpDemoVersion();
   return true;
 }
 
@@ -324,6 +420,7 @@ export function purgeDemoTrashItem(type, id) {
   const idx = _demoStore.trash.findIndex(item => item.id === id);
   if (idx !== -1) {
     _demoStore.trash.splice(idx, 1);
+    bumpDemoVersion();
     return true;
   }
   return false;
@@ -332,6 +429,7 @@ export function purgeDemoTrashItem(type, id) {
 export function emptyDemoTrash() {
   checkAndAutoReset();
   _demoStore.trash = [];
+  bumpDemoVersion();
   return true;
 }
 
@@ -342,6 +440,7 @@ export function updateDemoComment(commentId, content) {
   if (cmt) {
     cmt.content = content;
     cmt.updatedAt = new Date().toISOString();
+    bumpDemoVersion();
     return cmt;
   }
   return null;
@@ -353,6 +452,7 @@ export function deleteDemoComment(commentId) {
   const idx = _demoStore.comments.findIndex(c => c.id === commentId);
   if (idx !== -1) {
     _demoStore.comments.splice(idx, 1);
+    bumpDemoVersion();
     return true;
   }
   return false;
@@ -454,7 +554,8 @@ export function updateDemoUser(userId, updates = {}) {
   if (!_demoStore.users) return null;
   const user = _demoStore.users.find(u => u.id === userId);
   if (user) {
-    Object.assign(user, updates);
+    Object.assign(user, sanitizeDemoPatch(updates));
+    bumpDemoVersion();
     return user;
   }
   return null;
@@ -472,6 +573,7 @@ export function createDemoTemplate(tplData = {}) {
     categoryId: tplData.categoryId || 'architectural'
   };
   _demoStore.templates.push(newTpl);
+  bumpDemoVersion();
   return newTpl;
 }
 
@@ -480,7 +582,8 @@ export function updateDemoTemplate(tplId, updates = {}) {
   if (!_demoStore.templates) return null;
   const tpl = _demoStore.templates.find(t => t.id === tplId);
   if (tpl) {
-    Object.assign(tpl, updates);
+    Object.assign(tpl, sanitizeDemoPatch(updates));
+    bumpDemoVersion();
     return tpl;
   }
   return null;
@@ -492,6 +595,7 @@ export function deleteDemoTemplate(tplId) {
   const idx = _demoStore.templates.findIndex(t => t.id === tplId);
   if (idx !== -1) {
     _demoStore.templates.splice(idx, 1);
+    bumpDemoVersion();
     return true;
   }
   return false;
@@ -508,6 +612,7 @@ export function createDemoRole(roleData = {}) {
     builtIn: false
   };
   _demoStore.roles.push(newRole);
+  bumpDemoVersion();
   return newRole;
 }
 
@@ -516,7 +621,8 @@ export function updateDemoRole(roleId, updates = {}) {
   if (!_demoStore.roles) return null;
   const role = _demoStore.roles.find(r => r.id === roleId);
   if (role) {
-    Object.assign(role, updates);
+    Object.assign(role, sanitizeDemoPatch(updates));
+    bumpDemoVersion();
     return role;
   }
   return null;
@@ -542,6 +648,7 @@ export function addDemoComment(taskId, content, userId = 'usr_demo') {
   };
   if (!_demoStore.comments) _demoStore.comments = [];
   _demoStore.comments.push(newComment);
+  bumpDemoVersion();
   return newComment;
 }
 

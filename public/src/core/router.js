@@ -336,7 +336,6 @@ export async function loadData(silent = false) {
     const hasSession = hasSessionIndicator();
     if (!hasSession) {
       if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem('darc_token');
         localStorage.removeItem('darc_user_id');
       }
       try { clearOfflineBootstrap(); } catch (e) {}

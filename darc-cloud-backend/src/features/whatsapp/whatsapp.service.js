@@ -193,10 +193,15 @@ function isDuplicateAlert(recipient, type, text) {
     return true; // Duplicate alert within 30 seconds
   }
   _recentWhatsAppAlerts.set(hash, now);
-  // Auto-prune old entries
+  // Auto-prune old entries & cap map size to prevent unbounded memory growth
   if (_recentWhatsAppAlerts.size > 200) {
     for (const [k, v] of _recentWhatsAppAlerts.entries()) {
       if (now - v > 60000) _recentWhatsAppAlerts.delete(k);
+    }
+    while (_recentWhatsAppAlerts.size > 500) {
+      const oldestKey = _recentWhatsAppAlerts.keys().next().value;
+      if (!oldestKey) break;
+      _recentWhatsAppAlerts.delete(oldestKey);
     }
   }
   return false;
@@ -210,10 +215,10 @@ export async function enqueueWhatsAppAlert(supabase, item) {
   try {
     let tableName = 'company';
     let comp = null;
-    const { data } = await supabase.from('company').select('id, settings, custom_fields').eq('id', 'default').maybeSingle();
+    const { data } = await supabase.from('company').select('*').eq('id', 'default').maybeSingle();
     comp = data;
     if (!comp) {
-      const fallback = await supabase.from('companies').select('id, settings, custom_fields').limit(1).maybeSingle();
+      const fallback = await supabase.from('companies').select('*').limit(1).maybeSingle();
       if (fallback?.data) {
         comp = fallback.data;
         tableName = 'companies';
@@ -261,10 +266,10 @@ export async function processWhatsAppQueue(supabase) {
   try {
     let tableName = 'company';
     let comp = null;
-    const { data } = await supabase.from('company').select('id, settings, custom_fields').eq('id', 'default').maybeSingle();
+    const { data } = await supabase.from('company').select('*').eq('id', 'default').maybeSingle();
     comp = data;
     if (!comp) {
-      const fallback = await supabase.from('companies').select('id, settings, custom_fields').limit(1).maybeSingle();
+      const fallback = await supabase.from('companies').select('*').limit(1).maybeSingle();
       if (fallback?.data) {
         comp = fallback.data;
         tableName = 'companies';
@@ -297,6 +302,8 @@ export async function processWhatsAppQueue(supabase) {
           processedCount++;
         } else if (sendRes.reason === 'Daily send limit reached') {
           failedToKeep.push(item);
+        } else if (!sendRes.skipped && (item.retries || 0) < 3) {
+          failedToKeep.push({ ...item, retries: (item.retries || 0) + 1 });
         }
         // Polite delay between queued dispatches
         await new Promise(r => setTimeout(r, 2500));
@@ -327,7 +334,13 @@ export async function sendWhatsAppAlert(config, type, payload, supabase = null, 
   }
 
   // Demo Sandbox Shield: Never dispatch real WhatsApp messages from demo session activity
-  if (config.isDemo || payload?.isDemo || payload?.userId === 'usr_demo' || (payload?.projectId && String(payload.projectId).startsWith('prj_demo'))) {
+  if (
+    config.isDemo ||
+    payload?.isDemo ||
+    (payload?.userId && String(payload.userId).startsWith('usr_demo')) ||
+    (payload?.projectId && String(payload.projectId).startsWith('prj_demo')) ||
+    (payload?.taskId && String(payload.taskId).startsWith('tsk_demo'))
+  ) {
     return { ok: true, isDemo: true, skipped: true, reason: 'Demo actions do not dispatch real WhatsApp alerts' };
   }
 

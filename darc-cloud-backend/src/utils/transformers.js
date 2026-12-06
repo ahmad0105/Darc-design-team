@@ -6,6 +6,7 @@ function getCamelKey(key) {
   if (key.indexOf('_') === -1) return key;
   let cached = KEY_CAMEL_CACHE.get(key);
   if (!cached) {
+    if (KEY_CAMEL_CACHE.size > 2000) KEY_CAMEL_CACHE.clear();
     cached = key.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
     KEY_CAMEL_CACHE.set(key, cached);
   }
@@ -15,6 +16,7 @@ function getCamelKey(key) {
 function getSnakeKey(key) {
   let cached = KEY_SNAKE_CACHE.get(key);
   if (!cached) {
+    if (KEY_SNAKE_CACHE.size > 2000) KEY_SNAKE_CACHE.clear();
     cached = key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
     KEY_SNAKE_CACHE.set(key, cached);
   }
@@ -64,15 +66,27 @@ export function toSnakeCase(obj) {
  * Sanitizes user custom_fields by completely removing sensitive authentication secrets
  * (resetToken, resetExpiresAt, tokenVersion) before sending to any client.
  */
+const SECRET_CUSTOM_FIELDS = new Set([
+  'resetToken',
+  'resetExpiresAt',
+  'tokenVersion',
+  'inviteToken',
+  'invite_token',
+  'passwordHash',
+  'password_hash',
+  '__proto__',
+  'constructor',
+  'prototype'
+]);
+
 export function sanitizeUserCustomFields(cf) {
-  if (!cf || typeof cf !== 'object') return null;
-  const safe = { ...cf };
-  delete safe.resetToken;
-  delete safe.resetExpiresAt;
-  delete safe.tokenVersion;
-  delete safe.__proto__;
-  delete safe.constructor;
-  delete safe.prototype;
+  if (!cf || typeof cf !== 'object' || Array.isArray(cf)) return null;
+  const safe = {};
+  for (const [k, v] of Object.entries(cf)) {
+    if (!SECRET_CUSTOM_FIELDS.has(k)) {
+      safe[k] = v;
+    }
+  }
   return safe;
 }
 

@@ -7,9 +7,10 @@ export function invalidateRolesCache() {
 }
 
 async function getCachedRole(supabase, roleId) {
+  if (!supabase || !roleId) return null;
   const now = Date.now();
   if (!_rolesCache || now - _rolesCacheTime > 60000) {
-    const { data } = await supabase.from('roles').select('id, permissions');
+    const { data } = await supabase.from('roles').select('id, permissions').is('deleted_at', null);
     if (data) {
       _rolesCache = new Map(data.map(r => [r.id, r]));
       _rolesCacheTime = now;
@@ -34,7 +35,7 @@ export const PERMISSION_ALIASES = {
   manage_settings: ['manage_settings', 'manage_company'],
   manage_roles: ['manage_roles', 'manage_role'],
   manage_role: ['manage_roles', 'manage_role'],
-  manage_users: ['manage_users', 'manage_existing_account_permissions'],
+  manage_users: ['manage_users'],
   manage_existing_account_permissions: ['manage_existing_account_permissions', 'manage_users'],
   manage_trash: ['manage_trash'],
   view_audit_logs: ['view_audit_logs'],
@@ -44,6 +45,7 @@ export const PERMISSION_ALIASES = {
 export async function hasPermission(supabase, userId, baseRoleId, permission, projectId = null) {
   // Admin & system owner have full permissions instantly (0ms, 0 DB queries)
   if (baseRoleId === 'admin' || baseRoleId === 'owner' || baseRoleId === 'superadmin' || userId === 'usr_ahmad') return true;
+  if (!supabase) return false;
 
   // Check base role first
   const baseRole = await getCachedRole(supabase, baseRoleId);
@@ -60,17 +62,19 @@ export async function hasPermission(supabase, userId, baseRoleId, permission, pr
   }
 
   let activeRoleId = baseRoleId;
-  
+  let isProjectMember = false;
+
   if (projectId) {
-    // 1. Check if user is the project manager or creator in projects table
+    // 1. Check if user is the project manager in projects table (no created_by column in schema)
     const { data: proj } = await supabase
       .from('projects')
-      .select('manager_id, created_by')
+      .select('manager_id')
       .eq('id', projectId)
       .maybeSingle();
 
-    if (proj && (proj.manager_id === userId || proj.created_by === userId)) {
+    if (proj && proj.manager_id === userId) {
       activeRoleId = 'project_manager';
+      isProjectMember = true;
     } else {
       // 2. Check project_members table
       const { data: member } = await supabase
@@ -79,42 +83,44 @@ export async function hasPermission(supabase, userId, baseRoleId, permission, pr
         .eq('project_id', projectId)
         .eq('user_id', userId)
         .maybeSingle();
-        
+
       if (member && member.role_id) {
         activeRoleId = member.role_id;
+        isProjectMember = true;
       } else {
-        // If not a project member, fall back to checking if base role grants permission
-        if (baseRole && baseRole.permissions) {
-          const validPerms = PERMISSION_ALIASES[permission] || [permission];
-          return validPerms.some(p => baseRole.permissions.includes(p));
-        }
+        // Non-members without global manage_projects/edit_projects/portfolio_manager must be denied
         return false;
       }
     }
   }
 
-  const role = (activeRoleId === baseRoleId && baseRole) ? baseRole : await getCachedRole(supabase, activeRoleId);
+  let role = (activeRoleId === baseRoleId && baseRole) ? baseRole : await getCachedRole(supabase, activeRoleId);
+  // Legacy project_members rows with role_id='member' fall back to the member's baseRole
+  if (!role && isProjectMember && baseRole) {
+    role = baseRole;
+  }
   if (!role || !role.permissions) return false;
   if (role.permissions.includes('*')) return true;
-  
+
   const validPerms = PERMISSION_ALIASES[permission] || [permission];
   return validPerms.some(p => role.permissions.includes(p));
 }
 
 export async function isProjectVisible(supabase, userId, baseRoleId, projectId) {
   if (baseRoleId === 'admin' || baseRoleId === 'owner' || baseRoleId === 'superadmin' || userId === 'usr_ahmad' || baseRoleId === 'account_permissions_manager') return true;
-  
+  if (!supabase || !projectId) return false;
+
   const role = await getCachedRole(supabase, baseRoleId);
   if (role?.id === 'portfolio_manager' || role?.permissions?.includes('*') || role?.permissions?.includes('view_all_projects')) return true;
-  
-  // Check if project manager/creator
+
+  // Check if project manager
   const { data: proj } = await supabase
     .from('projects')
-    .select('manager_id, created_by')
+    .select('manager_id')
     .eq('id', projectId)
     .maybeSingle();
 
-  if (proj && (proj.manager_id === userId || proj.created_by === userId)) return true;
+  if (proj && proj.manager_id === userId) return true;
 
   // Check membership
   const { data: member } = await supabase
@@ -123,6 +129,6 @@ export async function isProjectVisible(supabase, userId, baseRoleId, projectId) 
     .eq('project_id', projectId)
     .eq('user_id', userId)
     .maybeSingle();
-    
+
   return !!member;
 }

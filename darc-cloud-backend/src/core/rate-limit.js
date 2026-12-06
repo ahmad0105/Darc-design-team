@@ -196,7 +196,7 @@ export function forgotPasswordRateLimiter() {
       );
     }
 
-    if (!entry || now > entry.resetAt) {
+    if (!entry || now >= entry.resetAt) {
       safeSetMap(_forgotPwTracker, ip, { count: 1, resetAt: now + FORGOT_PW_WINDOW_MS });
     } else {
       entry.count += 1;
@@ -214,7 +214,7 @@ export function recordAuthFailure(rawIp) {
   const now = Date.now();
   const entry = _authFailures.get(ip);
 
-  if (!entry || now > entry.resetAt) {
+  if (!entry || now >= entry.resetAt) {
     safeSetMap(_authFailures, ip, { count: 1, resetAt: now + AUTH_WINDOW_MS });
   } else {
     entry.count += 1;
@@ -327,7 +327,7 @@ export function mutationRateLimiter() {
     const now = Date.now();
 
     let entry = _mutationTracker.get(key);
-    if (!entry || now > entry.resetAt) {
+    if (!entry || now >= entry.resetAt) {
       entry = { count: 1, resetAt: now + MUTATION_WINDOW_MS };
       safeSetMap(_mutationTracker, key, entry);
     } else {
@@ -371,7 +371,7 @@ export function uploadRateLimiter(maxUploads = UPLOAD_MAX_SESSIONS, windowMs = U
     const edgeBlocked = await isEdgeCacheBlocked(edgeKey);
 
     let entry = _uploadTracker.get(key);
-    if (!entry || now > entry.resetAt) {
+    if (!entry || now >= entry.resetAt) {
       entry = { count: 1, resetAt: now + windowMs };
       safeSetMap(_uploadTracker, key, entry);
     } else {
@@ -380,7 +380,9 @@ export function uploadRateLimiter(maxUploads = UPLOAD_MAX_SESSIONS, windowMs = U
 
     if (edgeBlocked || entry.count > effectiveLimit) {
       const retryAfterSeconds = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-      writeEdgeCacheBlock(edgeKey, retryAfterSeconds).catch(() => {});
+      if (!edgeBlocked) {
+        writeEdgeCacheBlock(edgeKey, retryAfterSeconds).catch(() => {});
+      }
       return c.json(
         {
           error: `تم تجاوز الحد المسموح لعمليات الرفع (${effectiveLimit} جلسات في الدقيقة). يرجى الانتظار ${retryAfterSeconds} ثانية.`,

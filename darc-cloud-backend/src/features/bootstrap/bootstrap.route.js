@@ -65,9 +65,12 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
   }
 
   const supabase = getDB(env);
+  if (!supabase) {
+    throw new Error('Database is not configured');
+  }
 
   return await fetchBootstrapWithCoalescing(cacheKey, async () => {
-    const isGlobalAdmin = roleId === 'admin';
+    const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
 
     let roles, templates, activeUsers, company, projectsRes, tasksRes, docsRes, membersRes, commentsRes, auditRes, notifRes, remindersRes;
 
@@ -75,7 +78,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     const TASK_COLUMNS = 'id, project_id, title_ar, title_en, description_ar, description_en, status, priority, category_ar, category_en, type_ar, type_en, weight, progress, assignee_id, reviewer_id, approver_id, parent_task_id, start_date, due_date, template_id, custom_fields, created_at, updated_at';
     const MEMBER_COLUMNS = 'project_id, user_id, role_id';
     const NOTIFICATION_COLUMNS = 'id, user_id, type, title_ar, title_en, message_ar, message_en, body_ar, body_en, content, task_id, project_id, read, read_at, created_at';
-    const DOCUMENT_COLUMNS = 'id, project_id, task_id, uploader_id, original_name, disk_filename, mime_type, size, status, superseded_by, created_at, deleted_at';
+    const DOCUMENT_COLUMNS = 'id, project_id, task_id, uploader_id, original_name, disk_filename, mime_type, size, status, superseded_by, created_at, updated_at, deleted_at';
     const COMMENT_COLUMNS = 'id, task_id, user_id, content, created_at, updated_at, deleted_at';
 
     // Single-batch parallel execution (eliminates sequential round-trips & lean projections)
@@ -96,16 +99,18 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
       ]);
     } else {
       const initialProjReq = supabase.from('active_projects').select(`${PROJECT_COLUMNS}, project_members!inner(user_id)`).eq('project_members.user_id', userId);
+      const managedProjReq = supabase.from('active_projects').select(PROJECT_COLUMNS).eq('manager_id', userId);
       const auditLogsReq = supabase.from('audit_logs').select('id, user_id, action, entity_type, entity_id, details, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(35);
       const notifReq = supabase.from('notifications').select(NOTIFICATION_COLUMNS).eq('user_id', userId).order('created_at', { ascending: false }).limit(20);
       const remindersReq = supabase.from('reminders').select('*').eq('user_id', userId).is('sent_at', null).order('remind_at', { ascending: true }).limit(50);
 
-      const [r, t, u, comp, userProjRes, auditLogsRes, nr, remRes] = await Promise.all([
+      const [r, t, u, comp, userProjRes, managedProjRes, auditLogsRes, nr, remRes] = await Promise.all([
         getCachedRoles(supabase),
         getCachedTemplates(supabase),
         getCachedUsers(supabase),
         getCachedCompany(supabase),
         initialProjReq,
+        managedProjReq,
         auditLogsReq,
         notifReq,
         remindersReq
@@ -120,9 +125,21 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
       remindersRes = remRes;
 
       const userRole = roles.find(role => role.id === roleId);
-      const canViewAll = userRole?.permissions?.includes('view_all_projects');
+      const canViewAll = roleId === 'account_permissions_manager' ||
+        roleId === 'portfolio_manager' ||
+        userRole?.permissions?.includes('*') ||
+        userRole?.permissions?.includes('view_all_projects');
 
-      let userProjects = (userProjRes.data || []).map(p => { const copy = { ...p }; delete copy.project_members; return copy; });
+      const seenProj = new Map();
+      for (const p of (userProjRes.data || [])) {
+        const copy = { ...p };
+        delete copy.project_members;
+        seenProj.set(copy.id, copy);
+      }
+      for (const p of (managedProjRes.data || [])) {
+        if (!seenProj.has(p.id)) seenProj.set(p.id, p);
+      }
+      let userProjects = Array.from(seenProj.values());
       
       if (canViewAll) {
         const { data: allProj } = await supabase.from('active_projects').select(PROJECT_COLUMNS);
@@ -260,12 +277,39 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
       if (t.status === 'review' || t.status === 'approval') pendingApprovals++;
     }
 
-    const currentUser = { ...(userMap.get(userId) || {}) };
+    let rawCurrentUser = userMap.get(userId);
+    if (!rawCurrentUser) {
+      const { data: freshUser } = await supabase.from('users').select('*').eq('id', userId).maybeSingle();
+      if (freshUser) {
+        rawCurrentUser = {
+          id: freshUser.id,
+          name: freshUser.name,
+          name_en: freshUser.name_en,
+          email: freshUser.email,
+          status: freshUser.status,
+          role_id: freshUser.role_id,
+          avatar_color: freshUser.avatar_color,
+          job_title_ar: freshUser.job_title_ar || '',
+          job_title_en: freshUser.job_title_en || '',
+          specialty: freshUser.specialty || freshUser.custom_fields?.specialty || '',
+          avatar_url: freshUser.avatar_url || freshUser.custom_fields?.avatarUrl || null,
+          phone: freshUser.phone || freshUser.custom_fields?.phone || null,
+          custom_fields: sanitizeUserCustomFields(freshUser.custom_fields),
+          last_login_at: freshUser.last_login_at || freshUser.custom_fields?.lastLoginAt || null,
+          last_active_at: freshUser.last_active_at || freshUser.custom_fields?.lastActiveAt || null
+        };
+        userMap.set(userId, rawCurrentUser);
+      }
+    }
+    const currentUser = { ...(rawCurrentUser || { id: userId, role_id: roleId }) };
     currentUser.phone = currentUser.phone || currentUser.custom_fields?.phone || null;
     currentUser.custom_fields = sanitizeUserCustomFields(currentUser.custom_fields);
 
-    // Activity Permission Guard: only users with view_user_activity or admin can see login/active times
-    const canViewActivity = isGlobalAdmin || userRole?.permissions?.includes('view_user_activity') || userRole?.permissions?.includes('*');
+    // Activity Permission Guard: only users with view_user_activity, manage_users, or admin can see login/active times
+    const canViewActivity = isGlobalAdmin ||
+      userRole?.permissions?.includes('view_user_activity') ||
+      userRole?.permissions?.includes('manage_users') ||
+      userRole?.permissions?.includes('*');
 
     // Stealth Super Admin: Ahmad is completely invisible to any other user across the entire system
     const exposedUsers = (isAhmad ? activeUsers : activeUsers.filter(u => u.id !== 'usr_ahmad')).map(u => {
@@ -292,7 +336,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
           name_ar: author.name,
           name_en: author.name_en || author.name,
           role_id: author.role_id,
-          avatar_url: author.avatar_url || author.custom_fields?.avatar_url || null
+          avatar_url: author.avatar_url || author.custom_fields?.avatarUrl || author.custom_fields?.avatar_url || null
         } : null
       };
     });
@@ -324,8 +368,9 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
       }
     }
     for (const d of documents) {
-      if (d.updated_at) {
-        const time = Date.parse(d.updated_at);
+      const docTs = d.updated_at || d.created_at;
+      if (docTs) {
+        const time = Date.parse(docTs);
         if (time > maxUpdatedAt) maxUpdatedAt = time;
       }
     }
@@ -333,7 +378,10 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
 
     // Sensitive Information Disclosure Prevention (CWE-200 / CWE-319):
     // Mask sensitive integration secrets (like WhatsApp API keys) for non-administrative roles
-    const canManageSettings = isGlobalAdmin || userRole?.permissions?.includes('manage_settings') || userRole?.permissions?.includes('*');
+    const canManageSettings = isGlobalAdmin ||
+      userRole?.permissions?.includes('manage_settings') ||
+      userRole?.permissions?.includes('manage_company') ||
+      userRole?.permissions?.includes('*');
     let exposedCompany = company || { name: 'DARC Design Team', nameAr: 'فريق دارك للتصميم', nameEn: 'DARC Design Team' };
     if (!canManageSettings && exposedCompany) {
       exposedCompany = {
@@ -384,7 +432,8 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
       auditLogs: toCamelCase(exposedAuditLogs)
     };
 
-    const etag = `W/"${computedUpdatedAt}-${projects.length}-${tasks.length}-${comments.length}-${auditLogs.length}-${getCacheVersion()}"`;
+    const unreadNotifCount = notifications.filter(n => !(n.read || n.read_at)).length;
+    const etag = `W/"${computedUpdatedAt}-${projects.length}-${tasks.length}-${activeDocuments.length}-${comments.length}-${notifications.length}-${unreadNotifCount}-${reminders.length}-${auditLogs.length}-${getCacheVersion()}"`;
     setBootstrapCache(cacheKey, responsePayload, etag);
 
     return { responsePayload, etag };

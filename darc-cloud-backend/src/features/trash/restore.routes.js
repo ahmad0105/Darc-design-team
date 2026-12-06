@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
+import { restoreDemoItem } from '../demo/demo.service.js';
 
 const app = new Hono();
 
@@ -24,30 +25,45 @@ app.post('/:type/:id', async (c) => {
     return c.json({ error: 'معرف غير صالح' }, 400);
   }
 
+  if (c.get('isDemo')) {
+    const restored = restoreDemoItem(type, id);
+    if (!restored) return c.json({ error: 'العنصر غير موجود في سلة المحذوفات' }, 404);
+    return c.json({ ok: true, isDemo: true, message: 'تمت الاستعادة بنجاح في بيئة العرض التجريبية.' });
+  }
+
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const now = new Date().toISOString();
 
   const isGlobalAdmin = roleId === 'admin' || userId === 'usr_ahmad';
   let hasManageTrash = isGlobalAdmin;
   if (!hasManageTrash && roleId) {
-    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).single();
+    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
     hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
   }
 
   if (type === 'document') {
-    const { data: doc } = await supabase.from('documents').select('*').eq('id', id).single();
+    const { data: doc } = await supabase.from('documents').select('*').eq('id', id).maybeSingle();
     if (!doc) return c.json({ error: 'المستند غير موجود' }, 404);
     if (!doc.deleted_at) {
       return c.json({ error: 'المستند غير محذوف بالفعل' }, 400);
     }
 
     if (!isGlobalAdmin && !hasManageTrash) {
-      // Must belong to the project, and be uploader, deleter, or project manager
-      const { data: member } = await supabase.from('project_members').select('project_id').eq('project_id', doc.project_id).eq('user_id', userId).maybeSingle();
+      // Must belong to the project (or be standalone), and be uploader, deleter, or project manager
       const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').limit(1).maybeSingle();
-      const { data: proj } = await supabase.from('projects').select('manager_id').eq('id', doc.project_id).maybeSingle();
-
-      const isMember = !!member || proj?.manager_id === userId;
+      let isMember = false;
+      let proj = null;
+      if (doc.project_id) {
+        const [memberRes, projRes] = await Promise.all([
+          supabase.from('project_members').select('project_id').eq('project_id', doc.project_id).eq('user_id', userId).maybeSingle(),
+          supabase.from('projects').select('manager_id').eq('id', doc.project_id).maybeSingle()
+        ]);
+        proj = projRes.data;
+        isMember = !!memberRes.data || proj?.manager_id === userId;
+      } else {
+        isMember = doc.uploader_id === userId || audit?.user_id === userId;
+      }
       const isAuthorized = doc.uploader_id === userId || audit?.user_id === userId || proj?.manager_id === userId;
 
       if (!isMember || !isAuthorized) {
@@ -57,7 +73,7 @@ app.post('/:type/:id', async (c) => {
 
     // Ensure parent project is active if it was deleted
     if (doc.project_id) {
-      const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', doc.project_id).single();
+      const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', doc.project_id).maybeSingle();
       if (proj && proj.deleted_at) {
         if (!isGlobalAdmin && proj.manager_id !== userId) {
           return c.json({ error: 'المشروع التابع له هذا المستند محذوف حالياً. يجب استعادة المشروع أولاً من قِبل مدير المشروع أو المشرف.' }, 400);
@@ -68,9 +84,9 @@ app.post('/:type/:id', async (c) => {
 
     // Ensure parent task is active if it was deleted
     if (doc.task_id) {
-      const { data: task } = await supabase.from('tasks').select('deleted_at').eq('id', doc.task_id).single();
+      const { data: task } = await supabase.from('tasks').select('deleted_at').eq('id', doc.task_id).maybeSingle();
       if (task && task.deleted_at) {
-        await supabase.from('tasks').update({ deleted_at: null, status: 'not_started', updated_at: now }).eq('id', doc.task_id);
+        await supabase.from('tasks').update({ deleted_at: null, status: 'not_started', progress: 0, updated_at: now }).eq('id', doc.task_id);
       }
     }
 
@@ -81,7 +97,7 @@ app.post('/:type/:id', async (c) => {
     return c.json({ ok: true, message: 'تم استعادة المستند بنجاح.' });
 
   } else if (type === 'project') {
-    const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', id).single();
+    const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', id).maybeSingle();
     if (!proj) return c.json({ error: 'المشروع غير موجود' }, 404);
     if (!proj.deleted_at) {
       return c.json({ error: 'المشروع غير محذوف بالفعل' }, 400);
@@ -96,17 +112,18 @@ app.post('/:type/:id', async (c) => {
     const { error: pErr } = await supabase.from('projects').update({ lifecycle: 'active', deleted_at: null, updated_at: now }).eq('id', id);
     if (pErr) throw pErr;
 
-    // Reactivate tasks and documents associated with this project
+    // Only reactivate tasks and documents that were cascade-deleted WITH (or after) this project
+    const cascadeCutoff = new Date(new Date(proj.deleted_at).getTime() - 5000).toISOString();
     await Promise.all([
-      supabase.from('tasks').update({ deleted_at: null, updated_at: now }).eq('project_id', id),
-      supabase.from('documents').update({ deleted_at: null, updated_at: now }).eq('project_id', id)
+      supabase.from('tasks').update({ deleted_at: null, updated_at: now }).eq('project_id', id).gte('deleted_at', cascadeCutoff),
+      supabase.from('documents').update({ deleted_at: null, updated_at: now }).eq('project_id', id).gte('deleted_at', cascadeCutoff)
     ]);
 
     invalidateBootstrapCache();
     return c.json({ ok: true, message: 'تم استعادة المشروع ومهامه ومستنداته بنجاح.' });
 
   } else if (type === 'task') {
-    const { data: task } = await supabase.from('tasks').select('project_id, assignee_id, deleted_at').eq('id', id).single();
+    const { data: task } = await supabase.from('tasks').select('project_id, assignee_id, deleted_at').eq('id', id).maybeSingle();
     if (!task) return c.json({ error: 'المهمة غير موجودة' }, 404);
     if (!task.deleted_at) {
       return c.json({ error: 'المهمة غير محذوفة بالفعل' }, 400);
@@ -127,7 +144,7 @@ app.post('/:type/:id', async (c) => {
 
     if (task && task.project_id) {
       // Ensure parent project is active if it was deleted
-      const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', task.project_id).single();
+      const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', task.project_id).maybeSingle();
       if (proj && proj.deleted_at) {
         if (!isGlobalAdmin && proj.manager_id !== userId) {
           return c.json({ error: 'المشروع التابع له هذه المهمة محذوف حالياً. يجب استعادة المشروع أولاً من قِبل مدير المشروع أو المشرف.' }, 400);
@@ -136,11 +153,12 @@ app.post('/:type/:id', async (c) => {
       }
     }
 
-    const { error: tErr } = await supabase.from('tasks').update({ deleted_at: null, status: 'not_started', updated_at: now }).eq('id', id);
+    const { error: tErr } = await supabase.from('tasks').update({ deleted_at: null, status: 'not_started', progress: 0, updated_at: now }).eq('id', id);
     if (tErr) throw tErr;
 
-    // Also restore documents of this task
-    await supabase.from('documents').update({ deleted_at: null, updated_at: now }).eq('task_id', id);
+    // Also restore documents cascade-deleted WITH this task
+    const taskCascadeCutoff = new Date(new Date(task.deleted_at).getTime() - 5000).toISOString();
+    await supabase.from('documents').update({ deleted_at: null, updated_at: now }).eq('task_id', id).gte('deleted_at', taskCascadeCutoff);
 
     invalidateBootstrapCache();
     return c.json({ ok: true, message: 'تم استعادة المهمة ومستنداتها بنجاح.' });

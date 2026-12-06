@@ -1,5 +1,5 @@
 // DARC Design Team — Enterprise Resilient Service Worker & Offline PWA Engine
-const CACHE_NAME = 'darc-cache-v6.9.2';
+const CACHE_NAME = 'darc-cache-v6.9.3';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -30,8 +30,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // 1. Skip non-GET and API / Cloudflare worker requests
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/')) {
+  // 1. Skip non-GET, cross-origin (e.g. Turnstile, Supabase, extensions), and API requests
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
 
@@ -41,18 +41,21 @@ self.addEventListener('fetch', (event) => {
       fetch(event.request)
         .then((response) => {
           if (response && response.status === 200) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, clone);
-              cache.put('/index.html', clone.clone());
-              cache.put('/', clone.clone());
-            }).catch(() => {});
+            const c1 = response.clone();
+            const c2 = response.clone();
+            const c3 = response.clone();
+            caches.open(CACHE_NAME).then((cache) => Promise.all([
+              cache.put(event.request, c1),
+              cache.put('/index.html', c2),
+              cache.put('/', c3)
+            ])).catch(() => {});
           }
           return response;
         })
         .catch(() => {
           return caches.match(event.request).then((res) => {
-            return res || caches.match('/index.html') || caches.match('/');
+            if (res) return res;
+            return caches.match('/index.html').then((idx) => idx || caches.match('/'));
           });
         })
     );
@@ -104,11 +107,11 @@ self.addEventListener('notificationclick', (event) => {
   const urlToOpen = event.notification.data?.url || '/';
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windowClients) => {
       for (const client of windowClients) {
-        if (client.url.includes(self.location.origin) && 'focus' in client) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
           if ('navigate' in client && urlToOpen) {
-            client.navigate(urlToOpen);
+            try { await client.navigate(urlToOpen); } catch (e) {}
           }
           return client.focus();
         }

@@ -22,7 +22,7 @@ export function getDocumentShareableLink(doc) {
     if (filename && KNOWN_MASTER_ASSETS.has(filename)) {
       return `/assets/${encodeURIComponent(filename)}`;
     }
-    if (doc?.diskFilename && !doc.diskFilename.includes('drive.google.com')) {
+    if (doc?.diskFilename && !doc.diskFilename.includes('drive.google.com') && (doc.diskFilename.startsWith('/') || /^https?:\/\//i.test(doc.diskFilename))) {
       return doc.diskFilename;
     }
     return `/assets/DARC-VILLA-ARCH-A101_Rev03.pdf`;
@@ -229,7 +229,7 @@ export async function downloadDocument(docId) {
     const assetUrl = getRealAssetUrl(doc);
     if (assetUrl && !assetUrl.startsWith('http://drive.google.com') && !assetUrl.startsWith('https://drive.google.com')) {
       try {
-        const res = await fetch(assetUrl);
+        const res = await fetch(assetUrl, assetUrl.startsWith('/api/') ? { credentials: 'include' } : undefined);
         if (res.ok) {
           blob = await res.blob();
         }
@@ -771,7 +771,7 @@ export async function openDocumentPreviewModal(docId) {
           <div style="display:flex;align-items:center;gap:10px;">
             <span style="font-weight:900;color:#dc2626;background:rgba(220,38,38,0.15);padding:3px 8px;border-radius:4px;">PDF</span>
             <span style="font-weight:700;color:#38bdf8;">${choose('المخطط المعماري المعتمد للتنفيذ', 'Architectural Blueprint')}</span>
-            <span style="color:#64748b;display:none;sm:inline;">•</span>
+            <span style="color:#64748b;">•</span>
             <span style="color:#2dd4bf;font-size:11px;">● ${choose('معتمد برقم ترخيص 2026/DARC-104', 'Stamp 2026/DARC-104')}</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
@@ -841,7 +841,7 @@ export async function openDocumentPreviewModal(docId) {
         <div id="img-pan-viewport" style="flex:1;width:100%;height:100%;overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:grab;position:relative;touch-action:none;">
           <img 
             id="active-preview-img" 
-            src="${realImgUrl}" 
+            src="${esc(realImgUrl)}" 
             alt="${esc(doc.originalName)}" 
             style="max-width:92%;max-height:88%;object-fit:contain;border-radius:8px;box-shadow:0 20px 50px rgba(0,0,0,0.7);transition:transform 0.1s ease;transform-origin:center center;pointer-events:none;" 
           />
@@ -1111,9 +1111,10 @@ export async function openDocumentPreviewModal(docId) {
 
       // Async Vector DXF Fetch & Parse Pipeline
       if (assetUrl && typeof window !== 'undefined' && window.fetch) {
-        fetch(assetUrl)
+        fetch(assetUrl, assetUrl.startsWith('/api/') ? { credentials: 'include' } : undefined)
           .then(r => r.ok ? r.text() : '')
           .then(textRes => {
+            if (!canvas.isConnected) return;
             if (textRes && (textRes.includes('SECTION') || textRes.includes('ENTITIES'))) {
               const parsed = parseDxfAscii(textRes);
               if (parsed && parsed.layers && parsed.layers.length > 0) {
@@ -1146,7 +1147,7 @@ export async function openDocumentPreviewModal(docId) {
       }
 
       function drawCad() {
-        if (!ctx) return;
+        if (!ctx || !canvas.isConnected) return;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const w = canvas.width / dpr;
         const h = canvas.height / dpr;
@@ -1666,7 +1667,7 @@ export async function openDocumentPreviewModal(docId) {
             </div>
 
             <!-- Title -->
-            <div style="background:#f1f5f9;border-right:4px solid #2b579a;padding:14px 18px;margin-bottom:30px;border-radius:4px;">
+            <div style="background:#f1f5f9;border-inline-start:4px solid #2b579a;padding:14px 18px;margin-bottom:30px;border-radius:4px;">
               <h2 style="margin:0 0 4px;font-size:17px;font-weight:900;color:#0f172a;">${choose('دفتر المواصفات الفنية العامة والخاصة لمشروع فيلا النخيل السكنية', 'General & Particular Technical Specifications for Palm Villa Project')}</h2>
               <p style="margin:0;font-size:12px;color:#475569;">${choose('مطابقة للمخططات المعمارية والإنشائية المعتمدة وكود البناء السعودي (SBC)', 'Compliant with Approved Drawings and the Saudi Building Code (SBC)')}</p>
             </div>
@@ -1680,7 +1681,7 @@ export async function openDocumentPreviewModal(docId) {
                   'The contractor shall strictly adhere to all approved drawings issued by the consultant (DARC Design Team). No modifications or substitutions shall be executed without prior written approval.'
                 )}
               </p>
-              <ul style="font-size:13px;color:#334155;padding-right:20px;margin:0;">
+              <ul style="font-size:13px;color:#334155;padding-inline-start:20px;margin:0;">
                 <li>${choose('تقديم عينات المواد والتشطيبات للاستشاري قبل التوريد بمدة لا تقل عن 15 يوماً.', 'Submit material samples at least 15 days prior to site delivery.')}</li>
                 <li>${choose('توثيق جميع مراحل الصب والتأسيس بتقرير مصور واختبارات مختبر معتمد.', 'Document all concrete pours with certified third-party lab testing.')}</li>
               </ul>
@@ -1800,8 +1801,8 @@ export async function openDocumentPreviewModal(docId) {
                 )}
               </p>
               <div style="display:grid;gap:8px;font-size:12px;">
-                <div style="background:rgba(2,132,199,0.1);border-left:3px solid #0284c7;padding:8px 12px;color:#e2e8f0;display:flex;align-items:center;gap:6px;"><span class="ui-inline-icon icon-info">${icon('zap', 14)}</span> ${choose('توفير سنوي مقدر بنسبة 32% في استهلاك طاقة التكييف.', '32% estimated annual HVAC cooling load reduction.')}</div>
-                <div style="background:rgba(16,185,129,0.1);border-left:3px solid #10b981;padding:8px 12px;color:#e2e8f0;display:flex;align-items:center;gap:6px;"><span class="ui-inline-icon icon-success">${icon('leaf', 14)}</span> ${choose('استغلال الإضاءة الطبيعية لتقليل الاعتماد على الإنارة الاصطناعية النهارية.', 'Optimal daylight autonomy across all active family spaces.')}</div>
+                <div style="background:rgba(2,132,199,0.1);border-inline-start:3px solid #0284c7;padding:8px 12px;color:#e2e8f0;display:flex;align-items:center;gap:6px;"><span class="ui-inline-icon icon-info">${icon('zap', 14)}</span> ${choose('توفير سنوي مقدر بنسبة 32% في استهلاك طاقة التكييف.', '32% estimated annual HVAC cooling load reduction.')}</div>
+                <div style="background:rgba(16,185,129,0.1);border-inline-start:3px solid #10b981;padding:8px 12px;color:#e2e8f0;display:flex;align-items:center;gap:6px;"><span class="ui-inline-icon icon-success">${icon('leaf', 14)}</span> ${choose('استغلال الإضاءة الطبيعية لتقليل الاعتماد على الإنارة الاصطناعية النهارية.', 'Optimal daylight autonomy across all active family spaces.')}</div>
               </div>
             </div>
             <div style="background:rgba(255,255,255,0.03);border:1px dashed #334155;border-radius:12px;padding:24px;text-align:center;">
@@ -1823,7 +1824,7 @@ export async function openDocumentPreviewModal(docId) {
             <div>
               <span style="color:#10b981;font-weight:800;font-size:12px;">Spatial Hierarchy</span>
               <h2 style="color:#ffffff;font-size:clamp(18px, 2.5vw, 24px);margin:6px 0 14px;font-weight:900;">${choose('التوزيع الفضائي والتدرج الوظيفي', 'Spatial Flow & Privacy Gradients')}</h2>
-              <ul style="color:#cbd5e1;font-size:13px;line-height:1.8;padding-right:20px;margin:0;">
+              <ul style="color:#cbd5e1;font-size:13px;line-height:1.8;padding-inline-start:20px;margin:0;">
                 <li><strong>${choose('الجناح الرسمي (Ground Floor Majlis):', 'Formal Majlis:')}</strong> ${choose('مدخل مستقل، بهو استقبال واسع، دورات مياه وصالة طعام فاخرة.', 'Dedicated guest entrance, expansive atrium, and luxury formal dining.')}</li>
                 <li><strong>${choose('قلب الفيلا (Central Family Living):', 'Family Heart:')}</strong> ${choose('صالة عائلية بارتفاع مزدوج (Double Height) مطلة على الحديقة والمسبح.', 'Double-height living space with panoramic glazed connection to pool.')}</li>
                 <li><strong>${choose('الجناح الخاص (First Floor Suites):', 'Private Suites:')}</strong> ${choose('4 أجنحة نوم ماستر مع تراسات معلقة وغرفة معيشة خاصة.', '4 Master bedroom suites with cantilevered balconies.')}</li>
@@ -1976,11 +1977,11 @@ export async function openDocumentPreviewModal(docId) {
           </div>
 
           <!-- Prev/Next Overlay Buttons (Apple HIG touch friendly >= 48px) -->
-          <button type="button" id="ppt-prev-btn" style="position:absolute;right:14px;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;background:rgba(15,23,42,0.8);border:1px solid rgba(255,255,255,0.2);color:#ffffff;font-size:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:10;box-shadow:0 8px 24px rgba(0,0,0,0.5);transition:all 0.15s ease;" title="${choose('الشريحة السابقة', 'Previous Slide')}">
-            ‹
+          <button type="button" id="ppt-prev-btn" style="position:absolute;inset-inline-start:14px;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;background:rgba(15,23,42,0.8);border:1px solid rgba(255,255,255,0.2);color:#ffffff;font-size:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:10;box-shadow:0 8px 24px rgba(0,0,0,0.5);transition:all 0.15s ease;" title="${choose('الشريحة السابقة', 'Previous Slide')}">
+            ${state.lang === 'ar' ? '›' : '‹'}
           </button>
-          <button type="button" id="ppt-next-btn" style="position:absolute;left:14px;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;background:rgba(15,23,42,0.8);border:1px solid rgba(255,255,255,0.2);color:#ffffff;font-size:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:10;box-shadow:0 8px 24px rgba(0,0,0,0.5);transition:all 0.15s ease;" title="${choose('الشريحة التالية', 'Next Slide')}">
-            ›
+          <button type="button" id="ppt-next-btn" style="position:absolute;inset-inline-end:14px;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;background:rgba(15,23,42,0.8);border:1px solid rgba(255,255,255,0.2);color:#ffffff;font-size:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:10;box-shadow:0 8px 24px rgba(0,0,0,0.5);transition:all 0.15s ease;" title="${choose('الشريحة التالية', 'Next Slide')}">
+            ${state.lang === 'ar' ? '‹' : '›'}
           </button>
         </div>
 

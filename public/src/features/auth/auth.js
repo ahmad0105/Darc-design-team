@@ -1,23 +1,26 @@
+import { state } from '../../core/state.js';
+import { api, invalidateBootstrapEtag } from '../../core/api.js';
+import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator, isSafeMediaUrl } from '../../core/utils.js';
+import { recordBreadcrumb, sendHeartbeat } from '../../core/telemetry.js';
+import { modalShell, renderLoading, showToast, hideSplashScreen } from '../../shared/ui.js';
+import { loadData, renderApp } from '../../core/router.js';
+import { getOfflineBootstrap, saveOfflineBootstrap, clearOfflineBootstrap } from '../../core/offline.js';
+import { ensureRealtimeConnected } from '../../core/realtime.js';
+
 function getAuthCompanyLogo() {
   let logo = '/company-logo.png';
   if (typeof localStorage !== 'undefined') {
     try {
       const cached = localStorage.getItem('darc_company_logo');
-      if (cached && (cached.startsWith('data:image/') || cached.startsWith('http') || cached.startsWith('/'))) {
+      if (isSafeMediaUrl(cached)) {
         logo = cached;
       }
     } catch (e) {}
   }
   return logo;
 }
+
 export const AUTH_VERSION = '6.9.1';
-import { state } from '../../core/state.js';
-import { api, invalidateBootstrapEtag } from '../../core/api.js';
-import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator } from '../../core/utils.js';
-import { recordBreadcrumb, sendHeartbeat } from '../../core/telemetry.js';
-import { modalShell, renderLoading, showToast, hideSplashScreen } from '../../shared/ui.js';
-import { loadData, renderApp } from '../../core/router.js';
-import { getOfflineBootstrap, saveOfflineBootstrap } from '../../core/offline.js';
 
 // Cloudflare Turnstile Configuration & Dynamic Testing Keys
 const TURNSTILE_PROD_SITE_KEY = '0x4AAAAAAFr3zLr2zpRS2ah4';
@@ -500,7 +503,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         <section class="login-art">
           <div class="login-geometry"></div>
           <div class="brand-lockup">
-            <span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${getAuthCompanyLogo()}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.onerror=null;this.parentElement.innerHTML='<span style=\\'font-weight:900;font-size:22px;color:#fff;\\'>D</span>';" /></span>
+            <span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${esc(getAuthCompanyLogo())}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.onerror=null;this.parentElement.innerHTML='<span style=\\'font-weight:900;font-size:22px;color:#fff;\\'>D</span>';" /></span>
             <div><div class="brand-name">DARC Design Team</div><div class="brand-subtitle">${choose('مساحة تشغيل المشاريع', 'Project operations workspace')}</div></div>
           </div>
           <div class="login-art-content">
@@ -584,9 +587,6 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       _isLoginSubmitting = false;
       cleanupTurnstile();
       if (typeof localStorage !== 'undefined') {
-        if (loginRes?.token) {
-          localStorage.setItem('darc_token', loginRes.token);
-        }
         if (rememberMe) {
           localStorage.setItem('darc_last_email', email);
         } else {
@@ -602,6 +602,8 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         state.data = loginRes.bootstrap;
         saveOfflineBootstrap(loginRes.bootstrap);
         renderApp();
+        ensureRealtimeConnected();
+        if (typeof window.startLiveSync === 'function') window.startLiveSync();
         if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
         loadData(true).catch(() => {});
         return;
@@ -613,16 +615,23 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         cached.user = loginRes.user || cached.user;
         state.data = cached;
         renderApp(); // Instant 0ms Paint!
+        ensureRealtimeConnected();
+        if (typeof window.startLiveSync === 'function') window.startLiveSync();
         if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
         loadData(true).catch(() => {});
         return;
       }
 
-      // 3. Clean first-time login transition
+      // 3. Clean first-time login transition (purge any prior user's stale offline cache)
+      if (cached) {
+        try { await clearOfflineBootstrap(); } catch (e) {}
+      }
       invalidateBootstrapEtag();
       renderLoading();
       await loadData();
       renderApp();
+      ensureRealtimeConnected();
+      if (typeof window.startLiveSync === 'function') window.startLiveSync();
       if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
     } catch (error) {
       _isLoginSubmitting = false;
@@ -738,7 +747,7 @@ export function renderActivation(token, errorMessage = '') {
       <div class="login-wrap">
         <section class="login-art">
           <div class="login-geometry"></div>
-          <div class="brand-lockup"><span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${getAuthCompanyLogo()}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.onerror=null;this.parentElement.innerHTML='<span style=\\'font-weight:900;font-size:22px;color:#fff;\\'>D</span>';" /></span><div><div class="brand-name">DARC Design Team</div><div class="brand-subtitle">${choose('تفعيل حساب الفريق', 'Team account activation')}</div></div></div>
+          <div class="brand-lockup"><span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${esc(getAuthCompanyLogo())}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.onerror=null;this.parentElement.innerHTML='<span style=\\'font-weight:900;font-size:22px;color:#fff;\\'>D</span>';" /></span><div><div class="brand-name">DARC Design Team</div><div class="brand-subtitle">${choose('تفعيل حساب الفريق', 'Team account activation')}</div></div></div>
           <div class="login-art-content"><p class="eyebrow">${choose('خطوة واحدة للبدء', 'ONE STEP TO START')}</p><h1>${choose('أكمل حسابك وانضم إلى مساحة العمل.', 'Finish your account and join the workspace.')}</h1><p>${choose('اختر كلمة مرور آمنة للوصول إلى المشاريع والمهام المسندة إليك.', 'Choose a secure password to access your projects and assigned work.')}</p></div>
           <div class="login-note">© 2026 DARC Design Team</div>
         </section>
@@ -802,7 +811,7 @@ export function renderResetPassword(token, errorMessage = '') {
       <div class="login-wrap">
         <section class="login-art">
           <div class="login-geometry"></div>
-          <div class="brand-lockup"><span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${getAuthCompanyLogo()}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.onerror=null;this.parentElement.innerHTML='<span style=\\'font-weight:900;font-size:22px;color:#fff;\\'>D</span>';" /></span><div><div class="brand-name">DARC Design Team</div><div class="brand-subtitle">${choose('استعادة كلمة المرور', 'Password Recovery')}</div></div></div>
+          <div class="brand-lockup"><span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${esc(getAuthCompanyLogo())}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.onerror=null;this.parentElement.innerHTML='<span style=\\'font-weight:900;font-size:22px;color:#fff;\\'>D</span>';" /></span><div><div class="brand-name">DARC Design Team</div><div class="brand-subtitle">${choose('استعادة كلمة المرور', 'Password Recovery')}</div></div></div>
           <div class="login-art-content"><p class="eyebrow">${choose('استعادة الحساب', 'ACCOUNT RECOVERY')}</p><h1>${choose('اختر كلمة مرور جديدة لحسابك.', 'Choose a new password for your account.')}</h1><p>${choose('كلمة المرور يجب أن تكون قوية وغير مستخدمة من قبل.', 'Password should be strong and unique.')}</p></div>
           <div class="login-note">© 2026 DARC Design Team</div>
         </section>
@@ -860,11 +869,16 @@ export function renderResetPassword(token, errorMessage = '') {
     const button = event.currentTarget.querySelector('button[type="submit"]');
     button.disabled = true;
     try {
-      await api('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, newPassword: p1 }) });
+      await api('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ token: cleanToken || token, newPassword: p1 }) });
+      try { await clearOfflineBootstrap(); } catch (e) {}
+      invalidateBootstrapEtag();
+      setSessionIndicator(true);
       window.history.replaceState({}, '', window.location.pathname);
       renderLoading();
       await loadData();
       renderApp();
+      ensureRealtimeConnected();
+      if (typeof window.startLiveSync === 'function') window.startLiveSync();
     } catch (error) {
       renderResetPassword(token, error.message);
     }
@@ -874,7 +888,7 @@ export function renderResetPassword(token, errorMessage = '') {
 export function openForcePasswordModal(user) {
   const isPending = user.status === 'pending';
   const form = `
-    <form id="force-password-form" data-user-id="${user.id}" data-is-pending="${isPending}">
+    <form id="force-password-form" data-user-id="${esc(user.id)}" data-is-pending="${isPending}">
       <div class="field">
         <label for="force-pass-input">${isPending ? choose('كلمة المرور للبدء', 'Initial password') : choose('كلمة المرور الجديدة', 'New password')}</label>
         <div style="position:relative;display:flex;align-items:center;">

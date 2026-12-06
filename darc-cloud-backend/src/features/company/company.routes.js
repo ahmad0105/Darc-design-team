@@ -7,7 +7,11 @@ import { hasPermission } from '../../utils/permissions.js';
 const app = new Hono();
 
 app.use('*', async (c, next) => {
-  c.set('supabase', getDB(c.env));
+  const supabase = getDB(c.env);
+  if (!supabase) {
+    return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+  }
+  c.set('supabase', supabase);
   await next();
 });
 
@@ -69,9 +73,9 @@ app.patch('/', async (c) => {
       if (rawLogo.length > 350 * 1024) {
         return c.json({ error: 'حجم ملف الشعار كبير جداً ويتجاوز الحد الأقصى المسموح (350KB). يرجى ضغط الشعار.' }, 400);
       }
-      const isSafeRaster = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(rawLogo);
-      const isHttpsOrRelative = rawLogo.startsWith('https://') || rawLogo.startsWith('/');
-      const isDangerousSvgOrScript = /\.svg($|\?)|<|>|javascript:/i.test(rawLogo);
+      const isSafeRaster = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawLogo);
+      const isHttpsOrRelative = rawLogo.startsWith('https://') || (rawLogo.startsWith('/') && !rawLogo.startsWith('//'));
+      const isDangerousSvgOrScript = /\.svg($|\?)|<|>|["'\s]|javascript:/i.test(rawLogo);
       if ((!isSafeRaster && !isHttpsOrRelative) || isDangerousSvgOrScript) {
         return c.json({ error: 'نوع ملف الشعار غير مدعوم أو غير آمن. يرجى استخدام صورة نقطية آمنة (PNG, JPEG, WebP).' }, 400);
       }

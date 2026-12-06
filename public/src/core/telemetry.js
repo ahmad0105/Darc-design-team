@@ -241,10 +241,10 @@ export async function reportClientError(error, context = {}) {
   const user = state.data?.user || {};
   const isDemo = isDemoSession();
   const payload = {
-    userId: user.id || 'usr_demo',
+    userId: user.id || (isDemo ? 'usr_demo' : 'anonymous'),
     isDemo,
-    userName: user.name || 'Demo',
-    userEmail: user.email || 'demo@darc-design.bond',
+    userName: user.name || (isDemo ? 'Demo' : 'Guest'),
+    userEmail: user.email || (isDemo ? 'demo@darc-design.bond' : 'anonymous@darc-design.bond'),
     userRole: user.jobTitleAr || state.data?.role?.nameAr || 'مهندس مساحة العمل',
     avatarColor: user.avatarColor || '#0d6269',
     errorType,
@@ -336,7 +336,11 @@ export async function sendHeartbeat(isPriority = false, useBeacon = false) {
     try {
       const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
       const targetUrl = (API_BASE || '') + '/api/telemetry/heartbeat';
-      navigator.sendBeacon(targetUrl, blob);
+      const sent = navigator.sendBeacon(targetUrl, blob);
+      if (sent) {
+        _errorCount = 0;
+        _longTaskCount = 0;
+      }
       return;
     } catch (e) {}
   }

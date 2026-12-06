@@ -45,11 +45,11 @@ export function setSessionIndicator(active = true) {
   }
 
   if (active) {
-    document.cookie = `darc_logged_in=1; Path=/; Max-Age=604800; SameSite=Lax${secure}${domainPart}`;
+    document.cookie = `darc_logged_in=1; Path=/; Max-Age=604800; SameSite=Strict${secure}${domainPart}`;
   } else {
-    document.cookie = `darc_logged_in=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${secure}`;
+    document.cookie = `darc_logged_in=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict${secure}`;
     if (domainPart) {
-      document.cookie = `darc_logged_in=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${secure}${domainPart}`;
+      document.cookie = `darc_logged_in=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict${secure}${domainPart}`;
     }
   }
 }
@@ -210,7 +210,9 @@ const ICON_PATHS = {
   construction: '<rect x="2" y="6" width="20" height="8" rx="1"/><path d="M17 14v7M7 14v7M17 3v3M7 3v3M10 14 2.3 6.3M14 6l7.7 7.7M8 6l8 8"/>',
   list: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
   external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
-  fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>'
+  fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+  award: '<circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>',
+  message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'
 };
 
 export function icon(name, size = 18, extraClass = '') {
@@ -229,15 +231,23 @@ export function initials(user) {
   return (words.slice(0, 2).map((word) => word[0]).join('') || String(source).slice(0, 2)).toUpperCase();
 }
 
+export function isSafeMediaUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (/\.svg($|\?)|<|>|javascript:/i.test(trimmed)) return false;
+  return /^(https?:\/\/|\/(?!\/)|data:image\/(png|jpeg|jpg|webp|gif);base64,)/i.test(trimmed);
+}
+
 export function avatar(user, extra = '') {
   const safe = user || { name: 'DARC', avatarColor: '#0d6269' };
   const color = /^#[0-9a-f]{6}$/i.test(safe.avatarColor || '') ? safe.avatarColor : '#0d6269';
   const title = esc(choose(safe.name, safe.nameEn || safe.name));
-  if (safe.avatarUrl) {
-    const safeInitials = esc(initials(safe)).replace(/['"\\]/g, '');
-    return `<span class="avatar ${extra}" style="background:transparent;padding:0;overflow:hidden;border:1px solid rgba(255,255,255,0.15);display:inline-flex;align-items:center;justify-content:center;" title="${title}"><img src="${esc(safe.avatarUrl)}" alt="${title}" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;" onerror="this.parentElement.style.background='${color}';this.parentElement.textContent='${safeInitials}';" /></span>`;
+  const safeExtra = esc(extra);
+  const safeInitials = esc(initials(safe));
+  if (safe.avatarUrl && isSafeMediaUrl(safe.avatarUrl)) {
+    return `<span class="avatar ${safeExtra}" style="background:transparent;padding:0;overflow:hidden;border:1px solid rgba(255,255,255,0.15);display:inline-flex;align-items:center;justify-content:center;" title="${title}"><img src="${esc(safe.avatarUrl)}" alt="${title}" loading="lazy" decoding="async" data-bg="${color}" data-initials="${safeInitials}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;" onerror="this.parentElement.style.background=this.dataset.bg;this.parentElement.textContent=this.dataset.initials;" /></span>`;
   }
-  return `<span class="avatar ${extra}" style="background:${color}" title="${title}">${esc(initials(safe))}</span>`;
+  return `<span class="avatar ${safeExtra}" style="background:${color}" title="${title}">${safeInitials}</span>`;
 }
 
 export function getTimeBasedGreeting() {
@@ -884,8 +894,7 @@ export function getCompanyBranding() {
   const displayName = choose(nameAr, nameEn);
 
   const rawLogo = comp.logoUrl || '';
-  const isSafeLogo = /^(https?:\/\/|data:image\/|\/)/i.test(rawLogo) && !rawLogo.toLowerCase().includes('javascript:');
-  let logoUrl = isSafeLogo ? rawLogo : '';
+  let logoUrl = isSafeMediaUrl(rawLogo) ? rawLogo : '';
 
   if (logoUrl.startsWith('/') && typeof window !== 'undefined' && window.location?.origin) {
     logoUrl = `${window.location.origin}${logoUrl}`;

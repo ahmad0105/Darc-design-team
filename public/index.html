@@ -135,11 +135,12 @@
           }
           document.documentElement.dataset.theme = effectiveTheme;
 
-          // C. Zero-Trust Session Pre-flight: If session cookie indicator is absent, wipe stale tokens & offline caches
+          // C. Zero-Trust Session Pre-flight:
+          // Always purge any legacy JWT token from localStorage (auth is strictly HttpOnly cookie-based)
+          try { localStorage.removeItem('darc_token'); } catch (e) {}
           var loggedInIndicator = getCookieVal('darc_logged_in');
           if (loggedInIndicator !== '1') {
             try {
-              localStorage.removeItem('darc_token');
               localStorage.removeItem('darc_user_id');
               localStorage.removeItem('darc_offline_bootstrap');
               localStorage.removeItem('darc_offline_queue');
@@ -578,7 +579,7 @@
       (function() {
         try {
           var savedLogo = localStorage.getItem('darc_company_logo');
-          if (savedLogo) {
+          if (savedLogo && (/^(https?:\/\/|\/(?!\/))/i.test(savedLogo) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(savedLogo)) && !/\.svg($|\?)|javascript:/i.test(savedLogo)) {
             var splashImg = document.querySelector('.darc-splash-logo img');
             if (splashImg) splashImg.src = savedLogo;
           }

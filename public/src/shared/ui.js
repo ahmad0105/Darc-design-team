@@ -148,8 +148,12 @@ export function modalShell(title, subtitle, body, id = '', extraClass = '') {
   }
   isClosingModal = false;
   document.body.style.overflow = 'hidden';
-  pushModalHistory(id);
-  return `<div class="modal-backdrop ${id ? `backdrop-${id}` : ''}"><div class="modal ${extraClass}" data-modal="${id}"><div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(subtitle || '')}</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="${choose('إغلاق', 'Close')}">${icon('close', 15)}</button></div>${body}</div></div>`;
+  const modalRoot = document.getElementById('modal-root');
+  const isSameModalOpen = Boolean(id && modalRoot && modalRoot.querySelector(`.modal[data-modal="${id}"]`));
+  if (!isSameModalOpen) {
+    pushModalHistory(id);
+  }
+  return `<div class="modal-backdrop ${id ? `backdrop-${id}` : ''}"><div class="modal ${extraClass}" data-modal="${esc(id)}"><div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(subtitle || '')}</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="${choose('إغلاق', 'Close')}">${icon('close', 15)}</button></div>${body}</div></div>`;
 }
 
 /**

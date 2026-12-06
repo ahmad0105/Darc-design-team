@@ -81,8 +81,8 @@ export const NOTIFICATION_CATALOG = {
     category: 'schedule',
     icon: 'clock',
     color: 'amber',
-    titleAr: 'تذكير بموعد ⏰',
-    titleEn: 'Due Reminder ⏰',
+    titleAr: 'تذكير بموعد',
+    titleEn: 'Due Reminder',
     badgeTextAr: 'فتح التذكير',
     badgeTextEn: 'Open Reminder'
   },

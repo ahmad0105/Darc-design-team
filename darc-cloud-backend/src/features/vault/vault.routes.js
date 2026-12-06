@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { fetchVaultBackups, triggerDisasterRecovery, triggerDisasterBackup, getVaultWorkflowRuns } from './vault.service.js';
 import { getDB } from '../../core/db.js';
+import { logAudit } from '../../core/audit.js';
 
 const vaultApp = new Hono();
 
@@ -97,17 +98,15 @@ vaultApp.post('/backup-now', async (c) => {
     const result = await triggerDisasterBackup(c.env);
 
     // Audit Log recording (non-blocking)
-    if (c.env.SUPABASE_URL) {
-      try {
-        const supabase = getDB(c.env);
-        supabase.from('audit_logs').insert([{
-          user_id: userId,
-          action: 'instant_backup_dispatched',
-          entity_type: 'vault',
-          entity_id: 'db_backup',
-          details: { traceId, dispatchedAt: result.dispatchedAt }
-        }]).then(() => {}).catch(() => {});
-      } catch (e) {}
+    const supabase = getDB(c.env);
+    if (supabase) {
+      logAudit(supabase, {
+        userId,
+        action: 'instant_backup_dispatched',
+        entityType: 'vault',
+        entityId: 'db_backup',
+        payload: { traceId, dispatchedAt: result.dispatchedAt }
+      }).catch(() => {});
     }
 
     return c.json({ ...result, traceId });
@@ -139,6 +138,17 @@ vaultApp.post('/restore', async (c) => {
     });
   }
 
+  const cleanFilename = (backupFilename === undefined || backupFilename === null || backupFilename === '')
+    ? 'latest'
+    : (typeof backupFilename === 'string' ? backupFilename.trim() : '');
+  if (cleanFilename !== 'latest' && !/^[a-zA-Z0-9._-]+\.sql\.gz\.enc$/.test(cleanFilename)) {
+    return c.json({
+      error: 'اسم ملف النسخة الاحتياطية غير صالح.',
+      code: 'VAULT_E02_CONFIRMATION_INVALID',
+      traceId
+    }, 400);
+  }
+
   if (!dryRun && confirmationPhrase !== 'RESTORE_PRODUCTION_DATABASE') {
     return c.json({
       error: 'عبارة التأكيد غير صحيحة. لحماية النظام، يجب كتابة: RESTORE_PRODUCTION_DATABASE',
@@ -149,23 +159,21 @@ vaultApp.post('/restore', async (c) => {
 
   try {
     const result = await triggerDisasterRecovery(c.env, {
-      backupFilename,
+      backupFilename: cleanFilename,
       dryRun: Boolean(dryRun),
-      confirmationPhrase
+      confirmationPhrase: dryRun ? '' : confirmationPhrase
     });
 
     // Audit Log recording (non-blocking)
-    if (c.env.SUPABASE_URL) {
-      try {
-        const supabase = getDB(c.env);
-        supabase.from('audit_logs').insert([{
-          user_id: userId,
-          action: dryRun ? 'disaster_recovery_rehearsal' : 'disaster_recovery_live',
-          entity_type: 'vault',
-          entity_id: backupFilename || 'latest',
-          details: { traceId, backupFilename, dryRun: Boolean(dryRun), dispatchedAt: result.dispatchedAt }
-        }]).then(() => {}).catch(() => {});
-      } catch (e) {}
+    const supabase = getDB(c.env);
+    if (supabase) {
+      logAudit(supabase, {
+        userId,
+        action: dryRun ? 'disaster_recovery_rehearsal' : 'disaster_recovery_live',
+        entityType: 'vault',
+        entityId: cleanFilename,
+        payload: { traceId, backupFilename: cleanFilename, dryRun: Boolean(dryRun), dispatchedAt: result.dispatchedAt }
+      }).catch(() => {});
     }
 
     return c.json({ ...result, traceId });

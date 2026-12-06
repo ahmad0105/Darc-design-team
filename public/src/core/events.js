@@ -3,13 +3,13 @@ import { state } from './state.js';
 import { api, API_BASE, invalidateBootstrapEtag } from './api.js';
 import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
-import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection } from './utils.js';
+import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager } from './utils.js';
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
 import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
 import { exportPortfolioXLS, exportProjectXLS, exportProjectPDF, exportPortfolioPDF, openProjectModal, openCloneModal } from '../features/projects/projects.js';
 import { renderActivation, renderLogin, renderResetPassword, openForcePasswordModal } from '../features/auth/auth.js';
-import { playNotificationChime, isDemoSession } from './realtime.js';
+import { playNotificationChime, isDemoSession, ensureRealtimeConnected, updateNotificationDotInDom } from './realtime.js';
 import { openTemplateModal, getNextAvailableTemplateCode, isTemplateCodeReserved } from '../features/templates/templates.js';
 import { showNotifications } from '../features/notifications/notifications.js';
 import { requestUniversalNotificationPermission, dispatchUniversalNotification, showIOSNotificationGuide } from '../features/notifications/notification-manager.js';
@@ -22,6 +22,38 @@ const getVault = () => import('../features/settings/vault.js');
 const getReports = () => import('../features/reports/reports.js');
 const getDocViewer = () => import('../features/documents/doc-viewer.js');
 const getDocuments = () => import('../features/documents/documents.js');
+
+function resolveAuthHashRoute(rawHash) {
+  if (!rawHash) return null;
+  const clean = String(rawHash).replace(/^#/, '');
+  const [viewPart, queryPart] = clean.split('?');
+  const params = new URLSearchParams(queryPart || (clean.includes('=') ? clean : ''));
+  if (viewPart === 'activate' || params.has('activate')) {
+    return { mode: 'activate', token: params.get('token') || params.get('activate') || '' };
+  }
+  if (viewPart === 'reset-password' || viewPart === 'reset' || params.has('reset')) {
+    return { mode: 'reset', token: params.get('token') || params.get('reset') || '' };
+  }
+  if (viewPart === 'forgot') return { mode: 'forgot', token: '' };
+  if (viewPart === 'login') return { mode: 'login', token: '' };
+  return null;
+}
+
+async function openDeepLinkedTask(taskId) {
+  if (!taskId || !/^[a-zA-Z0-9_-]{3,64}$/.test(taskId)) return;
+  let task = (state.data?.tasks || []).find(t => t.id === taskId);
+  if (!task) {
+    try {
+      const fetched = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
+      if (fetched && fetched.id) {
+        if (!state.data.tasks) state.data.tasks = [];
+        if (!state.data.tasks.some(t => t.id === fetched.id)) state.data.tasks.push(fetched);
+        task = fetched;
+      }
+    } catch (e) {}
+  }
+  if (task) openTaskModal(task);
+}
 
 export async function handleSubmit(event) {
   const form = event.target;
@@ -38,6 +70,9 @@ export async function handleSubmit(event) {
       if (values.password !== values.passwordConfirm) throw new Error(choose('كلمتا المرور غير متطابقتين.', 'Passwords do not match.'));
       delete values.passwordConfirm;
       await api('/api/auth/activate', { method: 'POST', body: JSON.stringify(values) });
+      try { await clearOfflineBootstrap(); } catch (e) {}
+      invalidateBootstrapEtag();
+      setSessionIndicator(true);
       window.history.replaceState({}, '', window.location.pathname);
       renderLoading();
       await loadData();
@@ -46,6 +81,8 @@ export async function handleSubmit(event) {
         try { localStorage.setItem('darc_calendar_system', state.calendarSystem); } catch (e) {}
       }
       renderApp();
+      ensureRealtimeConnected();
+      startLiveSync();
       return;
     }
     if (form.id === 'project-form') {
@@ -87,7 +124,12 @@ export async function handleSubmit(event) {
           state.data.projects[idx] = { ...state.data.projects[idx], ...savedProject };
         }
       } else {
-        state.data.projects.unshift(savedProject);
+        const existingIdx = state.data.projects.findIndex(p => p.id === savedProject.id);
+        if (existingIdx !== -1) {
+          state.data.projects[existingIdx] = { ...state.data.projects[existingIdx], ...savedProject };
+        } else {
+          state.data.projects.unshift(savedProject);
+        }
       }
       closeModal();
       renderView();
@@ -172,7 +214,12 @@ export async function handleSubmit(event) {
           const idx = state.data.tasks.findIndex(t => t.id === result.task.id);
           if (idx !== -1) state.data.tasks[idx] = { ...state.data.tasks[idx], ...result.task };
         } else {
-          state.data.tasks.unshift(result.task);
+          const existingIdx = state.data.tasks.findIndex(t => t.id === result.task.id);
+          if (existingIdx !== -1) {
+            state.data.tasks[existingIdx] = { ...state.data.tasks[existingIdx], ...result.task };
+          } else {
+            state.data.tasks.unshift(result.task);
+          }
 
           // Auto-adjust filters so the newly created task is immediately visible to the user
           if (state.view === 'tasks') {
@@ -226,7 +273,9 @@ export async function handleSubmit(event) {
       form.reset();
       if (res.comment) {
         if (!state.data.comments) state.data.comments = [];
-        state.data.comments.push(res.comment);
+        if (!state.data.comments.some(c => c.id === res.comment.id)) {
+          state.data.comments.push(res.comment);
+        }
       }
       const task = state.data.tasks.find(t => t.id === taskId);
       const listEl = document.getElementById('task-comments-list');
@@ -524,12 +573,12 @@ export async function handleClick(event) {
     document.documentElement.lang = state.lang;
     document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
     document.body.classList.toggle('is-ltr', state.lang === 'en');
-    if (state.data?.user || (typeof localStorage !== 'undefined' && localStorage.getItem('darc_token'))) { 
+    if (state.data?.user || hasSessionIndicator()) { 
       renderApp(); 
     } else {
-      const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-      if (hash.get('activate')) renderActivation(hash.get('activate'));
-      else if (hash.get('reset')) renderResetPassword(hash.get('reset'));
+      const authRoute = resolveAuthHashRoute(window.location.hash);
+      if (authRoute?.mode === 'activate') renderActivation(authRoute.token);
+      else if (authRoute?.mode === 'reset') renderResetPassword(authRoute.token);
       else {
         const currentEmail = document.getElementById('login-email')?.value || '';
         const currentPass = document.getElementById('login-password')?.value || '';
@@ -629,15 +678,15 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'logout') {
-    setSessionIndicator(false);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('darc_token');
-      localStorage.removeItem('darc_user_id');
-    }
     if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
       window.disconnectSupabaseRealtime('logout');
     }
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    setSessionIndicator(false);
+    docBlobManager.clear();
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('darc_user_id');
+    }
     try {
       await clearOfflineBootstrap();
     } catch (e) {
@@ -660,15 +709,15 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'logout-all') {
-    setSessionIndicator(false);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('darc_token');
-      localStorage.removeItem('darc_user_id');
-    }
     if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
       window.disconnectSupabaseRealtime('logout_all');
     }
     await api('/api/auth/logout-all', { method: 'POST' }).catch(() => {});
+    setSessionIndicator(false);
+    docBlobManager.clear();
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('darc_user_id');
+    }
     try {
       await clearOfflineBootstrap();
     } catch (e) {
@@ -712,8 +761,8 @@ export async function handleClick(event) {
     if (state.data?.notifications) {
       state.data.notifications = state.data.notifications.filter(n => n.id !== notifId);
     }
+    updateNotificationDotInDom();
     showNotifications();
-    renderApp();
     api(`/api/notifications/${encodeURIComponent(notifId)}`, { method: 'DELETE' }).catch((err) => {
       console.warn('[Notifications] Failed to delete notification:', err);
     });
@@ -726,8 +775,8 @@ export async function handleClick(event) {
     if (state.data?.notifications) {
       state.data.notifications = state.data.notifications.filter(n => !isNotificationRead(n));
     }
+    updateNotificationDotInDom();
     showNotifications();
-    renderApp();
     showToast(choose('تم مسح التنبيهات المقروءة بنجاح.', 'Read notifications cleared successfully.'));
     api('/api/notifications/clear-read', { method: 'POST' }).catch((err) => {
       console.warn('[Notifications] Failed to clear read notifications:', err);
@@ -752,8 +801,8 @@ export async function handleClick(event) {
     notif.read = newRead;
     notif.readAt = newRead ? new Date().toISOString() : null;
 
+    updateNotificationDotInDom();
     showNotifications();
-    renderApp();
 
     api(`/api/notifications/${encodeURIComponent(notifId)}`, {
       method: 'PATCH',
@@ -786,8 +835,11 @@ export async function handleClick(event) {
           icon: '/favicon.ico'
         });
       }
-      showNotifications();
-      renderApp();
+      if (document.querySelector('.modal[data-modal="notifications"], .modal-notifications')) {
+        showNotifications();
+      } else if (state.view === 'settings') {
+        renderView();
+      }
     });
     return;
   }
@@ -829,10 +881,14 @@ export async function handleClick(event) {
 
       if (res && res.notification) {
         if (!state.data.notifications) state.data.notifications = [];
-        state.data.notifications.unshift(res.notification);
+        if (!state.data.notifications.some(n => n.id === res.notification.id)) {
+          state.data.notifications.unshift(res.notification);
+        }
         if (state.notificationTab === 'read') state.notificationTab = 'all';
-        showNotifications();
-        renderApp();
+        updateNotificationDotInDom();
+        if (document.querySelector('.modal[data-modal="notifications"], .modal-notifications')) {
+          showNotifications();
+        }
       }
     }).catch(err => {
       showToast(err.message || choose('فشل إرسال الإشعار التجريبي', 'Failed to send test notification'), true);
@@ -869,7 +925,7 @@ export async function handleClick(event) {
       renderApp();
 
       if (notifId) {
-        api(`/api/notifications/${notifId}`, { method: 'PATCH', body: JSON.stringify({ read: true }) }).catch((err) => {
+        api(`/api/notifications/${encodeURIComponent(notifId)}`, { method: 'PATCH', body: JSON.stringify({ read: true }) }).catch((err) => {
           console.warn('[Notifications] Failed to patch read status in background:', err);
         });
       }
@@ -943,8 +999,8 @@ export async function handleClick(event) {
     try {
       await api('/api/notifications/read-all', { method: 'POST' });
       (state.data?.notifications || []).forEach(n => { n.read = true; n.readAt = new Date().toISOString(); });
+      updateNotificationDotInDom();
       showNotifications();
-      renderApp();
       showToast(choose('تم تحديد كافة التنبيهات كمقروءة.', 'All notifications marked as read.'));
     } catch (e) {
       showToast(e.message, true);
@@ -1183,6 +1239,8 @@ export async function handleClick(event) {
     }
     } else if (res.failed > 0) {
       showToast(choose(`فشلت مزامنة ${res.failed} عمليات، يرجى المحاولة لاحقاً.`, `Failed to sync ${res.failed} actions, please try again.`), true);
+    } else if (res.deadLettered > 0) {
+      showToast(choose(`تعذر مزامنة ${res.deadLettered} عمليات لرفضها من الخادم وتم نقلها لسجل العمليات المرفوضة.`, `${res.deadLettered} action(s) were rejected by the server and moved to the dead-letter log.`), true);
     }
     return;
   }
@@ -1405,12 +1463,13 @@ export async function handleClick(event) {
       showToast(choose('هذه الصلاحية خاصة بمدير النظام فقط.', 'Impersonation is restricted to system admin only.'), true);
       return;
     }
-    if (!window.confirm('هل أنت متأكد أنك تريد الدخول كـ هذا الحساب؟ للعودة ستحتاج لتسجيل الخروج والدخول بحسابك مجدداً.')) return;
+    if (!window.confirm(choose('هل أنت متأكد أنك تريد الدخول كـ هذا الحساب؟ للعودة ستحتاج لتسجيل الخروج والدخول بحسابك مجدداً.', 'Are you sure you want to impersonate this account? You will need to sign out and sign back in to return.'))) return;
     try {
-      const res = await api(`/api/users/${target.dataset.userId}/impersonate`, { method: 'POST' });
-      if (res && res.token && typeof localStorage !== 'undefined') {
-        localStorage.setItem('darc_token', res.token);
-      }
+      await api(`/api/users/${target.dataset.userId}/impersonate`, { method: 'POST' });
+      setSessionIndicator(true);
+      docBlobManager.clear();
+      invalidateBootstrapEtag();
+      try { await clearOfflineBootstrap(); } catch (e) {}
       window.location.reload();
     } catch(e) { showToast(e.message, true); }
     return;
@@ -1704,6 +1763,7 @@ export async function handleClick(event) {
         ...(data.tasks || []).map(t => ({...t, type:'task'})),
         ...(data.documents || []).map(d => ({...d, type:'document'}))
       ]);
+      try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('darc_trash_cache', JSON.stringify(state.trash)); } catch (e) {}
       renderView();
       showToast(choose('تم حذف العنصر نهائياً بنجاح.', 'Item permanently deleted.'));
     } catch(e) { showToast(e.message, true); }
@@ -1718,6 +1778,7 @@ export async function handleClick(event) {
     try {
       await api('/api/trash/empty', { method: 'DELETE' });
       state.trash = [];
+      try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('darc_trash_cache', '[]'); } catch (e) {}
       renderView();
       showToast(choose('تم إفراغ سلة المهملات بالكامل بنجاح.', 'Trash bin emptied successfully.'));
     } catch(e) { showToast(e.message, true); }
@@ -2378,10 +2439,6 @@ function uploadChunkXHR({ url, chunk, contentRange, headers = {}, onProgress }) 
     xhr.open('PUT', url, true);
     if (url.includes('/api/')) {
       xhr.withCredentials = true;
-      const token = (typeof localStorage !== 'undefined') ? localStorage.getItem('darc_token') : null;
-      if (token && !headers['Authorization']) {
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-      }
     }
     for (const [k, v] of Object.entries(headers)) {
       xhr.setRequestHeader(k, v);
@@ -2441,11 +2498,16 @@ async function queryGDriveStatus(sessionUrl, fileSize) {
 }
 
 let _floatingUploadTimeout = null;
+let _floatingUploadRemoveTimeout = null;
 
 export function getOrCreateFloatingUploadWidget({ projectName, taskName, totalFiles }) {
   if (_floatingUploadTimeout) {
     clearTimeout(_floatingUploadTimeout);
     _floatingUploadTimeout = null;
+  }
+  if (_floatingUploadRemoveTimeout) {
+    clearTimeout(_floatingUploadRemoveTimeout);
+    _floatingUploadRemoveTimeout = null;
   }
   let widget = document.getElementById('floating-upload-manager');
   if (!widget) {
@@ -2602,7 +2664,10 @@ export function updateFloatingUploadWidget({
       if (widget && widget.parentNode) {
         widget.style.opacity = '0';
         widget.style.transform = 'translateY(12px)';
-        setTimeout(() => widget.remove(), 300);
+        _floatingUploadRemoveTimeout = setTimeout(() => {
+          _floatingUploadRemoveTimeout = null;
+          widget.remove();
+        }, 300);
       }
     }, 4500);
   }
@@ -3158,20 +3223,17 @@ export async function init() {
   }
 
   const rawHash = typeof window !== 'undefined' ? window.location.hash.replace(/^#/, '') : '';
-  const hashParams = new URLSearchParams(rawHash.includes('?') ? rawHash.split('?')[1] : (rawHash.includes('=') ? rawHash : ''));
-  const activationToken = hashParams.get('activate');
-  if (activationToken) return renderActivation(activationToken);
-  const resetToken = hashParams.get('reset');
-  if (resetToken) return renderResetPassword(resetToken);
-  if (rawHash === 'forgot') return renderLogin('', 'forgot');
-  if (rawHash === 'login') return renderLogin();
+  const authRoute = resolveAuthHashRoute(rawHash);
+  if (authRoute?.mode === 'activate') return renderActivation(authRoute.token);
+  if (authRoute?.mode === 'reset') return renderResetPassword(authRoute.token);
+  if (authRoute?.mode === 'forgot') return renderLogin('', 'forgot');
+  if (authRoute?.mode === 'login') return renderLogin();
 
   // Zero-Trust Session Verification: If session cookie indicator is absent (cookies deleted or expired),
   // immediately purge stale offline tokens, state, or ghost caches and render login.
   const hasSession = hasSessionIndicator();
   if (!hasSession) {
     if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('darc_token');
       localStorage.removeItem('darc_user_id');
     }
     try { clearOfflineBootstrap(); } catch (e) {}
@@ -3187,6 +3249,7 @@ export async function init() {
   }
 
   // Restore route from hash or session storage on refresh BEFORE initial paint
+  let pendingDeepLinkTaskId = null;
   try {
     if (rawHash) {
       const [viewPart, queryPart] = rawHash.split('?');
@@ -3195,9 +3258,14 @@ export async function init() {
         state.view = viewPart;
         if (queryPart) {
           const q = new URLSearchParams(queryPart);
-          if (q.get('id')) state.activeProjectId = q.get('id');
-          if (q.get('tab')) state.projectTab = q.get('tab');
-          if (q.get('section')) state.settingsSection = q.get('section');
+          const rawId = q.get('id');
+          if (rawId && /^[a-zA-Z0-9_-]{3,64}$/.test(rawId)) state.activeProjectId = rawId;
+          const rawTab = q.get('tab');
+          if (rawTab && ['overview', 'tasks', 'drawings', 'documents', 'timeline', 'activity'].includes(rawTab)) state.projectTab = rawTab;
+          const rawSection = q.get('section');
+          if (rawSection && ['profile', 'company', 'roles', 'accounts', 'whatsapp', 'security', 'notifications', 'audit', 'trash', 'analytics', 'diagnostics', 'vault', 'preferences'].includes(rawSection)) state.settingsSection = rawSection;
+          const rawTask = q.get('task');
+          if (rawTask && /^[a-zA-Z0-9_-]{3,64}$/.test(rawTask)) pendingDeepLinkTaskId = rawTask;
         }
       }
     } else if (typeof sessionStorage !== 'undefined') {
@@ -3235,158 +3303,20 @@ export async function init() {
         await syncPendingMutations(api);
       }
     }
-    await loadData(); 
+    await loadData();
+    if (state.view === 'settings' && state.settingsSection && !canAccessSettingsSection(state.settingsSection)) {
+      state.settingsSection = 'profile';
+      renderView(true);
+    }
+    if (pendingDeepLinkTaskId) {
+      openDeepLinkedTask(pendingDeepLinkTaskId);
+    }
     if (state.data?.user?.customFields?.calendarSystem) {
       state.calendarSystem = state.data.user.customFields.calendarSystem;
       try { localStorage.setItem('darc_calendar_system', state.calendarSystem); } catch (e) {}
-    } 
-    
-    // Start Smart Live Sync (Sequential Polling with Adaptive Idle Throttling & Stampede Guard)
-    if (!window._darcPollingActive) {
-      window._darcPollingActive = true;
-      let _pollTimer = null;
-      let _pollFailures = 0;
-      let _isPollInFlight = false;
-      let _lastActivityTime = Date.now();
-      let _lastPollTime = 0;
-
-      const markUserActive = () => {
-        const wasIdle = (Date.now() - _lastActivityTime) > 45000;
-        _lastActivityTime = Date.now();
-        // If user returns after being idle and more than 4s have passed since last poll, refresh instantly
-        if (wasIdle && (Date.now() - _lastPollTime) > 4000 && !_isPollInFlight) {
-          runPoll();
-        }
-      };
-
-      if (typeof window !== 'undefined') {
-        let _throttleActive = 0;
-        const onUserGesture = () => {
-          const now = Date.now();
-          if (now - _throttleActive > 5000) {
-            _throttleActive = now;
-            markUserActive();
-          }
-        };
-        window.addEventListener('click', onUserGesture, { passive: true });
-        window.addEventListener('keydown', onUserGesture, { passive: true });
-        window.addEventListener('touchstart', onUserGesture, { passive: true });
-        window.addEventListener('scroll', onUserGesture, { passive: true });
-      }
-
-      const scheduleNextPoll = () => {
-        if (_pollTimer) clearTimeout(_pollTimer);
-        const isWsAlive = typeof window !== 'undefined' && typeof window.isRealtimeConnected === 'function' && window.isRealtimeConnected();
-        const isUserIdle = (Date.now() - _lastActivityTime) > 45000;
-
-        // Smart Adaptive Throttle:
-        // - When WebSocket is active and receiving live instant deltas: Poll gently every 60s (or 120s if idle).
-        // - When WebSocket is disconnected or in fallback: Poll every 12s (or 25s if idle).
-        let baseDelay;
-        if (isWsAlive) {
-          baseDelay = isUserIdle ? 120000 : 60000;
-        } else {
-          baseDelay = isUserIdle ? 25000 : 12000;
-        }
-        const delay = _pollFailures > 0 ? Math.min(60000, baseDelay * Math.pow(2, _pollFailures)) : baseDelay;
-        _pollTimer = setTimeout(runPoll, delay);
-      };
-
-      const runPoll = async () => {
-        // Deep Hibernate: Pause polling completely when tab is hidden to save 100% battery & cellular data.
-        // Polling resumes immediately upon returning to the tab via visibilitychange.
-        if (typeof document !== 'undefined' && document.hidden) {
-          if (_pollTimer) {
-            clearTimeout(_pollTimer);
-            _pollTimer = null;
-          }
-          return;
-        }
-        if (!state.data?.user || !state.view || state.view === 'login') {
-          scheduleNextPoll();
-          return;
-        }
-        if (!hasSessionIndicator()) {
-          if (state.data?.user) {
-            if (typeof localStorage !== 'undefined') {
-              localStorage.removeItem('darc_token');
-              localStorage.removeItem('darc_user_id');
-            }
-            try { clearOfflineBootstrap(); } catch (e) {}
-            state.data = null;
-            state.view = 'login';
-            if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
-              window.disconnectSupabaseRealtime('cookie_deleted_poll');
-            }
-            if (typeof window !== 'undefined') {
-              window.location.hash = '#login';
-            }
-            renderLogin();
-            return;
-          }
-          scheduleNextPoll();
-          return;
-        }
-        if (_isPollInFlight) {
-          scheduleNextPoll();
-          return;
-        }
-
-        _isPollInFlight = true;
-        _lastPollTime = Date.now();
-        try {
-          if (typeof navigator !== 'undefined' && navigator.onLine && getPendingMutations().length > 0) {
-            await syncPendingMutations(api).catch(() => {});
-          }
-          await loadData(true); // Silent ETag 304 refresh
-          _pollFailures = 0;    // Reset failure counter on successful handshake
-        } catch (e) {
-          _pollFailures++;      // Back off to prevent console flooding during edge restarts
-        } finally {
-          _isPollInFlight = false;
-          scheduleNextPoll();
-        }
-      };
-
-      scheduleNextPoll();
-
-      // Refresh immediately when user returns to tab
-      if (typeof document !== 'undefined') {
-        document.addEventListener('visibilitychange', () => {
-          if (!document.hidden && state.data?.user && state.view && state.view !== 'login') {
-            markUserActive();
-            runPoll();
-          }
-        });
-      }
-
-      // Real-time zero-latency cookie deletion detection via CookieStore API
-      if (typeof window !== 'undefined' && typeof window.cookieStore !== 'undefined' && typeof window.cookieStore.addEventListener === 'function' && !window._darcCookieListenerBound) {
-        window._darcCookieListenerBound = true;
-        try {
-          window.cookieStore.addEventListener('change', (event) => {
-            const deleted = event.deleted || [];
-            const isSessionCleared = deleted.some(c => c.name === 'darc_logged_in' || c.name === 'darc_session');
-            if (isSessionCleared || !hasSessionIndicator()) {
-              if (state.data?.user) {
-                if (typeof localStorage !== 'undefined') {
-                  localStorage.removeItem('darc_token');
-                  localStorage.removeItem('darc_user_id');
-                }
-                try { clearOfflineBootstrap(); } catch (e) {}
-                state.data = null;
-                state.view = 'login';
-                if (typeof window.disconnectSupabaseRealtime === 'function') {
-                  window.disconnectSupabaseRealtime('cookie_deleted_event');
-                }
-                window.location.hash = '#login';
-                renderLogin();
-              }
-            }
-          });
-        } catch (e) {}
-      }
     }
+
+    startLiveSync();
   } catch (e) { 
     if (typeof window !== 'undefined') {
       if (window.history && window.history.replaceState) {
@@ -3399,6 +3329,145 @@ export async function init() {
   }
 }
 
+export function startLiveSync() {
+  if (typeof window === 'undefined' || window._darcPollingActive) return;
+  window._darcPollingActive = true;
+  let _pollTimer = null;
+  let _pollFailures = 0;
+  let _isPollInFlight = false;
+  let _lastActivityTime = Date.now();
+  let _lastPollTime = 0;
+
+  const markUserActive = () => {
+    const wasIdle = (Date.now() - _lastActivityTime) > 45000;
+    _lastActivityTime = Date.now();
+    if (wasIdle && (Date.now() - _lastPollTime) > 4000 && !_isPollInFlight) {
+      runPoll();
+    }
+  };
+
+  let _throttleActive = 0;
+  const onUserGesture = () => {
+    const now = Date.now();
+    if (now - _throttleActive > 5000) {
+      _throttleActive = now;
+      markUserActive();
+    }
+  };
+  window.addEventListener('click', onUserGesture, { passive: true });
+  window.addEventListener('keydown', onUserGesture, { passive: true });
+  window.addEventListener('touchstart', onUserGesture, { passive: true });
+  window.addEventListener('scroll', onUserGesture, { passive: true });
+
+  const scheduleNextPoll = () => {
+    if (_pollTimer) clearTimeout(_pollTimer);
+    const isWsAlive = typeof window.isRealtimeConnected === 'function' && window.isRealtimeConnected();
+    const isUserIdle = (Date.now() - _lastActivityTime) > 45000;
+
+    let baseDelay;
+    if (isWsAlive) {
+      baseDelay = isUserIdle ? 120000 : 60000;
+    } else {
+      baseDelay = isUserIdle ? 25000 : 12000;
+    }
+    const delay = _pollFailures > 0 ? Math.min(60000, baseDelay * Math.pow(2, _pollFailures)) : baseDelay;
+    _pollTimer = setTimeout(runPoll, delay);
+  };
+
+  const runPoll = async () => {
+    if (typeof document !== 'undefined' && document.hidden) {
+      if (_pollTimer) {
+        clearTimeout(_pollTimer);
+        _pollTimer = null;
+      }
+      return;
+    }
+    if (!state.data?.user || !state.view || state.view === 'login') {
+      scheduleNextPoll();
+      return;
+    }
+    if (!hasSessionIndicator()) {
+      if (state.data?.user) {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem('darc_user_id');
+        }
+        docBlobManager.clear();
+        try { clearOfflineBootstrap(); } catch (e) {}
+        state.data = null;
+        state.view = 'login';
+        if (typeof window.disconnectSupabaseRealtime === 'function') {
+          window.disconnectSupabaseRealtime('cookie_deleted_poll');
+        }
+        window.location.hash = '#login';
+        renderLogin();
+        return;
+      }
+      scheduleNextPoll();
+      return;
+    }
+    if (_isPollInFlight) {
+      scheduleNextPoll();
+      return;
+    }
+
+    _isPollInFlight = true;
+    _lastPollTime = Date.now();
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine && getPendingMutations().length > 0) {
+        await syncPendingMutations(api).catch(() => {});
+      }
+      await loadData(true);
+      _pollFailures = 0;
+    } catch (e) {
+      _pollFailures++;
+    } finally {
+      _isPollInFlight = false;
+      scheduleNextPoll();
+    }
+  };
+
+  scheduleNextPoll();
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && state.data?.user && state.view && state.view !== 'login') {
+        markUserActive();
+        runPoll();
+      }
+    });
+  }
+
+  if (typeof window.cookieStore !== 'undefined' && typeof window.cookieStore.addEventListener === 'function' && !window._darcCookieListenerBound) {
+    window._darcCookieListenerBound = true;
+    try {
+      window.cookieStore.addEventListener('change', (event) => {
+        const deleted = event.deleted || [];
+        const isSessionCleared = deleted.some(c => c.name === 'darc_logged_in' || c.name === 'darc_session');
+        if (isSessionCleared || !hasSessionIndicator()) {
+          if (state.data?.user) {
+            if (typeof localStorage !== 'undefined') {
+              localStorage.removeItem('darc_user_id');
+            }
+            docBlobManager.clear();
+            try { clearOfflineBootstrap(); } catch (e) {}
+            state.data = null;
+            state.view = 'login';
+            if (typeof window.disconnectSupabaseRealtime === 'function') {
+              window.disconnectSupabaseRealtime('cookie_deleted_event');
+            }
+            window.location.hash = '#login';
+            renderLogin();
+          }
+        }
+      });
+    } catch (e) {}
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.startLiveSync = startLiveSync;
+}
+
 // Route synchronization for browser Back / Forward history navigation
 if (typeof window !== 'undefined' && !window._hashChangeListenerSet) {
   window._hashChangeListenerSet = true;
@@ -3409,27 +3478,27 @@ if (typeof window !== 'undefined' && !window._hashChangeListenerSet) {
     }
     const rawHash = window.location.hash.replace(/^#/, '');
     if (!rawHash) return;
-    const [viewPart, queryPart] = rawHash.split('?');
-    if (viewPart === 'login') {
+    const authRoute = resolveAuthHashRoute(rawHash);
+    if (authRoute?.mode === 'login') {
       if (state.data?.user) {
         state.data.user = null;
       }
       renderLogin();
       return;
     }
-    if (viewPart === 'forgot') {
+    if (authRoute?.mode === 'forgot') {
       renderLogin('', 'forgot');
       return;
     }
-    const hashParams = new URLSearchParams(queryPart || (rawHash.includes('=') ? rawHash : ''));
-    if (hashParams.get('activate')) {
-      renderActivation(hashParams.get('activate'));
+    if (authRoute?.mode === 'activate') {
+      renderActivation(authRoute.token);
       return;
     }
-    if (hashParams.get('reset')) {
-      renderResetPassword(hashParams.get('reset'));
+    if (authRoute?.mode === 'reset') {
+      renderResetPassword(authRoute.token);
       return;
     }
+    const [viewPart, queryPart] = rawHash.split('?');
     const validViews = ['dashboard', 'projects', 'tasks', 'documents', 'templates', 'team', 'reports', 'settings', 'project-detail'];
     if (validViews.includes(viewPart)) {
       if (!hasSessionIndicator() || !state.data?.user) {
@@ -3446,13 +3515,19 @@ if (typeof window !== 'undefined' && !window._hashChangeListenerSet) {
         return;
       }
       let pid = state.activeProjectId;
+      let deepLinkTaskId = null;
       if (queryPart) {
         const q = new URLSearchParams(queryPart);
-        if (q.get('id')) pid = q.get('id');
-        if (q.get('tab')) state.projectTab = q.get('tab');
+        const rawId = q.get('id');
+        if (rawId && /^[a-zA-Z0-9_-]{3,64}$/.test(rawId)) pid = rawId;
+        const rawTab = q.get('tab');
+        if (rawTab && ['overview', 'tasks', 'drawings', 'documents', 'timeline', 'activity'].includes(rawTab)) state.projectTab = rawTab;
+        const rawTask = q.get('task');
+        if (rawTask && /^[a-zA-Z0-9_-]{3,64}$/.test(rawTask)) deepLinkTaskId = rawTask;
         if (q.get('section')) {
           const reqSec = q.get('section');
-          if (viewPart === 'settings' && state.data && !canAccessSettingsSection(reqSec)) {
+          const allowedSections = ['profile', 'company', 'roles', 'accounts', 'whatsapp', 'security', 'notifications', 'audit', 'trash', 'analytics', 'diagnostics', 'vault', 'preferences'];
+          if (viewPart === 'settings' && (!allowedSections.includes(reqSec) || (state.data && !canAccessSettingsSection(reqSec)))) {
             state.settingsSection = 'profile';
             if (typeof window !== 'undefined' && window.history && window.history.replaceState) {
               window.history.replaceState(null, '', '#settings?section=profile');
@@ -3480,6 +3555,9 @@ if (typeof window !== 'undefined' && !window._hashChangeListenerSet) {
           if (document.documentElement) document.documentElement.scrollTop = 0;
           if (document.body) document.body.scrollTop = 0;
         }
+      }
+      if (deepLinkTaskId) {
+        openDeepLinkedTask(deepLinkTaskId);
       }
     }
   });

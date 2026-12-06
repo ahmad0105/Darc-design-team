@@ -5,8 +5,8 @@ import { verify, sign } from 'hono/jwt';
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { toCamelCase } from '../../utils/transformers.js';
-import { invalidateUsersCache, setUserTokenVersion } from '../../core/cache.js';
-import { computeClientFingerprint, computeDeviceFingerprint } from '../../core/security.js';
+import { invalidateUsersCache, setUserTokenVersion, setUserStatus } from '../../core/cache.js';
+import { computeClientFingerprint, computeDeviceFingerprint, runInBackground } from '../../core/security.js';
 import { sendEmail } from '../email/email.service.js';
 
 const app = new Hono();
@@ -18,9 +18,14 @@ app.use('*', async (c, next) => {
 
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
+function escapeHtml(val) {
+  return String(val ?? '').replace(/[&<>'"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch]));
+}
+
 async function verifyPassword(password, stored) {
-  if (!stored || !stored.includes(':')) return false;
+  if (typeof password !== 'string' || !password || !stored || !stored.includes(':')) return false;
   const [salt, digest] = stored.split(':');
+  if (!salt || !digest) return false;
   return new Promise((resolve) => {
     crypto.scrypt(password, salt, 64, SCRYPT_OPTIONS, (err, derivedKey) => {
       if (err) resolve(false);
@@ -45,13 +50,14 @@ async function hashPassword(password) {
   });
 }
 
-// Helper: get userId from JWT cookie or auth header (for routes that bypass global auth middleware)
+// Helper: get userId from JWT cookie (for routes mounted outside or inspected directly)
 async function getUserIdFromCookie(c) {
   const token = getSessionToken(c);
   if (!token) return null;
   try {
     const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
-    return payload.userId;
+    if (payload.userId === 'usr_demo' || payload.isDemo) return null;
+    return payload.userId || null;
   } catch (e) {
     return null;
   }
@@ -60,8 +66,12 @@ async function getUserIdFromCookie(c) {
 app.post('/forgot-password', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const supabase = c.get('supabase');
-  const email = String(body.email || '').trim().toLowerCase();
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   if (!email) return c.json({ error: 'البريد الإلكتروني مطلوب' }, 400);
+  if (email === 'demo@darc-design.bond' || email === 'demo@darc.local') {
+    return c.json({ ok: true, message: 'إذا كان البريد مسجلاً لدينا، ستصلك رسالة قريباً.' });
+  }
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
 
   const { data: user } = await supabase
     .from('users')
@@ -74,34 +84,34 @@ app.post('/forgot-password', async (c) => {
     const resetToken = crypto.randomBytes(24).toString('hex');
     const resetExpiresAt = new Date(Date.now() + 3600000).toISOString();
     const newFields = { ...(user.custom_fields || {}), resetToken, resetExpiresAt };
-    await supabase.from('users').update({ custom_fields: newFields }).eq('id', user.id);
-
-    const userName = user.name || user.name_en || 'عضو فريق دارك';
-    const resetUrl = `https://panel.darc-design.bond/#reset-password?token=${resetToken}`;
-    const subject = '🔐 إعادة تعيين كلمة المرور — DARC Design Team';
-    const html = `
-      <div style="font-family:sans-serif;direction:rtl;text-align:right;padding:24px;background:#0f172a;color:#f8fafc;border-radius:12px;max-width:560px;margin:auto;">
-        <h2 style="color:#38bdf8;margin:0 0 14px;">طلب إعادة تعيين كلمة المرور</h2>
-        <p style="color:#cbd5e1;font-size:14px;line-height:1.7;">مرحباً ${userName}،<br>تلقينا طلباً لإعادة تعيين كلمة المرور الخاصة بحسابك في منصة DARC Design Team. اضغط على الزر أدناه لاختيار كلمة مرور جديدة:</p>
-        <div style="text-align:center;margin:28px 0;">
-          <a href="${resetUrl}" style="background:#0284c7;color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;font-weight:700;display:inline-block;box-shadow:0 4px 6px -1px rgba(0,0,0,0.3);">إعادة تعيين كلمة المرور</a>
+    const { error: updateErr } = await supabase.from('users').update({ custom_fields: newFields }).eq('id', user.id);
+    if (!updateErr) {
+      const userName = user.name || user.name_en || 'عضو فريق دارك';
+      const safeUserName = escapeHtml(userName);
+      const resetUrl = `https://panel.darc-design.bond/#reset-password?token=${resetToken}`;
+      const subject = '🔐 إعادة تعيين كلمة المرور — DARC Design Team';
+      const html = `
+        <div style="font-family:sans-serif;direction:rtl;text-align:right;padding:24px;background:#0f172a;color:#f8fafc;border-radius:12px;max-width:560px;margin:auto;">
+          <h2 style="color:#38bdf8;margin:0 0 14px;">طلب إعادة تعيين كلمة المرور</h2>
+          <p style="color:#cbd5e1;font-size:14px;line-height:1.7;">مرحباً ${safeUserName}،<br>تلقينا طلباً لإعادة تعيين كلمة المرور الخاصة بحسابك في منصة DARC Design Team. اضغط على الزر أدناه لاختيار كلمة مرور جديدة:</p>
+          <div style="text-align:center;margin:28px 0;">
+            <a href="${resetUrl}" style="background:#0284c7;color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;font-weight:700;display:inline-block;box-shadow:0 4px 6px -1px rgba(0,0,0,0.3);">إعادة تعيين كلمة المرور</a>
+          </div>
+          <p style="color:#94a3b8;font-size:12px;line-height:1.6;border-top:1px solid #1e293b;padding-top:14px;margin-top:20px;">
+            هذا الرابط صالح لمدة ساعة واحدة فقط.<br>
+            إذا لم تكن أنت من طلب إعادة التعيين، يمكنك تجاهل هذا البريد بأمان.
+          </p>
         </div>
-        <p style="color:#94a3b8;font-size:12px;line-height:1.6;border-top:1px solid #1e293b;padding-top:14px;margin-top:20px;">
-          هذا الرابط صالح لمدة ساعة واحدة فقط.<br>
-          إذا لم تكن أنت من طلب إعادة التعيين، يمكنك تجاهل هذا البريد بأمان.
-        </p>
-      </div>
-    `;
+      `;
 
-    const emailTask = sendEmail(c.env, {
-      to: user.email,
-      subject,
-      html,
-      text: `مرحباً ${userName}،\n\nلإعادة تعيين كلمة المرور الخاصة بحسابك، يرجى فتح الرابط التالي:\n${resetUrl}\n\nهذا الرابط صالح لمدة ساعة واحدة.`
-    }).catch(err => console.warn('[ForgotPassword Email Error]', err.message));
+      const emailTask = sendEmail(c.env, {
+        to: user.email,
+        subject,
+        html,
+        text: `مرحباً ${userName}،\n\nلإعادة تعيين كلمة المرور الخاصة بحسابك، يرجى فتح الرابط التالي:\n${resetUrl}\n\nهذا الرابط صالح لمدة ساعة واحدة.`
+      }).catch(err => console.warn('[ForgotPassword Email Error]', err.message));
 
-    if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-      c.executionCtx.waitUntil(emailTask);
+      runInBackground(c, emailTask);
     }
   }
   return c.json({ ok: true, message: 'إذا كان البريد مسجلاً لدينا، ستصلك رسالة قريباً.' });
@@ -110,15 +120,17 @@ app.post('/forgot-password', async (c) => {
 app.post('/reset-password', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const supabase = c.get('supabase');
-  const token = String(body.token || '').trim();
-  const newPassword = String(body.newPassword || '');
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+  const token = typeof body.token === 'string' ? body.token.trim() : '';
+  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
   if (!token || token.length < 24) {
     return c.json({ error: 'الرابط غير صالح أو منتهي الصلاحية.' }, 400);
   }
   if (newPassword.length < 10) return c.json({ error: 'كلمة المرور يجب أن تكون 10 أحرف على الأقل.' }, 400);
 
-  const { data: user } = await supabase.from('users').select('id, role_id, custom_fields').eq('custom_fields->>resetToken', token).maybeSingle();
-  if (!user || new Date(user.custom_fields?.resetExpiresAt || 0) < new Date()) {
+  const { data: user } = await supabase.from('users').select('id, role_id, status, custom_fields').eq('custom_fields->>resetToken', token).maybeSingle();
+  const expiresMs = Date.parse(user?.custom_fields?.resetExpiresAt);
+  if (!user || user.status !== 'active' || !Number.isFinite(expiresMs) || expiresMs < Date.now()) {
     return c.json({ error: 'الرابط منتهي الصلاحية أو غير صحيح.' }, 400);
   }
 
@@ -129,7 +141,15 @@ app.post('/reset-password', async (c) => {
   delete newFields.resetExpiresAt;
 
   const hashedNew = await hashPassword(newPassword);
-  await supabase.from('users').update({ password_hash: hashedNew, custom_fields: newFields }).eq('id', user.id);
+  const { error: updateErr } = await supabase.from('users').update({
+    password_hash: hashedNew,
+    custom_fields: newFields,
+    updated_at: new Date().toISOString()
+  }).eq('id', user.id);
+  if (updateErr) {
+    return c.json({ error: 'فشل تحديث كلمة المرور، يرجى المحاولة لاحقاً.' }, 500);
+  }
+
   setUserTokenVersion(user.id, nextVer);
   invalidateUsersCache();
 
@@ -140,39 +160,53 @@ app.post('/reset-password', async (c) => {
   const sessionToken = await sign(payload, c.env.JWT_SECRET);
   setSessionCookie(c, sessionToken, 604800);
 
-  return c.json({ ok: true, token: sessionToken });
+  return c.json({ ok: true });
 });
 
 app.post('/logout-all', async (c) => {
+  if (c.get('isDemo')) {
+    clearSessionCookie(c);
+    return c.json({ ok: true, isDemo: true });
+  }
   const userId = c.get('userId') || await getUserIdFromCookie(c);
   if (userId) {
     const supabase = c.get('supabase');
-    const { data: user } = await supabase.from('users').select('custom_fields').eq('id', userId).single();
-    const currentVer = Number(user?.custom_fields?.tokenVersion || 1);
-    const nextVer = currentVer + 1;
-    const newFields = { ...(user?.custom_fields || {}), tokenVersion: nextVer };
-    await supabase.from('users').update({ custom_fields: newFields }).eq('id', userId);
-    setUserTokenVersion(userId, nextVer);
-    invalidateUsersCache();
+    if (supabase) {
+      const { data: user } = await supabase.from('users').select('custom_fields').eq('id', userId).maybeSingle();
+      if (user) {
+        const currentVer = Number(user.custom_fields?.tokenVersion || 1);
+        const nextVer = currentVer + 1;
+        const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
+        const { error: updateErr } = await supabase.from('users').update({ custom_fields: newFields }).eq('id', userId);
+        if (!updateErr) {
+          setUserTokenVersion(userId, nextVer);
+          invalidateUsersCache();
+        }
+      }
+    }
   }
   clearSessionCookie(c);
   return c.json({ ok: true });
 });
 
 app.post('/change-password', async (c) => {
-  // /api/auth/* bypasses global JWT middleware, so we read JWT manually
+  if (c.get('isDemo')) {
+    return c.json({ ok: true, isDemo: true });
+  }
   const userId = c.get('userId') || await getUserIdFromCookie(c);
   if (!userId) return c.json({ error: 'غير مصرح.' }, 401);
 
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
   const body = await c.req.json().catch(() => ({}));
-  const oldPassword = String(body.oldPassword || '');
-  const newPassword = String(body.newPassword || '');
+  const oldPassword = typeof body.oldPassword === 'string' ? body.oldPassword : '';
+  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
   if (newPassword.length < 10) return c.json({ error: 'كلمة المرور يجب أن تكون 10 أحرف على الأقل.' }, 400);
   if (newPassword === oldPassword) return c.json({ error: 'كلمة المرور الجديدة يجب أن تكون مختلفة عن كلمة المرور الحالية.' }, 400);
 
-  const { data: user } = await supabase.from('users').select('id, role_id, password_hash, custom_fields').eq('id', userId).maybeSingle();
+  const { data: user } = await supabase.from('users').select('id, role_id, status, password_hash, custom_fields').eq('id', userId).maybeSingle();
   if (!user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
+  if (user.status !== 'active') return c.json({ error: 'الحساب غير مفعل.' }, 403);
 
   const isValid = await verifyPassword(oldPassword, user.password_hash);
   if (!isValid) return c.json({ error: 'كلمة المرور الحالية غير صحيحة.' }, 400);
@@ -180,6 +214,8 @@ app.post('/change-password', async (c) => {
   const currentVer = Number(user.custom_fields?.tokenVersion || 1);
   const nextVer = currentVer + 1;
   const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
+  delete newFields.resetToken;
+  delete newFields.resetExpiresAt;
 
   const hashedNew = await hashPassword(newPassword);
   const { error } = await supabase.from('users').update({
@@ -199,14 +235,15 @@ app.post('/change-password', async (c) => {
   const sessionToken = await sign(payload, c.env.JWT_SECRET);
   setSessionCookie(c, sessionToken, 604800);
 
-  return c.json({ ok: true, token: sessionToken });
+  return c.json({ ok: true });
 });
 
 app.post('/activate', async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const token = String(body.token || '').trim();
-  const password = String(body.password || '');
+  const token = typeof body.token === 'string' ? body.token.trim() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
 
   if (!token || token.length < 24) {
     return c.json({ error: 'رمز التفعيل غير صالح.' }, 400);
@@ -220,18 +257,24 @@ app.post('/activate', async (c) => {
     .from('users')
     .select('id, name, name_en, email, role_id, status, invite_token, invite_expires_at, custom_fields')
     .eq('invite_token', token)
-    .single();
+    .maybeSingle();
 
   if (findErr || !user) {
     return c.json({ error: 'رمز التفعيل غير صالح أو تم استخدامه مسبقاً.' }, 400);
   }
 
-  if (user.invite_expires_at && new Date(user.invite_expires_at) < new Date()) {
-    return c.json({ error: 'انتهت صلاحية رابط التفعيل. يرجى طلب دعوة جديدة.' }, 400);
+  if (user.invite_expires_at) {
+    const expMs = Date.parse(user.invite_expires_at);
+    if (!Number.isFinite(expMs) || expMs < Date.now()) {
+      return c.json({ error: 'انتهت صلاحية رابط التفعيل. يرجى طلب دعوة جديدة.' }, 400);
+    }
   }
 
+  const nextVer = Math.max(1, Number(user.custom_fields?.tokenVersion || 0) + 1);
   const hashedNew = await hashPassword(password);
-  const userFields = { ...(user.custom_fields || {}), tokenVersion: 1 };
+  const userFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
+  delete userFields.resetToken;
+  delete userFields.resetExpiresAt;
   const { data: updatedUser, error: updateErr } = await supabase
     .from('users')
     .update({
@@ -251,17 +294,18 @@ app.post('/activate', async (c) => {
     return c.json({ error: 'فشل تفعيل الحساب، يرجى المحاولة لاحقاً.' }, 500);
   }
 
-  setUserTokenVersion(user.id, 1);
+  setUserTokenVersion(user.id, nextVer);
+  setUserStatus(user.id, 'active');
   invalidateUsersCache();
 
   // Issue session cookie so user is logged in with client device fingerprint
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
-  const payload = { userId: updatedUser.id, roleId: updatedUser.role_id, v: 1, fpt: clientFpt, dfpt: clientDeviceFpt, exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60 };
+  const payload = { userId: updatedUser.id, roleId: updatedUser.role_id, v: nextVer, fpt: clientFpt, dfpt: clientDeviceFpt, exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60 };
   const sessionToken = await sign(payload, c.env.JWT_SECRET);
   setSessionCookie(c, sessionToken, 604800);
 
-  return c.json({ ok: true, token: sessionToken, user: toCamelCase(updatedUser) });
+  return c.json({ ok: true, user: toCamelCase(updatedUser) });
 });
 
 export default app;

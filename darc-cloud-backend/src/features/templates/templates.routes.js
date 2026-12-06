@@ -4,6 +4,8 @@ import { invalidateTemplatesCache, invalidateBootstrapCache } from '../../core/c
 import { toCamelCase } from '../../utils/transformers.js';
 import { hasPermission } from '../../utils/permissions.js';
 import { generateSecureId } from '../../core/security.js';
+import { sanitizeString } from '../../core/validator.js';
+import { getDemoPayload, createDemoTemplate, updateDemoTemplate, deleteDemoTemplate } from '../demo/demo.service.js';
 
 const app = new Hono();
 
@@ -46,7 +48,12 @@ export function getLowestAvailableTemplateCode(existingTemplates = []) {
 }
 
 app.get('/', async (c) => {
+  if (c.get('isDemo')) {
+    const demoData = getDemoPayload();
+    return c.json({ templates: demoData.templates || [] });
+  }
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const { data, error } = await supabase.from('templates').select('*').is('deleted_at', null).order('id', { ascending: true });
   if (error) {
     return c.json({ templates: [] });
@@ -55,20 +62,28 @@ app.get('/', async (c) => {
 });
 
 app.post('/', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  if (c.get('isDemo')) {
+    const rawNameAr = typeof body.nameAr === 'string' ? sanitizeString(body.nameAr.replace(/<[^>]*>/g, '')).trim() : '';
+    if (!rawNameAr) return c.json({ error: 'اسم القالب بالعربية مطلوب' }, 400);
+    const created = createDemoTemplate(body);
+    return c.json({ ok: true, isDemo: true, template: created }, 201);
+  }
+
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
   if (!(await hasPermission(supabase, userId, roleId, 'manage_templates'))) {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لإدارة القوالب' }, 403);
   }
 
-  const body = await c.req.json().catch(() => ({}));
-  const rawNameAr = typeof body.nameAr === 'string' ? body.nameAr.replace(/<[^>]*>/g, '').trim() : '';
+  const rawNameAr = typeof body.nameAr === 'string' ? sanitizeString(body.nameAr.replace(/<[^>]*>/g, '')).trim() : '';
   if (!rawNameAr) {
     return c.json({ error: 'اسم القالب بالعربية مطلوب' }, 400);
   }
-  const rawNameEn = typeof body.nameEn === 'string' ? body.nameEn.replace(/<[^>]*>/g, '').trim() : rawNameAr;
+  const rawNameEn = typeof body.nameEn === 'string' ? sanitizeString(body.nameEn.replace(/<[^>]*>/g, '')).trim() : rawNameAr;
 
   const rawWeight = Number(body.defaultWeight);
   const defaultWeight = (!isNaN(rawWeight) && rawWeight >= 1) ? Math.min(100, Math.round(rawWeight)) : 1;
@@ -76,14 +91,13 @@ app.post('/', async (c) => {
   const rawDuration = Number(body.defaultDuration);
   const defaultDuration = (!isNaN(rawDuration) && rawDuration >= 1) ? Math.min(365, Math.round(rawDuration)) : 5;
 
-  // Retrieve existing active templates to enforce code uniqueness & lowest-available auto-numbering
+  // Retrieve ALL templates (including soft-deleted) since templates.code has a DB UNIQUE constraint
   const { data: existingTemplates } = await supabase
     .from('templates')
-    .select('id, code')
-    .is('deleted_at', null);
+    .select('id, code');
 
   let finalCode = '';
-  const providedCode = (typeof body.code === 'string') ? body.code.trim().slice(0, 50) : '';
+  const providedCode = (typeof body.code === 'string') ? sanitizeString(body.code).trim().slice(0, 50) : '';
 
   if (!providedCode) {
     finalCode = getLowestAvailableTemplateCode(existingTemplates || []);
@@ -100,12 +114,12 @@ app.post('/', async (c) => {
     name_ar: rawNameAr.slice(0, 100),
     name_en: rawNameEn.slice(0, 100),
     code: finalCode,
-    type_ar: (typeof body.typeAr === 'string' && body.typeAr.trim()) ? body.typeAr.trim().slice(0, 50) : 'مخطط',
-    type_en: (typeof body.typeEn === 'string' && body.typeEn.trim()) ? body.typeEn.trim().slice(0, 50) : 'Drawing',
-    category_id: (typeof body.categoryId === 'string' && body.categoryId.trim()) ? body.categoryId.trim().slice(0, 50) : 'architectural',
-    category_ar: (typeof body.categoryAr === 'string' && body.categoryAr.trim()) ? body.categoryAr.trim().slice(0, 50) : 'معماري',
-    category_en: (typeof body.categoryEn === 'string' && body.categoryEn.trim()) ? body.categoryEn.trim().slice(0, 50) : 'Architectural',
-    category_icon: (typeof body.categoryIcon === 'string' && body.categoryIcon.trim()) ? body.categoryIcon.trim().slice(0, 20) : '◌',
+    type_ar: (typeof body.typeAr === 'string' && body.typeAr.trim()) ? sanitizeString(body.typeAr).slice(0, 50) : 'مخطط',
+    type_en: (typeof body.typeEn === 'string' && body.typeEn.trim()) ? sanitizeString(body.typeEn).slice(0, 50) : 'Drawing',
+    category_id: (typeof body.categoryId === 'string' && body.categoryId.trim()) ? sanitizeString(body.categoryId).slice(0, 50) : 'architectural',
+    category_ar: (typeof body.categoryAr === 'string' && body.categoryAr.trim()) ? sanitizeString(body.categoryAr).slice(0, 50) : 'معماري',
+    category_en: (typeof body.categoryEn === 'string' && body.categoryEn.trim()) ? sanitizeString(body.categoryEn).slice(0, 50) : 'Architectural',
+    category_icon: (typeof body.categoryIcon === 'string' && body.categoryIcon.trim()) ? sanitizeString(body.categoryIcon).slice(0, 10) : '◌',
     default_weight: defaultWeight,
     default_duration: defaultDuration
   }]).select().single();
@@ -120,44 +134,65 @@ app.patch('/:id', async (c) => {
   if (!/^[a-zA-Z0-9_-]{3,64}$/.test(templateId)) {
     return c.json({ error: 'معرف القالب غير صالح' }, 400);
   }
+  const body = await c.req.json().catch(() => ({}));
+
+  if (c.get('isDemo')) {
+    const updated = updateDemoTemplate(templateId, body);
+    if (!updated) return c.json({ error: 'القالب غير موجود' }, 404);
+    return c.json({ ok: true, isDemo: true, template: updated });
+  }
+
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
   if (!(await hasPermission(supabase, userId, roleId, 'manage_templates'))) {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لإدارة القوالب' }, 403);
   }
 
-  const body = await c.req.json().catch(() => ({}));
+  const { data: existingTpl } = await supabase
+    .from('templates')
+    .select('*')
+    .eq('id', templateId)
+    .is('deleted_at', null)
+    .maybeSingle();
+  if (!existingTpl) {
+    return c.json({ error: 'القالب غير موجود' }, 404);
+  }
+
   const updates = {};
   if (body.nameAr !== undefined) {
     if (typeof body.nameAr !== 'string' || !body.nameAr.trim()) {
       return c.json({ error: 'اسم القالب بالعربية لا يمكن أن يكون فارغاً' }, 400);
     }
-    updates.name_ar = body.nameAr.replace(/<[^>]*>/g, '').trim().slice(0, 100);
+    updates.name_ar = sanitizeString(body.nameAr.replace(/<[^>]*>/g, '')).trim().slice(0, 100);
+    if (!updates.name_ar) return c.json({ error: 'اسم القالب بالعربية لا يمكن أن يكون فارغاً' }, 400);
   }
   if (body.nameEn !== undefined) {
-    updates.name_en = typeof body.nameEn === 'string' ? body.nameEn.replace(/<[^>]*>/g, '').trim().slice(0, 100) : '';
+    updates.name_en = typeof body.nameEn === 'string' ? sanitizeString(body.nameEn.replace(/<[^>]*>/g, '')).trim().slice(0, 100) : '';
   }
   if (body.code !== undefined && typeof body.code === 'string') {
-    const cleanCode = body.code.trim().slice(0, 50);
+    const cleanCode = sanitizeString(body.code).trim().slice(0, 50);
     if (!cleanCode) {
       return c.json({ error: 'الرمز / الكود لا يمكن أن يكون فارغاً' }, 400);
     }
     const { data: existingTemplates } = await supabase
       .from('templates')
       .select('id, code')
-      .neq('id', templateId)
-      .is('deleted_at', null);
+      .neq('id', templateId);
 
     if (isTemplateCodeReserved(existingTemplates || [], cleanCode)) {
       return c.json({ error: 'الرمز / الكود محجوز من قبل' }, 400);
     }
     updates.code = cleanCode;
   }
-  if (body.typeAr !== undefined && typeof body.typeAr === 'string') updates.type_ar = body.typeAr.trim().slice(0, 50);
-  if (body.typeEn !== undefined && typeof body.typeEn === 'string') updates.type_en = body.typeEn.trim().slice(0, 50);
-  if (body.categoryId !== undefined && typeof body.categoryId === 'string') updates.category_id = body.categoryId.trim().slice(0, 50);
+  if (body.typeAr !== undefined && typeof body.typeAr === 'string') updates.type_ar = sanitizeString(body.typeAr).slice(0, 50);
+  if (body.typeEn !== undefined && typeof body.typeEn === 'string') updates.type_en = sanitizeString(body.typeEn).slice(0, 50);
+  if (body.categoryId !== undefined && typeof body.categoryId === 'string') updates.category_id = sanitizeString(body.categoryId).slice(0, 50);
+  if (body.categoryAr !== undefined && typeof body.categoryAr === 'string') updates.category_ar = sanitizeString(body.categoryAr).slice(0, 50);
+  if (body.categoryEn !== undefined && typeof body.categoryEn === 'string') updates.category_en = sanitizeString(body.categoryEn).slice(0, 50);
+  if (body.categoryIcon !== undefined && typeof body.categoryIcon === 'string') updates.category_icon = sanitizeString(body.categoryIcon).slice(0, 10);
   if (body.defaultWeight !== undefined) {
     const w = Number(body.defaultWeight);
     if (!isNaN(w) && w >= 1) updates.default_weight = Math.min(100, Math.round(w));
@@ -166,9 +201,14 @@ app.patch('/:id', async (c) => {
     const d = Number(body.defaultDuration);
     if (!isNaN(d) && d >= 1) updates.default_duration = Math.min(365, Math.round(d));
   }
+
+  if (Object.keys(updates).length === 0) {
+    return c.json({ ok: true, template: toCamelCase(existingTpl) });
+  }
   
-  const { data, error } = await supabase.from('templates').update(updates).eq('id', templateId).select().single();
+  const { data, error } = await supabase.from('templates').update(updates).eq('id', templateId).is('deleted_at', null).select().maybeSingle();
   if (error) throw error;
+  if (!data) return c.json({ error: 'القالب غير موجود' }, 404);
   invalidateTemplatesCache();
   invalidateBootstrapCache();
   return c.json({ ok: true, template: toCamelCase(data) });
@@ -179,16 +219,29 @@ app.delete('/:id', async (c) => {
   if (!/^[a-zA-Z0-9_-]{3,64}$/.test(templateId)) {
     return c.json({ error: 'معرف القالب غير صالح' }, 400);
   }
+  if (c.get('isDemo')) {
+    const deleted = deleteDemoTemplate(templateId);
+    if (!deleted) return c.json({ error: 'القالب غير موجود' }, 404);
+    return c.json({ ok: true, isDemo: true });
+  }
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
   if (!(await hasPermission(supabase, userId, roleId, 'manage_templates'))) {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لإدارة القوالب' }, 403);
   }
 
-  const { error } = await supabase.from('templates').update({ deleted_at: new Date().toISOString() }).eq('id', templateId);
+  const { data: deletedRow, error } = await supabase
+    .from('templates')
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('id', templateId)
+    .is('deleted_at', null)
+    .select('id')
+    .maybeSingle();
   if (error) throw error;
+  if (!deletedRow) return c.json({ error: 'القالب غير موجود' }, 404);
   invalidateTemplatesCache();
   invalidateBootstrapCache();
   return c.json({ ok: true });

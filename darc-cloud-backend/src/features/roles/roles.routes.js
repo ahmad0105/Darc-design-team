@@ -8,7 +8,11 @@ import { generateSecureId } from '../../core/security.js';
 const app = new Hono();
 
 app.use('*', async (c, next) => {
-  c.set('supabase', getDB(c.env));
+  const supabase = getDB(c.env);
+  if (!supabase) {
+    return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+  }
+  c.set('supabase', supabase);
   await next();
 });
 
@@ -46,15 +50,21 @@ app.post('/', requireManageRoles, async (c) => {
     }
   }
 
+  const nameAr = typeof body.nameAr === 'string' ? body.nameAr.trim().slice(0, 100) : '';
+  if (!nameAr) {
+    return c.json({ error: 'اسم الدور بالعربية مطلوب.' }, 400);
+  }
+
   const id = generateSecureId('rol_');
+  const safePerms = Array.isArray(body.permissions) ? body.permissions.filter(p => typeof p === 'string') : [];
   
   const roleData = {
     id,
-    name_ar: body.nameAr,
-    name_en: body.nameEn || body.nameAr,
-    description_ar: body.descriptionAr,
-    description_en: body.descriptionEn || body.descriptionAr,
-    permissions: body.permissions || [],
+    name_ar: nameAr,
+    name_en: (typeof body.nameEn === 'string' && body.nameEn.trim()) ? body.nameEn.trim().slice(0, 100) : nameAr,
+    description_ar: typeof body.descriptionAr === 'string' ? body.descriptionAr.trim().slice(0, 500) : '',
+    description_en: (typeof body.descriptionEn === 'string' && body.descriptionEn.trim()) ? body.descriptionEn.trim().slice(0, 500) : (typeof body.descriptionAr === 'string' ? body.descriptionAr.trim().slice(0, 500) : ''),
+    permissions: safePerms,
     built_in: false
   };
   
@@ -101,12 +111,16 @@ app.patch('/:id', requireManageRoles, async (c) => {
   }
   
   const updates = {};
-  if (body.nameAr !== undefined) updates.name_ar = body.nameAr;
-  if (body.nameEn !== undefined) updates.name_en = body.nameEn;
-  if (body.descriptionAr !== undefined) updates.description_ar = body.descriptionAr;
-  if (body.descriptionEn !== undefined) updates.description_en = body.descriptionEn;
+  if (body.nameAr !== undefined) {
+    const trimmed = typeof body.nameAr === 'string' ? body.nameAr.trim().slice(0, 100) : '';
+    if (!trimmed) return c.json({ error: 'اسم الدور بالعربية لا يمكن أن يكون فارغاً.' }, 400);
+    updates.name_ar = trimmed;
+  }
+  if (body.nameEn !== undefined) updates.name_en = typeof body.nameEn === 'string' ? body.nameEn.trim().slice(0, 100) : '';
+  if (body.descriptionAr !== undefined) updates.description_ar = typeof body.descriptionAr === 'string' ? body.descriptionAr.trim().slice(0, 500) : '';
+  if (body.descriptionEn !== undefined) updates.description_en = typeof body.descriptionEn === 'string' ? body.descriptionEn.trim().slice(0, 500) : '';
   if (body.permissions !== undefined) {
-    let perms = Array.isArray(body.permissions) ? [...body.permissions] : [];
+    let perms = Array.isArray(body.permissions) ? body.permissions.filter(p => typeof p === 'string') : [];
     if (!isSuperAdmin && perms.includes('*')) {
       return c.json({ error: 'لا يمكن منح الصلاحية الكاملة (*) إلا من قِبل مدير النظام.' }, 403);
     }
@@ -115,9 +129,14 @@ app.patch('/:id', requireManageRoles, async (c) => {
     }
     updates.permissions = perms;
   }
+
+  if (Object.keys(updates).length === 0) {
+    return c.json({ error: 'لا توجد بيانات لتحديثها.' }, 400);
+  }
   
-  const { data, error } = await supabase.from('roles').update(updates).eq('id', roleId).select().single();
+  const { data, error } = await supabase.from('roles').update(updates).eq('id', roleId).select().maybeSingle();
   if (error) throw error;
+  if (!data) return c.json({ error: 'الدور غير موجود.' }, 404);
   
   invalidateRolesCache();
   invalidateCoreRolesCache();
@@ -134,12 +153,15 @@ app.delete('/:id', requireManageRoles, async (c) => {
   
   const BUILT_IN_ROLES = [
     'admin',
+    'owner',
+    'superadmin',
     'account_permissions_manager',
     'portfolio_manager',
     'project_manager',
     'discipline_lead',
     'reviewer',
     'team_member',
+    'member',
     'site_supervisor',
     'viewer'
   ];
@@ -147,8 +169,11 @@ app.delete('/:id', requireManageRoles, async (c) => {
     return c.json({ error: 'لا يمكن حذف الأدوار الأساسية المضمنة في النظام.' }, 400);
   }
 
-  const { data: existingRole } = await supabase.from('roles').select('built_in').eq('id', roleId).single();
-  if (existingRole?.built_in) {
+  const { data: existingRole } = await supabase.from('roles').select('built_in').eq('id', roleId).maybeSingle();
+  if (!existingRole) {
+    return c.json({ error: 'الدور غير موجود.' }, 404);
+  }
+  if (existingRole.built_in) {
     return c.json({ error: 'لا يمكن حذف الأدوار الأساسية المضمنة في النظام.' }, 400);
   }
 

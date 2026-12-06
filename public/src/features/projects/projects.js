@@ -167,8 +167,8 @@ export function renderProjectTeamAvatars(members, maxVisible = 4, clickable = tr
   visible.forEach((m) => {
     const memberName = choose(m.name, m.nameEn || m.name);
     const clickAttr = clickable
-      ? `data-action="filter-by-member" data-member-id="${esc(m.id)}" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;background:var(--surface-soft);padding:2px 8px 2px 3px;border-radius:999px;border:1px solid var(--line);transition:all .15s ease;" onmouseover="this.style.borderColor='var(--brand-teal)';this.style.background='var(--mint)'" onmouseout="this.style.borderColor='var(--line)';this.style.background='var(--surface-soft)'"`
-      : `style="display:inline-flex;align-items:center;gap:5px;background:var(--surface-soft);padding:2px 8px 2px 3px;border-radius:999px;border:1px solid var(--line);"`;
+      ? `data-action="filter-by-member" data-member-id="${esc(m.id)}" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;background:var(--surface-soft);padding-block:2px;padding-inline:3px 8px;border-radius:999px;border:1px solid var(--line);transition:all .15s ease;" onmouseover="this.style.borderColor='var(--brand-teal)';this.style.background='var(--mint)'" onmouseout="this.style.borderColor='var(--line)';this.style.background='var(--surface-soft)'"`
+      : `style="display:inline-flex;align-items:center;gap:5px;background:var(--surface-soft);padding-block:2px;padding-inline:3px 8px;border-radius:999px;border:1px solid var(--line);"`;
     html += `
       <span class="team-member-chip" ${clickAttr} title="${esc(memberName)} (${esc(roleName(m))})">
         ${avatar(m, 'mini-avatar')}
@@ -336,6 +336,7 @@ export function projectCard(project) {
   const daysLeftBadge = getDaysLeftBadge(project.dueDate);
   const descText = choose(project.descriptionAr || project.clientAr, project.descriptionEn || project.clientEn);
 
+  const progress = Math.max(0, Math.min(100, Number(project?.progress) || 0));
   return `<article class="project-card">
     <div class="project-card-top">
       <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;cursor:pointer;" data-action="open-project" data-project-id="${esc(project.id)}">
@@ -346,7 +347,7 @@ export function projectCard(project) {
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;align-self:flex-start;">
-        ${project._isOfflinePending ? `<span class="badge badge-amber" style="font-size:9px;padding:1px 5px;" title="${choose('بانتظار المزامنة مع السيرفر', 'Pending cloud sync')}">⏳ ${choose('معلقة', 'Pending')}</span>` : ''}
+        ${project._isOfflinePending ? `<span class="badge badge-amber" style="font-size:9px;padding:1px 5px;display:inline-flex;align-items:center;gap:3px;" title="${choose('بانتظار المزامنة مع السيرفر', 'Pending cloud sync')}">${icon('hourglass', 10)} ${choose('معلقة', 'Pending')}</span>` : ''}
         <span class="status-badge ${esc(project.health)}">${esc(statusText(project.health))}</span>
       </div>
     </div>
@@ -378,8 +379,8 @@ export function projectCard(project) {
         </div>
       </div>
       <div class="project-card-progress">
-        <span>${project.progress}%</span>
-        <div class="progress-track"><div class="progress-fill ${project.health === 'off_track' ? 'red' : project.health === 'at_risk' ? 'amber' : ''}" style="width:${project.progress}%"></div></div>
+        <span>${progress}%</span>
+        <div class="progress-track"><div class="progress-fill ${project.health === 'off_track' ? 'red' : project.health === 'at_risk' ? 'amber' : ''}" style="width:${progress}%"></div></div>
       </div>
     </div>
 
@@ -543,14 +544,14 @@ export function renderProjects() {
     projects.sort((a, b) => (Number(b.progress) || 0) - (Number(a.progress) || 0));
   }
 
-  return `<div class="page-head"><div><p class="eyebrow">${choose('المحفظة', 'PORTFOLIO')}</p><h1>${t('projects')}</h1><p>${choose('كل مشروع في صورة واحدة: الحالة، الإنجاز، الفريق، والموعد التالي.', 'One view for every project: health, progress, team, and next deadline.')}</p></div><div class="page-actions">${can('create_projects') ? `<button class="btn btn-primary" data-action="new-project">${icon('plus', 15)} ${t('addProject')}</button>` : ''}</div></div><div class="view-toolbar"><div class="view-toolbar-start"><div class="search-box">${icon('search', 15)}<input data-search="projects" value="${esc(state.searches.projects)}" placeholder="${t('search')}" /></div><div class="sort-box"><span>${choose('الترتيب:', 'Sort:')}</span><select id="sort-projects" class="select-compact" data-action="sort-projects"><option value="default" ${sort === 'default' ? 'selected' : ''}>${choose('الافتراضي', 'Default')}</option><option value="alpha-asc" ${sort === 'alpha-asc' ? 'selected' : ''}>${choose('أبجدياً (أ - ي)', 'Alphabetical (A - Z)')}</option><option value="alpha-desc" ${sort === 'alpha-desc' ? 'selected' : ''}>${choose('أبجدياً (ي - أ)', 'Alphabetical (Z - A)')}</option><option value="progress-asc" ${sort === 'progress-asc' ? 'selected' : ''}>${choose('نسبة الإنجاز (تصاعدي 0% ← 100%)', 'Progress (Low to High)')}</option><option value="progress-desc" ${sort === 'progress-desc' ? 'selected' : ''}>${choose('نسبة الإنجاز (تنازلي 100% ← 0%)', 'Progress (High to Low)')}</option></select></div></div><div class="view-toolbar-end"><span class="mini-badge" style="padding:8px 10px;color:var(--ink-soft);background:var(--surface-soft)">${projects.length} ${choose('مشاريع', 'projects')}</span></div></div>${projects.length ? `<div class="project-cards">${projects.map(projectCard).join('')}</div>` : `<section class="panel"><div class="empty">${icon('building', 18)}<span>${t('noProjects')}</span></div></section>`}`;
+  return `<div class="page-head"><div><p class="eyebrow">${choose('المحفظة', 'PORTFOLIO')}</p><h1>${t('projects')}</h1><p>${choose('كل مشروع في صورة واحدة: الحالة، الإنجاز، الفريق، والموعد التالي.', 'One view for every project: health, progress, team, and next deadline.')}</p></div><div class="page-actions">${can('create_projects') ? `<button class="btn btn-primary" data-action="new-project">${icon('plus', 15)} ${t('addProject')}</button>` : ''}</div></div><div class="view-toolbar"><div class="view-toolbar-start"><div class="search-box">${icon('search', 15)}<input data-search="projects" value="${esc(state.searches?.projects || '')}" placeholder="${t('search')}" /></div><div class="sort-box"><span>${choose('الترتيب:', 'Sort:')}</span><select id="sort-projects" class="select-compact" data-action="sort-projects"><option value="default" ${sort === 'default' ? 'selected' : ''}>${choose('الافتراضي', 'Default')}</option><option value="alpha-asc" ${sort === 'alpha-asc' ? 'selected' : ''}>${choose('أبجدياً (أ - ي)', 'Alphabetical (A - Z)')}</option><option value="alpha-desc" ${sort === 'alpha-desc' ? 'selected' : ''}>${choose('أبجدياً (ي - أ)', 'Alphabetical (Z - A)')}</option><option value="progress-asc" ${sort === 'progress-asc' ? 'selected' : ''}>${choose('نسبة الإنجاز (تصاعدي 0% ← 100%)', 'Progress (Low to High)')}</option><option value="progress-desc" ${sort === 'progress-desc' ? 'selected' : ''}>${choose('نسبة الإنجاز (تنازلي 100% ← 0%)', 'Progress (High to Low)')}</option></select></div></div><div class="view-toolbar-end"><span class="mini-badge" style="padding:8px 10px;color:var(--ink-soft);background:var(--surface-soft)">${projects.length} ${choose('مشاريع', 'projects')}</span></div></div>${projects.length ? `<div class="project-cards">${projects.map(projectCard).join('')}</div>` : `<section class="panel"><div class="empty">${icon('building', 18)}<span>${t('noProjects')}</span></div></section>`}`;
 }
 
 export function renderProjectDetail() {
   const project = state.data?.projects?.find((item) => item.id === state.activeProjectId && !item.deletedAt && !item.deleted_at);
   if (!project) { state.view = 'projects'; return renderProjects(); }
 
-  const allTasks = (state.data?.tasks || []).filter((task) => task.projectId === project.id);
+  const allTasks = (state.data?.tasks || []).filter((task) => task.projectId === project.id && !task.deletedAt && !task.deleted_at);
   const { internalMembers, externalMembers } = getProjectTeamData(project);
 
   // Default tab is 'tasks' as requested by user
@@ -776,7 +777,7 @@ export function renderProjectDetail() {
         </div>
       </div>
       <div class="project-hero-score">
-        <strong>${project.progress}%</strong>
+        <strong>${Math.max(0, Math.min(100, Number(project.progress) || 0))}%</strong>
         <span>${t('weightedProgress')}</span>
         ${(can('edit_projects') || can('create_projects') || can('delete_projects') || can('view_reports') || isAdmin()) ? `
           <div style="position:relative;margin-top:11px;width:100%">
@@ -820,7 +821,7 @@ export function buildProjectMemberChipsHtml(memberIds = []) {
   return memberIds.map(uid => {
     const u = users.find(x => x.id === uid) || { name: uid, id: uid };
     return `
-      <span class="chip-item" data-uid="${esc(uid)}" style="display:inline-flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:3px 10px 3px 6px;font-size:12px;color:var(--ink);">
+      <span class="chip-item" data-uid="${esc(uid)}" style="display:inline-flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding-block:3px;padding-inline:6px 10px;font-size:12px;color:var(--ink);">
         ${avatar(u, 'mini-avatar')}
         <span style="font-weight:500;">${esc(choose(u.name, u.nameEn || u.name))}</span>
         <button type="button" class="btn-remove-project-member" data-uid="${esc(uid)}" style="border:none;background:none;cursor:pointer;color:var(--muted);padding:0 2px;font-size:14px;line-height:1;margin-inline-start:4px;" title="${choose('إزالة', 'Remove')}">×</button>
@@ -1060,11 +1061,16 @@ export function openProjectModal(project = null) {
 
     searchInput.addEventListener('focus', () => renderDropdown(searchInput.value));
     searchInput.addEventListener('input', () => renderDropdown(searchInput.value));
-    document.addEventListener('click', (e) => {
+    const handleDocClick = (e) => {
+      if (!searchInput.isConnected) {
+        document.removeEventListener('click', handleDocClick);
+        return;
+      }
       if (!searchInput.contains(e.target) && !dropdown.contains(e.target)) {
         dropdown.style.display = 'none';
       }
-    });
+    };
+    document.addEventListener('click', handleDocClick);
 
     // Wire real-time project code validation and auto-generate button
     const codeInput = document.getElementById('project-code-input');
@@ -1104,7 +1110,7 @@ export function openProjectModal(project = null) {
 
 export function openCloneModal(project) {
   const formStr = `
-    <form id="clone-form" data-project-id="${project.id}">
+    <form id="clone-form" data-project-id="${esc(project.id)}">
       <p style="margin-top:0;margin-bottom:20px;color:var(--ink-soft);font-size:13px">${choose('أنت على وشك استنساخ المشروع:', 'You are about to clone the project:')} <strong style="color:var(--ink)">${esc(choose(project.nameAr, project.nameEn))}</strong></p>
       <div class="form-grid">
         <div class="field full">
@@ -1119,7 +1125,7 @@ export function openCloneModal(project) {
       
       <div class="field full">
         <label>${choose('تاريخ التسليم المتوقع', 'Expected Due Date')}</label>
-        <input name="dueDate" type="date" value="${(project.dueDate || '').split('T')[0]}" />
+        <input name="dueDate" type="date" value="${esc((project.dueDate || '').split('T')[0])}" />
       </div>
 
       <div style="background:var(--surface-soft);border:1px solid var(--border);border-radius:8px;padding:15px;margin-top:20px;display:flex;flex-direction:column;gap:12px">
@@ -1130,7 +1136,7 @@ export function openCloneModal(project) {
           ${choose('نسخ جميع المهام والهيكلة (Tasks)', 'Clone all tasks & structure')}
         </label>
         
-        <div style="padding-${state.lang === 'ar' ? 'right' : 'left'}:26px">
+        <div style="padding-inline-start:26px">
           <label style="display:flex;align-items:center;gap:8px;font-weight:400;color:var(--ink-soft);cursor:pointer">
             <input type="checkbox" name="keepAssignees" style="width:14px;height:14px;margin:0">
             ${choose('الاحتفاظ بالمسند إليهم (Keep Assignees)', 'Keep Task Assignees')}
@@ -1178,8 +1184,10 @@ export function openCloneModal(project) {
       };
       const res = await api(`/api/projects/${project.id}/clone`, { method: 'POST', body: JSON.stringify(data) });
       closeModal();
-      state.view = 'project-detail';
-      state.activeProjectId = res.project.id;
+      if (res?.project?.id) {
+        state.view = 'project-detail';
+        state.activeProjectId = res.project.id;
+      }
       await refreshView();
       showToast(choose('تم استنساخ المشروع بنجاح.', 'Project cloned successfully.'));
     } catch (error) {
@@ -1732,9 +1740,6 @@ export function exportProjectPDF(projectId, isClientFacing = false) {
           <button class="btn-toolbar" onclick="window.print()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-inline-end:4px;"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>${choose('طباعة / حفظ كـ PDF', 'Print / Save as PDF')}
           </button>
-          <button class="btn-toolbar-ghost" onclick="window.location.search = (window.location.search.includes('client=1') ? '' : '?client=1')">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-inline-end:4px;"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg>${isClientFacing ? choose('التبديل للتقرير الفني الشامل', 'Switch to Technical Report') : choose('التبديل لتقرير المالك والعميل', 'Switch to Client Report')}
-          </button>
           <button class="btn-toolbar-ghost" onclick="window.close()">
             <span style="display:inline-flex;align-items:center;gap:4px;">${icon('close', 12)} ${choose('إغلاق', 'Close')}</span>
           </button>
@@ -1881,7 +1886,7 @@ export function exportProjectPDF(projectId, isClientFacing = false) {
       action: 'export_report',
       entityType: 'project',
       entityId: projectId,
-      details: { title: esc(reportTitle), type: isClientFacing ? 'client_pdf' : 'executive_pdf', taskCount: totalTasks }
+      details: { title: reportTitle, type: isClientFacing ? 'client_pdf' : 'executive_pdf', taskCount: totalTasks }
     })
   }).catch(() => {});
 }
@@ -2128,7 +2133,7 @@ export function exportPortfolioPDF() {
     body: JSON.stringify({
       action: 'export_report',
       entityType: 'report',
-      details: { title: esc(reportTitle), type: 'portfolio_pdf', count: totalProjects }
+      details: { title: reportTitle, type: 'portfolio_pdf', count: totalProjects }
     })
   }).catch(() => {});
 }

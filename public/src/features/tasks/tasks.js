@@ -25,7 +25,7 @@ export function renderTaskAssignees(task) {
       html += `<span title="${esc(choose(u.name, u.nameEn || u.name))}" style="margin-inline-start:-8px;">${avatar(u, 'mini-avatar')}</span>`;
     });
     if (additionalUsers.length > 2) {
-      html += `<span class="avatar-more" style="margin-inline-start:-8px;background:var(--surface-soft);border:1px solid var(--line);border-radius:50%;width:22px;height:22px;display:inline-grid;place-items:center;font-size:9px;font-weight:bold;color:var(--ink-soft);" title="${additionalUsers.slice(2).map(u => choose(u.name, u.nameEn || u.name)).join('، ')}">+${additionalUsers.length - 2}</span>`;
+      html += `<span class="avatar-more" style="margin-inline-start:-8px;background:var(--surface-soft);border:1px solid var(--line);border-radius:50%;width:22px;height:22px;display:inline-grid;place-items:center;font-size:9px;font-weight:bold;color:var(--ink-soft);" title="${additionalUsers.slice(2).map(u => esc(choose(u.name, u.nameEn || u.name))).join('، ')}">+${additionalUsers.length - 2}</span>`;
     }
     html += '</div>';
     if (primaryUser) {
@@ -143,11 +143,12 @@ export function taskCard(task) {
   const commentCount = state._commentCounts ? (state._commentCounts[task.id] || 0) : (state.data?.comments || []).filter(c => (c.taskId === task.id || c.task_id === task.id)).length;
   const docCount = state._docCounts ? (state._docCounts[task.id] || 0) : (state.data?.documents || []).filter(d => (d.taskId === task.id || d.task_id === task.id)).length;
 
-  const barColor = task.progress === 100
+  const progress = Math.max(0, Math.min(100, Number(task.progress) || 0));
+  const barColor = progress === 100
     ? 'var(--mint-strong)'
-    : task.progress >= 80
+    : progress >= 80
       ? 'var(--amber)'
-      : task.progress > 0
+      : progress > 0
         ? 'var(--blue)'
         : 'var(--line)';
 
@@ -172,11 +173,11 @@ export function taskCard(task) {
     </div>
     <div class="task-card-foot">
       ${renderTaskAssignees(task)}
-      <span class="task-progress" style="font-size:11px;font-weight:700;color:${task.progress === 100 ? 'var(--mint-strong)' : 'var(--teal)'};">${task.progress}%</span>
+      <span class="task-progress" style="font-size:11px;font-weight:700;color:${progress === 100 ? 'var(--mint-strong)' : 'var(--teal)'};">${progress}%</span>
     </div>
     <!-- Mini progress bar -->
     <div class="task-card-mini-bar" style="height:3px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:8px;">
-      <div style="height:100%;width:${task.progress}%;background:${barColor};border-radius:2px;transition:width .3s;"></div>
+      <div style="height:100%;width:${progress}%;background:${barColor};border-radius:2px;transition:width .3s;"></div>
     </div>
   </article>`;
 }
@@ -290,11 +291,14 @@ export function renderBoard(tasks, sortMode = getSavedTaskSort()) {
   state._userMap = new Map(users.map(u => [u.id, u]));
   const commentCounts = {};
   for (const c of (state.data?.comments || [])) {
-    if (c.taskId) commentCounts[c.taskId] = (commentCounts[c.taskId] || 0) + 1;
+    const tid = c.taskId || c.task_id;
+    if (tid) commentCounts[tid] = (commentCounts[tid] || 0) + 1;
   }
   const docCounts = {};
   for (const d of (state.data?.documents || [])) {
-    if (d.taskId) docCounts[d.taskId] = (docCounts[d.taskId] || 0) + 1;
+    if (d.deletedAt || d.deleted_at) continue;
+    const tid = d.taskId || d.task_id;
+    if (tid) docCounts[tid] = (docCounts[tid] || 0) + 1;
   }
   state._commentCounts = commentCounts;
   state._docCounts = docCounts;
@@ -439,7 +443,7 @@ export function renderCalendar(tasks, project) {
 }
 
 export function renderTimeline(tasks) {
-  const scheduledTasks = tasks.filter(t => t.startDate && t.dueDate).sort((a, b) => new Date(a.startDate) - new Date(b.startDate));
+  const scheduledTasks = tasks.filter(t => t.startDate && t.dueDate && !isNaN(new Date(t.startDate).getTime()) && !isNaN(new Date(t.dueDate).getTime())).sort((a, b) => new Date(a.startDate) - new Date(b.startDate));
   if (!scheduledTasks.length) return `<div class="empty" style="min-height:300px">${icon('calendar', 24)}<span>${choose('لا توجد مهام مجدولة زمنياً في هذا المشروع.', 'No scheduled tasks in this project.')}</span></div>`;
 
   let minTime = Math.min(...scheduledTasks.map(t => new Date(t.startDate).getTime()));
@@ -537,7 +541,7 @@ export function renderTimeline(tasks) {
   const leftItemsHtml = scheduledTasks.map((task, index) => {
     const style = getTaskStatusStyle(task);
     return `
-      <div class="timeline-task-cell" data-action="open-task" data-task-id="${task.id}" style="height:48px;padding:6px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;cursor:pointer;background:var(--surface);" title="${esc(choose(task.titleAr, task.titleEn))}">
+      <div class="timeline-task-cell" data-action="open-task" data-task-id="${esc(task.id)}" style="height:48px;padding:6px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;cursor:pointer;background:var(--surface);" title="${esc(choose(task.titleAr, task.titleEn))}">
         <span style="width:8px;height:8px;border-radius:50%;background:${style.color};flex-shrink:0;"></span>
         <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:1px;">
           <div style="display:flex;align-items:center;gap:4px;">
@@ -557,9 +561,9 @@ export function renderTimeline(tasks) {
     const endCol = startCol + duration;
     const style = getTaskStatusStyle(task);
 
-    return `<div style="display:contents" class="timeline-row" data-task-id="${task.id}" data-row="${index}">
+    return `<div style="display:contents" class="timeline-row" data-task-id="${esc(task.id)}" data-row="${index}">
       <div style="grid-column: 1 / -1; height:48px; border-bottom: 1px solid var(--line); pointer-events:none;"></div>
-      <div class="timeline-bar" data-action="open-task" data-task-id="${task.id}" style="grid-column: ${startCol} / ${endCol}; margin: 8px 4px; height:32px; display:flex; align-items:center; background: ${style.color}; border: 1px solid ${style.borderColor}; border-radius: 6px; padding: 4px 10px; color: #fff; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.12); position:relative; z-index: 2; transition: transform 0.2s, opacity 0.2s" title="${esc(choose(task.titleAr, task.titleEn))} — ${style.label}">
+      <div class="timeline-bar" data-action="open-task" data-task-id="${esc(task.id)}" style="grid-column: ${startCol} / ${endCol}; margin: 8px 4px; height:32px; display:flex; align-items:center; background: ${style.color}; border: 1px solid ${style.borderColor}; border-radius: 6px; padding: 4px 10px; color: #fff; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.12); position:relative; z-index: 2; transition: transform 0.2s, opacity 0.2s" title="${esc(choose(task.titleAr, task.titleEn))} — ${style.label}">
         <span style="font-weight:700;opacity:0.95;margin-inline-end:4px;">${esc(task.templateId ? task.templateId.replace('tpl-', '#') : '#')}</span> ${esc(choose(task.titleAr, task.titleEn))}
         ${task.dependencies && task.dependencies.length ? `<span style="margin-inline-start:auto;opacity:0.85">${icon('link', 10)}</span>` : ''}
       </div>
@@ -649,7 +653,7 @@ export function filterTasks(tasks) {
 }
 
 export function renderTasks() {
-  const tasks = filterTasks(state.data?.tasks || []);
+  const tasks = filterTasks((state.data?.tasks || []).filter(t => !t.deletedAt && !t.deleted_at));
   const tabs = [['all', t('all')], ['mine', choose('مسندة لي', 'Assigned to me')], ['due_soon', choose('تستحق قريباً', 'Due soon')], ['overdue', t('overdue')], ['blocked', t('blocked')]];
   const currentSort = state.myTaskSort || getSavedTaskSort();
   return `
@@ -675,14 +679,14 @@ export function renderTasks() {
         </div>
         <div class="search-box tasks-search-box">
           ${icon('search', 15)}
-          <input data-search="tasks" value="${esc(state.searches.tasks)}" placeholder="${choose('بحث في المهام...', 'Search tasks...')}" />
+          <input data-search="tasks" value="${esc(state.searches?.tasks || '')}" placeholder="${choose('بحث في المهام...', 'Search tasks...')}" />
         </div>
       </div>
       <div class="tasks-toolbar-row tasks-toolbar-row-bottom">
         <div class="tasks-toolbar-filters">
           <select class="filter-select select-compact" data-action="task-project-filter" style="min-width:180px;">
             <option value="all">${choose('كل المشاريع', 'All Projects')}</option>
-            ${(state.data?.projects || []).map((project) => `<option value="${esc(project.id)}" ${state.taskProjectFilter === project.id ? 'selected' : ''}>${esc(choose(project.nameAr, project.nameEn))}</option>`).join('')}
+            ${(state.data?.projects || []).filter(p => !p.deletedAt && !p.deleted_at).map((project) => `<option value="${esc(project.id)}" ${state.taskProjectFilter === project.id ? 'selected' : ''}>${esc(choose(project.nameAr, project.nameEn))}</option>`).join('')}
           </select>
           <select class="filter-select select-compact" data-action="task-priority-filter" style="min-width:140px;">
             <option value="all">${choose('كل الأولويات', 'All Priorities')}</option>
@@ -713,7 +717,7 @@ export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals =
   selectedUserIds.forEach(uid => {
     const u = users.find(x => x.id === uid) || { name: uid, id: uid };
     html += `
-      <span class="chip-item" style="display:inline-flex;align-items:center;gap:5px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:2px 8px 2px 6px;font-size:11px;color:var(--ink);">
+      <span class="chip-item" style="display:inline-flex;align-items:center;gap:5px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding-block:2px;padding-inline:6px 8px;font-size:11px;color:var(--ink);">
         ${avatar(u, 'mini-avatar')}
         <span style="font-weight:500;">${esc(choose(u.name, u.nameEn || u.name))}</span>
         <button type="button" class="btn-remove-chip-user" data-uid="${esc(uid)}" style="border:none;background:none;cursor:pointer;color:var(--muted);padding:0 2px;font-size:13px;line-height:1;" title="${choose('إزالة', 'Remove')}">×</button>
@@ -723,7 +727,7 @@ export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals =
 
   selectedExternals.forEach(ext => {
     html += `
-      <span class="chip-item" style="display:inline-flex;align-items:center;gap:5px;background:var(--teal-soft);border:1px solid var(--teal);border-radius:16px;padding:2px 8px 2px 6px;font-size:11px;color:var(--teal);">
+      <span class="chip-item" style="display:inline-flex;align-items:center;gap:5px;background:var(--teal-soft);border:1px solid var(--teal);border-radius:16px;padding-block:2px;padding-inline:6px 8px;font-size:11px;color:var(--teal);">
         <span style="display:inline-flex;align-items:center;">${icon('globe', 11)}</span>
         <span style="font-weight:600;">${esc(ext)}</span>
         <span style="font-size:9px;background:var(--teal);color:#fff;border-radius:8px;padding:1px 4px;">${choose('خارجي', 'Ext')}</span>
@@ -742,7 +746,7 @@ export function buildRemindersListHtml(activeReminders = []) {
   return activeReminders.map((r, idx) => `
     <div class="reminder-card-row" data-idx="${idx}" style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:var(--surface);border:1px solid var(--border);border-radius:8px;font-size:12px;">
       <div style="display:flex;align-items:center;gap:8px;overflow:hidden;">
-        <span style="color:var(--teal);font-size:14px;">⏰</span>
+        <span style="color:var(--teal);display:inline-flex;align-items:center;">${icon('clock', 14)}</span>
         <strong style="color:var(--ink);">${esc(formatRemindAtDate(r.remindAt))}</strong>
         ${r.noteAr ? `<span style="color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(r.noteAr)}">(${esc(r.noteAr)})</span>` : ''}
       </div>
@@ -796,7 +800,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
       <div class="field full">
         <label>${choose('المشروع التابع له', 'Project')} *</label>
         <select name="projectId" id="task-project-select" required>
-          ${(state.data?.projects || []).map((p) => `<option value="${esc(p.id)}" ${(p.id === projectId) ? 'selected' : ''}>${esc(choose(p.nameAr, p.nameEn))} (${esc(p.code)})</option>`).join('')}
+          ${(state.data?.projects || []).filter(p => !p.deletedAt && !p.deleted_at).map((p) => `<option value="${esc(p.id)}" ${(p.id === projectId) ? 'selected' : ''}>${esc(choose(p.nameAr, p.nameEn))} (${esc(p.code)})</option>`).join('')}
         </select>
       </div>
 
@@ -844,7 +848,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
         <!-- حقل البحث والإضافة السريعة -->
         <div style="position:relative;display:flex;gap:6px;">
           <input type="text" id="assignee-combobox-search" placeholder="${choose('ابحث عن عضو بالفريق أو اكتب اسماً خارجياً...', 'Search team member or type external name...')}" autocomplete="off" style="flex:1;padding:8px 12px;font-size:12px;" />
-          <button type="button" id="btn-add-external-quick" class="btn btn-soft btn-sm" style="display:none;padding:0 12px;white-space:nowrap;font-size:11px;display:inline-flex;align-items:center;gap:4px;">
+          <button type="button" id="btn-add-external-quick" class="btn btn-soft btn-sm" style="display:none;padding:0 12px;white-space:nowrap;font-size:11px;align-items:center;gap:4px;">
             ${icon('plus', 11)} <span>${choose('إضافة كمسؤول خارجي', 'Add external')}</span>
           </button>
         </div>
@@ -948,12 +952,12 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
               ${canUpload ? `
               <label class="btn btn-soft btn-sm" style="cursor:pointer;margin:0;" id="task-upload-btn">
                 ${icon('plus', 12)} ${choose('اختيار ملفات', 'Choose Files')}
-                <input type="file" multiple id="task-upload-input" data-task-id="${task.id}" style="display:none;" />
+                <input type="file" multiple id="task-upload-input" data-task-id="${esc(task.id)}" style="display:none;" />
               </label>
               ` : ''}
             </div>
             ${canUpload ? `
-            <div id="task-dropzone" data-action="trigger-upload" data-task-id="${task.id}" style="border:2px dashed var(--border);border-radius:10px;padding:16px 12px;text-align:center;background:var(--surface-soft);cursor:pointer;transition:all 0.2s ease;margin-bottom:12px;">
+            <div id="task-dropzone" data-action="trigger-upload" data-task-id="${esc(task.id)}" style="border:2px dashed var(--border);border-radius:10px;padding:16px 12px;text-align:center;background:var(--surface-soft);cursor:pointer;transition:all 0.2s ease;margin-bottom:12px;">
               <div style="display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none;">
                 <span style="color:var(--brand-teal);">${icon('upload', 22)}</span>
                 <div style="font-size:12px;font-weight:600;color:var(--ink);">${choose('اسحب المخططات والملفات وأفلتها هنا، أو اضغط للتصفح', 'Drag & drop files here, or click to browse')}</div>
@@ -979,7 +983,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
           <div class="task-comments-section" style="flex:1;display:flex;flex-direction:column;">
             <h3 style="margin:0 0 15px;font-size:14px;">${choose('النقاشات والتعليقات', 'Discussion & Comments')}</h3>
             <div id="task-comments-list" style="flex:1;min-height:200px;max-height:300px;overflow-y:auto;background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:15px;margin-bottom:15px;">${renderTaskComments(task)}</div>
-            <form id="task-comment-form" data-task-id="${task.id}" style="display:flex;gap:8px;position:relative;">
+            <form id="task-comment-form" data-task-id="${esc(task.id)}" style="display:flex;gap:8px;position:relative;">
               <input type="text" name="content" autocomplete="off" placeholder="${choose('اكتب تعليقاً... (استخدم @ للإشارة)', 'Write a comment... (use @ to mention)')}" style="flex:1;padding:10px 15px;border-radius:20px;border:1px solid var(--border);font-size:13px;" required />
               <button type="submit" class="btn btn-primary" style="border-radius:20px;padding:0 20px;">${choose('إرسال', 'Send')}</button>
               <div id="mention-dropdown" style="display:none;position:absolute;bottom:45px;left:0;right:0;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.1);max-height:150px;overflow-y:auto;z-index:10;padding:5px;"></div>
@@ -1102,7 +1106,7 @@ export function initTaskModalWidgets(task) {
         const isChecked = selectedUserIds.includes(u.id);
         itemsHtml += `
           <div class="combobox-user-row" data-uid="${esc(u.id)}" style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;border-radius:6px;cursor:pointer;transition:background 0.1s;font-size:12px;margin-bottom:2px;">
-            <div style="display:-webkit-inline-box;align-items:center;gap:8px;">
+            <div style="display:inline-flex;align-items:center;gap:8px;">
               <input type="checkbox" class="user-chk" data-uid="${esc(u.id)}" ${isChecked ? 'checked' : ''} style="margin:0;cursor:pointer;pointer-events:none;" />
               ${avatar(u, 'mini-avatar')}
               <div>
@@ -1247,10 +1251,15 @@ export function initTaskModalWidgets(task) {
         showToast(choose('يرجى اختيار تاريخ ووقت التذكير.', 'Please pick a reminder date & time.'), true);
         return;
       }
+      const parsedDt = new Date(dtVal);
+      if (isNaN(parsedDt.getTime())) {
+        showToast(choose('صيغة التاريخ والوقت غير صالحة.', 'Invalid reminder date & time.'), true);
+        return;
+      }
       const noteVal = newReminderNote?.value.trim() || '';
       const newRem = {
         id: 'rem_temp_' + Math.random().toString(36).substring(2, 11),
-        remindAt: new Date(dtVal).toISOString(),
+        remindAt: parsedDt.toISOString(),
         noteAr: noteVal
       };
       activeReminders.push(newRem);
@@ -1310,8 +1319,9 @@ export function initTaskModalWidgets(task) {
 }
 
 export function renderTaskComments(task) {
+  if (!task) return '';
   const comments = (state.data?.comments || []).filter(c => c.taskId === task.id).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-  if (!comments.length) return `<div class="empty" style="padding:40px 10px;min-height:auto;">${icon('message', 18)}<span style="font-size:12px;">${choose('لا توجد تعليقات', 'No comments yet')}</span></div>`;
+  if (!comments.length) return `<div class="empty" style="padding:40px 10px;min-height:auto;">${icon('chat', 18)}<span style="font-size:12px;">${choose('لا توجد تعليقات', 'No comments yet')}</span></div>`;
   return `<div style="display:flex;flex-direction:column;gap:12px;">${comments.map(c => {
     const user = c.user || (state.data?.users || []).find(u => u.id === c.userId) || state.data?.user || { name: 'DARC Member', id: '' };
     const isMe = Boolean(user.id && state.data?.user?.id && user.id === state.data?.user?.id);
@@ -1343,6 +1353,7 @@ export function renderTaskComments(task) {
 }
 
 export function renderTaskDocuments(task) {
+  if (!task) return '';
   const docs = (state.data?.documents || []).filter(d => d.taskId === task.id && !d.deletedAt).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   if (!docs.length) return `<div class="empty" style="padding:20px 10px;min-height:auto;">${icon('document', 18)}<span style="font-size:12px;">${choose('لا توجد ملفات مرفوعة', 'No documents uploaded')}</span></div>`;
   return `<div class="doc-list" style="display:flex;flex-direction:column;gap:8px;">${docs.map(doc => `
@@ -1351,7 +1362,7 @@ export function renderTaskDocuments(task) {
         <span style="color:var(--brand-teal);background:var(--teal-soft);padding:6px;border-radius:6px;display:flex;flex-shrink:0;">${icon('document', 14)}</span>
         <div style="display:flex;flex-direction:column;overflow:hidden;flex:1;min-width:0;">
           <strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;color:var(--ink);" title="${esc(doc.originalName)}">${esc(doc.originalName)}</strong>
-          <span style="font-size:11px;color:var(--muted);">${dateLabel(doc.createdAt, true)} · ${esc(doc.user ? choose(doc.user.name, doc.user.nameEn || doc.user.name) : 'Team Member')} · ${doc.size > 1024 * 1024 ? (doc.size / (1024 * 1024)).toFixed(1) + 'MB' : Math.round(doc.size / 1024) + 'KB'}</span>
+          <span style="font-size:11px;color:var(--muted);">${dateLabel(doc.createdAt, true)} · ${esc(doc.user ? choose(doc.user.name, doc.user.nameEn || doc.user.name) : 'Team Member')} · ${(doc.size || 0) > 1024 * 1024 ? ((doc.size || 0) / (1024 * 1024)).toFixed(1) + 'MB' : Math.round((doc.size || 0) / 1024) + 'KB'}</span>
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">

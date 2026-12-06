@@ -13,6 +13,9 @@ const STORAGE_DEAD_LETTER_KEY = 'darc_offline_dead_letter_queue';
 
 let _isSyncing = false;
 let _idbPromise = null;
+let _offlineEpoch = 0;
+let _pendingPersistHandle = null;
+let _pendingPersistIsIdle = false;
 
 /**
  * Initializes IndexedDB for large, non-blocking offline storage (bypasses 5MB localStorage limit).
@@ -99,6 +102,7 @@ export function isOnline() {
  */
 export function saveOfflineBootstrap(data) {
   if (!data || !data.user) return;
+  const epoch = _offlineEpoch;
   const record = {
     timestamp: Date.now(),
     data
@@ -109,7 +113,17 @@ export function saveOfflineBootstrap(data) {
 
   // 2. Persist to localStorage in background idle time so main-thread UI clicks are never blocked
   if (typeof localStorage !== 'undefined') {
+    if (_pendingPersistHandle !== null) {
+      if (_pendingPersistIsIdle && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(_pendingPersistHandle);
+      } else {
+        clearTimeout(_pendingPersistHandle);
+      }
+      _pendingPersistHandle = null;
+    }
     const persistLocalStorage = () => {
+      _pendingPersistHandle = null;
+      if (epoch !== _offlineEpoch) return;
       try {
         const str = JSON.stringify(record);
         // Quota guard: mobile Safari has a strict 5MB quota. If serialized state exceeds 3.5MB,
@@ -124,9 +138,11 @@ export function saveOfflineBootstrap(data) {
       }
     };
     if (typeof requestIdleCallback === 'function') {
-      requestIdleCallback(persistLocalStorage, { timeout: 2000 });
+      _pendingPersistIsIdle = true;
+      _pendingPersistHandle = requestIdleCallback(persistLocalStorage, { timeout: 2000 });
     } else {
-      setTimeout(persistLocalStorage, 50);
+      _pendingPersistIsIdle = false;
+      _pendingPersistHandle = setTimeout(persistLocalStorage, 50);
     }
   }
 }
@@ -162,10 +178,20 @@ export async function getOfflineBootstrapAsync() {
  * Essential on logout and session expiration to prevent cross-account data leakage.
  */
 export async function clearOfflineBootstrap() {
+  _offlineEpoch++;
+  if (_pendingPersistHandle !== null) {
+    if (_pendingPersistIsIdle && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(_pendingPersistHandle);
+    } else {
+      clearTimeout(_pendingPersistHandle);
+    }
+    _pendingPersistHandle = null;
+  }
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.removeItem(STORAGE_BOOTSTRAP_KEY);
       localStorage.removeItem(STORAGE_QUEUE_KEY);
+      localStorage.removeItem(STORAGE_DEAD_LETTER_KEY);
     } catch (e) {}
   }
   await Promise.all([
@@ -222,10 +248,14 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
         const projId = path.split('/')[3];
         const createdLocally = queue.some(m => m.method === 'POST' && m.path === '/api/projects' && m.body?.id === projId);
         if (createdLocally) {
+          const orphanTaskIds = new Set(
+            queue.filter(m => m.method === 'POST' && m.path === '/api/tasks' && m.body?.projectId === projId && m.body?.id).map(m => m.body.id)
+          );
           const compacted = queue.filter(m => !(
             (m.path === '/api/projects' && m.body?.id === projId) ||
             m.path === `/api/projects/${projId}` ||
-            (m.method === 'POST' && m.path === '/api/tasks' && m.body?.projectId === projId)
+            (m.method === 'POST' && m.path === '/api/tasks' && m.body?.projectId === projId) ||
+            [...orphanTaskIds].some(tid => m.path === `/api/tasks/${tid}` || m.path.startsWith(`/api/tasks/${tid}/`))
           ));
           localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(compacted));
           emitQueueChange();
@@ -557,7 +587,9 @@ async function _internalSyncPendingMutations(apiFunction) {
   console.log(`[Offline Sync] Replaying ${queue.length} pending mutations...`);
 
   let syncedCount = 0;
+  let deadLetteredCount = 0;
   let stoppedDueToNetwork = false;
+  let stoppedDueToAuth = false;
 
   const ALLOWED_MUTATION_PATHS = /^\/api\/(tasks|projects|documents|reminders|comments|notifications)(\/|$)/;
   const ALLOWED_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
@@ -568,6 +600,7 @@ async function _internalSyncPendingMutations(apiFunction) {
       if (!item || !item.path || typeof item.path !== 'string' || !ALLOWED_MUTATION_PATHS.test(item.path) || !ALLOWED_METHODS.has(item.method)) {
         console.warn('[Offline Sync] Dropping unauthorized/malformed queue mutation:', item?.id, item?.path);
         recordDeadLetterMutation(item, 'Unauthorized or malformed path', 400);
+        deadLetteredCount++;
         continue;
       }
       try {
@@ -587,6 +620,7 @@ async function _internalSyncPendingMutations(apiFunction) {
           // Validation / business error: drop poison pill into dead-letter archive so queue isn't blocked
           console.warn('[Offline Sync] Dropping unprocessable mutation:', item.id, res.error);
           recordDeadLetterMutation(item, res.error, res.status || 422);
+          deadLetteredCount++;
         } else {
           syncedCount++;
           if (item.path === '/api/tasks/reorder' && Array.isArray(item.body?.items)) {
@@ -605,15 +639,25 @@ async function _internalSyncPendingMutations(apiFunction) {
       } catch (err) {
         console.error('[Offline Sync] Failed to replay mutation:', item.id, item.path, err.message);
         const hasHttpStatus = typeof err.status === 'number' && err.status > 0;
+        if (hasHttpStatus && err.status === 401) {
+          // Session expired: api() already handles clearing session & caches; stop replay without overwriting
+          stoppedDueToAuth = true;
+          break;
+        }
         const isConflict = hasHttpStatus && (err.status === 412 || err.status === 409);
-        const isClientReject = hasHttpStatus && err.status >= 400 && err.status < 500 && !isConflict;
-        const isNetError = !isClientReject && !isConflict && (
+        const isTransientHttp = hasHttpStatus && (err.status >= 500 || err.status === 429 || err.status === 408);
+        const isClientReject = hasHttpStatus && err.status >= 400 && err.status < 500 && !isConflict && !isTransientHttp;
+        const msgStr = String(err.message || '');
+        const isNetError = isTransientHttp || (!isClientReject && !isConflict && (
           (typeof navigator !== 'undefined' && !navigator.onLine) ||
           (!hasHttpStatus && err.name === 'TypeError') ||
-          (err.message && (err.message.includes('تعذر الاتصال') || err.message.includes('NetworkError')))
-        );
+          msgStr.includes('تعذر الاتصال') ||
+          msgStr.includes('Unable to connect') ||
+          msgStr.includes('Failed to fetch') ||
+          msgStr.includes('NetworkError')
+        ));
         if (isNetError) {
-          // Network dropped mid-replay: preserve this item AND all subsequent items in FIFO order
+          // Network dropped or transient server/rate-limit failure: preserve this item AND subsequent items in FIFO order
           const remaining = queue.slice(i);
           if (typeof localStorage !== 'undefined') {
             localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(remaining));
@@ -637,10 +681,11 @@ async function _internalSyncPendingMutations(apiFunction) {
         // If 4xx client validation or server rejection, archive poison pill in dead-letter store and continue
         console.warn('[Offline Sync] Poison pill archived in Dead-Letter Queue (Client Error / 4xx):', item.id, item.path, 'HTTP status:', err.status || 'Client Error');
         recordDeadLetterMutation(item, err.message, err.status || 400);
+        deadLetteredCount++;
       }
     }
 
-    if (!stoppedDueToNetwork) {
+    if (!stoppedDueToNetwork && !stoppedDueToAuth) {
       clearPendingMutations();
       // Clean up in-memory pending flags and DOM badges immediately across all entities
       ['tasks', 'projects', 'comments', 'documents'].forEach(key => {
@@ -665,6 +710,7 @@ async function _internalSyncPendingMutations(apiFunction) {
   return {
     total: queue.length,
     synced: syncedCount,
-    failed: stoppedDueToNetwork ? (queue.length - syncedCount) : 0
+    deadLettered: deadLetteredCount,
+    failed: stoppedDueToNetwork ? (queue.length - syncedCount - deadLetteredCount) : 0
   };
 }

@@ -25,25 +25,32 @@ export function getCacheVersion() {
 }
 
 export async function getUserTokenRecord(supabase, userId) {
-  const cached = _userTokenVersions.get(userId);
   const now = Date.now();
+  if (!supabase || !userId) {
+    return { ver: 0, status: 'inactive', roleId: 'team_member', notFound: true, time: now };
+  }
+  const cached = _userTokenVersions.get(userId);
   // 30 seconds TTL: protects DB from polling floods while ensuring instant revocation
   if (cached && (now - cached.time < 30000)) {
     return cached;
   }
-  return supabase.from('users').select('status, role_id, custom_fields').eq('id', userId).single().then(({ data }) => {
+  return supabase.from('users').select('status, role_id, custom_fields').eq('id', userId).maybeSingle().then(({ data, error }) => {
+    if (error) {
+      // Transient DB/network error: fail closed for this request without poisoning the 30s cache
+      return { ver: 0, status: 'inactive', roleId: 'team_member', transientError: true, time: now };
+    }
     if (!data) {
-      const record = { ver: 0, status: 'inactive', roleId: 'member', notFound: true, time: now };
+      const record = { ver: 0, status: 'inactive', roleId: 'team_member', notFound: true, time: now };
       _userTokenVersions.set(userId, record);
       return record;
     }
     const ver = Number(data?.custom_fields?.tokenVersion || 1);
     const status = data?.status || 'active';
-    const roleId = data?.role_id || 'member';
+    const roleId = data?.role_id || 'team_member';
     const record = { ver, status, roleId, time: now };
     _userTokenVersions.set(userId, record);
     return record;
-  }).catch(() => ({ ver: 0, status: 'inactive', roleId: 'member', time: now }));
+  }).catch(() => ({ ver: 0, status: 'inactive', roleId: 'team_member', transientError: true, time: now }));
 }
 
 export async function getUserTokenVersion(supabase, userId) {
@@ -52,18 +59,24 @@ export async function getUserTokenVersion(supabase, userId) {
 }
 
 export function setUserTokenVersion(userId, ver) {
-  const cached = _userTokenVersions.get(userId) || { status: 'active', roleId: 'member' };
-  _userTokenVersions.set(userId, { ...cached, ver, time: Date.now() });
+  const cached = _userTokenVersions.get(userId);
+  if (cached) {
+    _userTokenVersions.set(userId, { ...cached, ver, time: Date.now() });
+  }
 }
 
 export function setUserRole(userId, roleId) {
-  const cached = _userTokenVersions.get(userId) || { ver: 1, status: 'active' };
-  _userTokenVersions.set(userId, { ...cached, roleId, time: Date.now() });
+  const cached = _userTokenVersions.get(userId);
+  if (cached) {
+    _userTokenVersions.set(userId, { ...cached, roleId, time: Date.now() });
+  }
 }
 
 export function setUserStatus(userId, status) {
-  const cached = _userTokenVersions.get(userId) || { ver: 1 };
-  _userTokenVersions.set(userId, { ...cached, status, time: Date.now() });
+  const cached = _userTokenVersions.get(userId);
+  if (cached) {
+    _userTokenVersions.set(userId, { ...cached, status, time: Date.now() });
+  }
 }
 
 export function incrementCacheVersion() {

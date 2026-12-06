@@ -3,6 +3,27 @@ import { getDB } from '../../core/db.js';
 import { hasPermission, isProjectVisible } from '../../utils/permissions.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
+import { sanitizeString } from '../../core/validator.js';
+import { getDemoPayload, createDemoProject, updateDemoProject, deleteDemoProject } from '../demo/demo.service.js';
+
+function escapeLikePattern(val) {
+  return String(val || '').replace(/[%_\\]/g, '\\$&');
+}
+
+function parseDateInput(val) {
+  if (val === undefined) return { provided: false, value: null };
+  if (val === null || val === '') return { provided: true, value: null };
+  if (typeof val !== 'string') return { provided: true, error: 'صيغة التاريخ غير صالحة' };
+  const trimmed = val.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const d = new Date(`${trimmed}T00:00:00Z`);
+    if (isNaN(d.getTime())) return { provided: true, error: 'التاريخ غير صالح' };
+    return { provided: true, value: trimmed };
+  }
+  const d = new Date(trimmed);
+  if (isNaN(d.getTime())) return { provided: true, error: 'التاريخ غير صالح' };
+  return { provided: true, value: d.toISOString().split('T')[0] };
+}
 
 const app = new Hono();
 
@@ -39,13 +60,20 @@ export async function getNextProjectCode(supabase, targetYear = null) {
 app.post('/', async (c) => {
   const userId = c.get('userId');
   const roleId = c.get('roleId');
+  const body = await c.req.json().catch(() => ({}));
+
+  if (c.get('isDemo')) {
+    const created = createDemoProject(body);
+    return c.json({ project: created }, 201);
+  }
+
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   
   if (!(await hasPermission(supabase, userId, roleId, 'create_projects'))) {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لهذه العملية' }, 403);
   }
 
-  const body = await c.req.json().catch(() => ({}));
   const cleanFk = (val) => (val && typeof val === 'string' && val.trim().length > 0) ? val.trim() : null;
   const rawManagerId = cleanFk(body.managerId || body.manager_id);
   const managerId = rawManagerId || userId;
@@ -53,13 +81,19 @@ app.post('/', async (c) => {
   // Support idempotent offline sync with pre-assigned project ID
   const providedId = (body.id && typeof body.id === 'string' && /^prj_[a-zA-Z0-9_-]{6,36}$/.test(body.id)) ? body.id : null;
   if (providedId) {
-    const { data: existing } = await supabase.from('projects').select('*').eq('id', providedId).single();
+    const { data: existing } = await supabase.from('projects').select('*').eq('id', providedId).maybeSingle();
     if (existing) {
+      if (existing.deleted_at || !(await isProjectVisible(supabase, userId, roleId, existing.id))) {
+        return c.json({ error: 'معرف المشروع مستخدم بالفعل أو غير متاح' }, 409);
+      }
       return c.json({ project: toCamelCase(existing), idempotent: true }, 200);
     }
   }
   
-  let code = body.code ? String(body.code).trim().toUpperCase() : null;
+  let code = body.code ? sanitizeString(String(body.code)).trim().toUpperCase() : null;
+  if (code && /[%_\\<>]/.test(code)) {
+    return c.json({ error: 'كود المشروع يحتوي على أحرف غير مسموح بها' }, 400);
+  }
   if (!code) {
     code = await getNextProjectCode(supabase);
   } else {
@@ -67,7 +101,8 @@ app.post('/', async (c) => {
     const { data: existingCode } = await supabase
       .from('projects')
       .select('id, code, name_ar, deleted_at')
-      .ilike('code', code)
+      .ilike('code', escapeLikePattern(code))
+      .limit(1)
       .maybeSingle();
 
     if (existingCode) {
@@ -83,19 +118,31 @@ app.post('/', async (c) => {
     }
   }
 
+  const parsedStart = parseDateInput(body.startDate !== undefined ? body.startDate : body.start_date);
+  if (parsedStart.error) return c.json({ error: parsedStart.error }, 400);
+  const parsedDue = parseDateInput(body.dueDate !== undefined ? body.dueDate : body.due_date);
+  if (parsedDue.error) return c.json({ error: parsedDue.error }, 400);
+
+  const nameAr = sanitizeString(String(body.nameAr || body.name_ar || body.name || '')).slice(0, 200);
+  const nameEn = sanitizeString(String(body.nameEn || body.name_en || nameAr)).slice(0, 200);
+  const clientAr = sanitizeString(String(body.clientAr || body.client_ar || '')).slice(0, 200);
+  const clientEn = sanitizeString(String(body.clientEn || body.client_en || clientAr)).slice(0, 200);
+  const descriptionAr = sanitizeString(String(body.descriptionAr || body.description_ar || '')).slice(0, 4000);
+  const descriptionEn = sanitizeString(String(body.descriptionEn || body.description_en || descriptionAr)).slice(0, 4000);
+
   const projectData = {
     ...(providedId ? { id: providedId } : {}),
-    code,
-    name_ar: String(body.nameAr || body.name_ar || body.name || '').trim(),
-    name_en: String(body.nameEn || body.name_en || body.name || '').trim(),
-    client_ar: String(body.clientAr || body.client_ar || '').trim(),
-    client_en: String(body.clientEn || body.client_en || body.clientAr || body.client_ar || '').trim(),
-    description_ar: String(body.descriptionAr || body.description_ar || '').trim(),
-    description_en: String(body.descriptionEn || body.description_en || body.descriptionAr || body.description_ar || '').trim(),
+    code: code.slice(0, 50),
+    name_ar: nameAr,
+    name_en: nameEn,
+    client_ar: clientAr,
+    client_en: clientEn,
+    description_ar: descriptionAr,
+    description_en: descriptionEn,
     lifecycle: ['planning', 'active', 'on_hold', 'completed', 'archived', 'cancelled'].includes(body.lifecycle) ? body.lifecycle : 'planning',
-    health: ['on_track', 'at_risk', 'off_track'].includes(body.health) ? body.health : 'on_track',
-    start_date: body.startDate || body.start_date || null,
-    due_date: body.dueDate || body.due_date || null,
+    health: ['on_track', 'at_risk', 'off_track', 'delayed'].includes(body.health) ? body.health : 'on_track',
+    start_date: parsedStart.value,
+    due_date: parsedDue.value,
     manager_id: managerId,
     progress_mode: 'weighted',
     demo: false
@@ -115,7 +162,7 @@ app.post('/', async (c) => {
   for (const rawMid of incomingMemberIds) {
     const mid = typeof rawMid === 'string' ? rawMid.trim() : '';
     if (mid && (/^[a-zA-Z0-9_-]{3,64}$/.test(mid) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mid)) && !members.some(m => m.user_id === mid)) {
-      members.push({ project_id: project.id, user_id: mid, role_id: 'member' });
+      members.push({ project_id: project.id, user_id: mid, role_id: 'team_member' });
     }
   }
   
@@ -146,15 +193,32 @@ app.patch('/:id', async (c) => {
   if (!/^[a-zA-Z0-9_-]{4,50}$/.test(projectId)) {
     return c.json({ error: 'معرف المشروع غير صالح' }, 400);
   }
+  const body = await c.req.json().catch(() => ({}));
+
+  if (c.get('isDemo')) {
+    const updated = updateDemoProject(projectId, body);
+    if (!updated) return c.json({ error: 'المشروع غير موجود' }, 404);
+    return c.json({ project: updated });
+  }
+
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  if (!(await hasPermission(supabase, userId, roleId, 'edit_projects', projectId))) {
+  const { data: existingProj } = await supabase
+    .from('projects')
+    .select('id, manager_id')
+    .eq('id', projectId)
+    .is('deleted_at', null)
+    .maybeSingle();
+  if (!existingProj) return c.json({ error: 'المشروع غير موجود' }, 404);
+
+  const isVisible = await isProjectVisible(supabase, userId, roleId, projectId);
+  if (!isVisible || !(await hasPermission(supabase, userId, roleId, 'edit_projects', projectId))) {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لهذه العملية' }, 403);
   }
 
-  const body = await c.req.json().catch(() => ({}));
   const updates = {};
   
   const fieldMap = { code: 'code', nameAr: 'name_ar', nameEn: 'name_en', clientAr: 'client_ar', clientEn: 'client_en', descriptionAr: 'description_ar', descriptionEn: 'description_en', startDate: 'start_date', dueDate: 'due_date', managerId: 'manager_id', lifecycle: 'lifecycle', health: 'health' };
@@ -163,14 +227,22 @@ app.patch('/:id', async (c) => {
     const valInBody = body[camel] !== undefined ? body[camel] : body[snake];
     if (valInBody !== undefined) {
       let val = valInBody;
-      if (['start_date', 'due_date', 'manager_id'].includes(snake)) {
-        val = val ? val : null;
+      if (['start_date', 'due_date'].includes(snake)) {
+        const parsed = parseDateInput(val);
+        if (parsed.error) return c.json({ error: parsed.error }, 400);
+        val = parsed.value;
+      } else if (snake === 'manager_id') {
+        val = (typeof val === 'string' && val.trim()) ? val.trim() : null;
+      } else if (snake === 'lifecycle') {
+        if (!val || !['planning', 'active', 'on_hold', 'completed', 'archived', 'cancelled'].includes(val)) continue;
+      } else if (snake === 'health') {
+        if (!val || !['on_track', 'at_risk', 'off_track', 'delayed'].includes(val)) continue;
+      } else if (typeof val === 'string') {
+        const maxLen = snake.startsWith('description') ? 4000 : (snake === 'code' ? 50 : 200);
+        val = sanitizeString(val).slice(0, maxLen);
       }
-      if (snake === 'lifecycle' && val && !['planning', 'active', 'on_hold', 'completed', 'archived', 'cancelled'].includes(val)) {
-        continue;
-      }
-      if (snake === 'health' && val && !['on_track', 'at_risk', 'off_track'].includes(val)) {
-        continue;
+      if (snake === 'name_ar' && !val) {
+        return c.json({ error: 'اسم المشروع بالعربية لا يمكن أن يكون فارغاً' }, 400);
       }
       updates[snake] = val;
     }
@@ -178,13 +250,17 @@ app.patch('/:id', async (c) => {
 
   updates.updated_at = new Date().toISOString();
 
-  if (updates.code) {
-    updates.code = String(updates.code).trim().toUpperCase();
+  if (updates.code !== undefined) {
+    updates.code = String(updates.code || '').trim().toUpperCase();
+    if (!updates.code || /[%_\\<>]/.test(updates.code)) {
+      return c.json({ error: 'كود المشروع غير صالح' }, 400);
+    }
     const { data: conflict } = await supabase
       .from('projects')
       .select('id, code, name_ar, deleted_at')
-      .ilike('code', updates.code)
+      .ilike('code', escapeLikePattern(updates.code))
       .neq('id', projectId)
+      .limit(1)
       .maybeSingle();
 
     if (conflict) {
@@ -200,18 +276,29 @@ app.patch('/:id', async (c) => {
     }
   }
 
-  const { data: project, error } = await supabase.from('projects').update(updates).eq('id', projectId).select().single();
+  const { data: project, error } = await supabase.from('projects').update(updates).eq('id', projectId).is('deleted_at', null).select().maybeSingle();
   if (error) throw error;
+  if (!project) return c.json({ error: 'المشروع غير موجود' }, 404);
 
   let effectiveMemberIds = [];
   if (Array.isArray(body.memberIds)) {
-    const newMemberIds = body.memberIds
-      .map(mid => typeof mid === 'string' ? mid.trim() : '')
-      .filter(mid =>
-        /^usr_[a-zA-Z0-9_-]{3,64}$/.test(mid) ||
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mid) ||
-        /^[a-zA-Z0-9_-]{3,64}$/.test(mid)
-      );
+    const candidateIds = Array.from(new Set(
+      body.memberIds
+        .map(mid => typeof mid === 'string' ? mid.trim() : '')
+        .filter(mid =>
+          /^usr_[a-zA-Z0-9_-]{3,64}$/.test(mid) ||
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mid) ||
+          /^[a-zA-Z0-9_-]{3,64}$/.test(mid)
+        )
+    ));
+    let newMemberIds = candidateIds;
+    if (candidateIds.length > 0) {
+      const { data: validUsers } = await supabase.from('users').select('id').in('id', candidateIds);
+      if (Array.isArray(validUsers)) {
+        const validSet = new Set(validUsers.map(u => u.id));
+        newMemberIds = candidateIds.filter(id => validSet.has(id));
+      }
+    }
     effectiveMemberIds = newMemberIds;
     const effectiveMgr = updates.manager_id || project.manager_id;
     const memberRows = [];
@@ -220,7 +307,7 @@ app.patch('/:id', async (c) => {
     }
     for (const mid of newMemberIds) {
       if (!memberRows.some(m => m.user_id === mid)) {
-        memberRows.push({ project_id: projectId, user_id: mid, role_id: 'member' });
+        memberRows.push({ project_id: projectId, user_id: mid, role_id: 'team_member' });
       }
     }
     await supabase.from('project_members').delete().eq('project_id', projectId);
@@ -260,16 +347,26 @@ app.delete('/:id', async (c) => {
   if (!/^[a-zA-Z0-9_-]{4,50}$/.test(projectId)) {
     return c.json({ error: 'معرف المشروع غير صالح' }, 400);
   }
+  if (c.get('isDemo')) {
+    const deleted = deleteDemoProject(projectId);
+    if (!deleted) return c.json({ error: 'المشروع غير موجود' }, 404);
+    return c.json({ ok: true, isDemo: true });
+  }
+
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  const { data: project } = await supabase.from('projects').select('id, manager_id').eq('id', projectId).single();
+  const { data: project } = await supabase.from('projects').select('id, manager_id').eq('id', projectId).is('deleted_at', null).maybeSingle();
   if (!project) return c.json({ error: 'المشروع غير موجود' }, 404);
 
-  const canDelete = (roleId === 'admin') ||
-    (await hasPermission(supabase, userId, roleId, 'delete_projects', projectId)) ||
-    (await hasPermission(supabase, userId, roleId, 'delete_project', projectId));
+  const isVisible = await isProjectVisible(supabase, userId, roleId, projectId);
+  const canDelete = (roleId === 'admin' || userId === 'usr_ahmad') ||
+    (isVisible && (
+      (await hasPermission(supabase, userId, roleId, 'delete_projects', projectId)) ||
+      (await hasPermission(supabase, userId, roleId, 'delete_project', projectId))
+    ));
 
   if (!canDelete) {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لهذه العملية' }, 403);
@@ -277,8 +374,8 @@ app.delete('/:id', async (c) => {
 
   const now = new Date().toISOString();
   const [delRes] = await Promise.all([
-    supabase.from('projects').update({ lifecycle: 'cancelled', updated_at: now, deleted_at: now }).eq('id', projectId),
-    supabase.from('tasks').update({ deleted_at: now, updated_at: now }).eq('project_id', projectId),
+    supabase.from('projects').update({ lifecycle: 'cancelled', updated_at: now, deleted_at: now }).eq('id', projectId).is('deleted_at', null),
+    supabase.from('tasks').update({ deleted_at: now, updated_at: now }).eq('project_id', projectId).is('deleted_at', null),
     supabase.from('documents').update({ deleted_at: now, updated_at: now }).eq('project_id', projectId).is('deleted_at', null),
     supabase.from('audit_logs').insert([{ user_id: userId, action: 'delete', entity_type: 'project', entity_id: projectId }])
   ]);
@@ -304,7 +401,27 @@ app.post('/:id/clone', async (c) => {
   }
   const userId = c.get('userId');
   const roleId = c.get('roleId');
+  const body = await c.req.json().catch(() => ({}));
+
+  if (c.get('isDemo')) {
+    const demoData = getDemoPayload();
+    const orig = (demoData.projects || []).find(p => p.id === originalProjectId);
+    if (!orig) return c.json({ error: 'المشروع غير موجود' }, 404);
+    const cloned = createDemoProject({
+      ...orig,
+      id: undefined,
+      code: undefined,
+      nameAr: sanitizeString(String(body.newNameAr || body.nameAr || `${orig.nameAr} (نسخة)`)).slice(0, 200),
+      nameEn: sanitizeString(String(body.nameEn || `${orig.nameEn || orig.nameAr} (Copy)`)).slice(0, 200),
+      dueDate: body.dueDate || orig.dueDate,
+      lifecycle: 'planning',
+      health: 'on_track'
+    });
+    return c.json({ project: cloned }, 201);
+  }
+
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
   if (!(await hasPermission(supabase, userId, roleId, 'create_projects'))) {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لهذه العملية' }, 403);
@@ -314,29 +431,36 @@ app.post('/:id/clone', async (c) => {
     return c.json({ error: 'غير مصرح لك بالوصول إلى هذا المشروع أو نسخه' }, 403);
   }
 
-  const body = await c.req.json().catch(() => ({}));
-  
   // 1. Fetch original project and generate next code
   const [origRes, code] = await Promise.all([
-    supabase.from('projects').select('*').eq('id', originalProjectId).is('deleted_at', null).single(),
+    supabase.from('projects').select('*').eq('id', originalProjectId).is('deleted_at', null).maybeSingle(),
     getNextProjectCode(supabase)
   ]);
 
   const originalProject = origRes.data;
   if (!originalProject || origRes.error) return c.json({ error: 'المشروع غير موجود' }, 404);
 
+  const parsedDue = body.dueDate !== undefined ? parseDateInput(body.dueDate) : { value: originalProject.due_date };
+  if (parsedDue.error) return c.json({ error: parsedDue.error }, 400);
+
+  const cloneNameAr = sanitizeString(String(body.newNameAr || body.nameAr || `${originalProject.name_ar} (نسخة)`)).slice(0, 200);
+  const cloneNameEn = sanitizeString(String(body.nameEn || `${originalProject.name_en || originalProject.name_ar} (Copy)`)).slice(0, 200);
+
   const projectData = {
     ...originalProject,
     id: undefined,
     created_at: undefined,
     updated_at: undefined,
+    deleted_at: null,
     fts: undefined,
     code,
-    name_ar: body.newNameAr || body.nameAr || (originalProject.name_ar + ' (نسخة)'),
-    name_en: body.nameEn || (originalProject.name_en + ' (Copy)'),
-    due_date: body.dueDate || originalProject.due_date,
+    name_ar: cloneNameAr,
+    name_en: cloneNameEn,
+    due_date: parsedDue.value,
     lifecycle: 'planning',
-    health: 'on_track'
+    health: 'on_track',
+    progress: 0,
+    demo: false
   };
   
   Object.keys(projectData).forEach(key => projectData[key] === undefined && delete projectData[key]);
@@ -355,8 +479,14 @@ app.post('/:id/clone', async (c) => {
 
   const parallelInserts = [];
 
-  if (membersRes.data && membersRes.data.length > 0) {
-    const newMembers = membersRes.data.map(m => ({ project_id: newProjectId, user_id: m.user_id, role_id: m.role_id }));
+  const newMembers = (membersRes.data || []).map(m => ({ project_id: newProjectId, user_id: m.user_id, role_id: m.role_id }));
+  if (!newMembers.some(m => m.user_id === userId)) {
+    newMembers.push({ project_id: newProjectId, user_id: userId, role_id: 'project_manager' });
+  }
+  if (clonedProject.manager_id && !newMembers.some(m => m.user_id === clonedProject.manager_id)) {
+    newMembers.push({ project_id: newProjectId, user_id: clonedProject.manager_id, role_id: 'project_manager' });
+  }
+  if (newMembers.length > 0) {
     parallelInserts.push(supabase.from('project_members').upsert(newMembers, { onConflict: 'project_id,user_id' }));
   }
 
@@ -369,6 +499,7 @@ app.post('/:id/clone', async (c) => {
         project_id: clonedProject.id,
         created_at: undefined,
         updated_at: undefined,
+        deleted_at: null,
         status: 'not_started',
         progress: 0,
         assignee_id: body.keepAssignees ? t.assignee_id : null,

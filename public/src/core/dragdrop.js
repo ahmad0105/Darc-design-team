@@ -2,7 +2,7 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { renderView } from './router.js';
 import { showToast } from '../shared/ui.js';
-import { choose, t, setSavedTaskSort, canUserMoveTask } from '../core/utils.js';
+import { choose, esc, setSavedTaskSort, canUserMoveTask } from '../core/utils.js';
 
 let placeholder = null;
 let activeDraggedTaskId = null;
@@ -22,6 +22,7 @@ let dragStartY = 0;
 let dragOffsetX = 0;
 let dragOffsetY = 0;
 let isPointerDragging = false;
+let isFinalizingDrop = false;
 let activePointerId = null;
 let touchHoldTimer = null;
 let currentPointerType = 'mouse';
@@ -161,10 +162,10 @@ function showColumnDock() {
     const count = countEl ? countEl.innerText.trim() : '0';
 
     pillsHtml += `
-      <div class="dock-column-pill" data-dock-status="${status}">
-        <span class="${dotClass}" style="width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0;"></span>
-        <span class="dock-pill-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:85px;">${title}</span>
-        <span class="dock-pill-count" style="font-size:10px;font-weight:700;opacity:0.85;padding:1px 5px;border-radius:10px;background:rgba(0,0,0,0.06);">${count}</span>
+      <div class="dock-column-pill" data-dock-status="${esc(status)}">
+        <span class="${esc(dotClass)}" style="width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0;"></span>
+        <span class="dock-pill-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:85px;">${esc(title)}</span>
+        <span class="dock-pill-count" style="font-size:10px;font-weight:700;opacity:0.85;padding:1px 5px;border-radius:10px;background:rgba(0,0,0,0.06);">${esc(count)}</span>
       </div>
     `;
   });
@@ -473,7 +474,7 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
   if (!isStatusSame && newStatus === 'done' && task.dependencies && task.dependencies.length) {
     const incomplete = task.dependencies.filter(depId => {
       const dep = state.data.tasks.find(t => t.id === depId);
-      return dep && dep.status !== 'done';
+      return dep && dep.status !== 'done' && dep.status !== 'completed';
     });
     if (incomplete.length) {
       cleanDragState();
@@ -794,6 +795,7 @@ function cleanDragState() {
   document.body.classList.remove('is-touch-dragging');
   activePointerId = null;
   isPointerDragging = false;
+  isFinalizingDrop = false;
   isDraggingActive = false;
   isTouchCharging = false;
   isScrollingGesture = false;
@@ -1035,6 +1037,7 @@ function updateDragMovement(clientX, clientY, pointerType = currentPointerType) 
 
 // Unified Drop Finalizer with Magnetic Glide Animation & Rollback Safety
 async function finalizeDragDrop(clientX, clientY) {
+  if (isFinalizingDrop) return;
   if (touchHoldTimer) {
     clearTimeout(touchHoldTimer);
     touchHoldTimer = null;
@@ -1048,6 +1051,8 @@ async function finalizeDragDrop(clientX, clientY) {
     cleanDragState();
     return;
   }
+
+  isFinalizingDrop = true;
 
   // Quick Drop Target on Mobile Column Dock
   if (activeDockStatus && activeDraggedTaskId) {
@@ -1235,6 +1240,7 @@ document.addEventListener('pointermove', (e) => {
 }, { passive: false });
 
 document.addEventListener('pointerup', async (e) => {
+  if (isFinalizingDrop) return;
   if (touchHoldTimer) {
     clearTimeout(touchHoldTimer);
     touchHoldTimer = null;
@@ -1296,11 +1302,14 @@ window.addEventListener('touchend', async (e) => {
     clearTimeout(touchHoldTimer);
     touchHoldTimer = null;
   }
+  if (isFinalizingDrop) return;
   if (isPointerDragging) {
     const touch = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : null;
     const finalX = touch ? touch.clientX : (currentMouseX >= 0 ? currentMouseX : dragStartX);
     const finalY = touch ? touch.clientY : (currentMouseY >= 0 ? currentMouseY : dragStartY);
     await finalizeDragDrop(finalX, finalY);
+  } else if (dragCard) {
+    cleanDragState();
   }
 }, { passive: true });
 

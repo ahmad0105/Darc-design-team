@@ -12,6 +12,7 @@ import {
 import { sendEmail } from '../email/email.service.js';
 import { getDB } from '../../core/db.js';
 import { hasPermission } from '../../utils/permissions.js';
+import { sanitizeString } from '../../core/validator.js';
 
 const app = new Hono();
 
@@ -97,7 +98,8 @@ app.post('/heartbeat', async (c) => {
         body = raw ? JSON.parse(raw) : {};
       } catch (err) {}
     }
-    const userId = c.get('userId') || body.userId || 'anonymous';
+    const authenticatedUserId = c.get('userId');
+    const userId = authenticatedUserId || (body.userId === 'usr_demo' ? 'usr_demo' : 'anonymous');
 
     // Shield: Demo heartbeats must never pollute real production visitors or live sessions
     if (isDemo || userId === 'usr_demo' || body.isDemo) {
@@ -105,19 +107,23 @@ app.post('/heartbeat', async (c) => {
     }
     
     // Cloudflare Edge Geolocation detection
-    const country = c.req.header('cf-ipcountry') || c.req.raw?.cf?.country || body.country || 'AE';
-    const city = c.req.header('cf-ipcity') || c.req.raw?.cf?.city || body.city || (country === 'AE' ? 'Dubai' : 'Riyadh');
+    const country = sanitizeString(String(c.req.header('cf-ipcountry') || c.req.raw?.cf?.country || body.country || 'AE')).slice(0, 10).toUpperCase() || 'AE';
+    const city = sanitizeString(String(c.req.header('cf-ipcity') || c.req.raw?.cf?.city || body.city || (country === 'AE' ? 'Dubai' : 'Riyadh'))).slice(0, 80);
     const ip = getClientIp(c);
     const userAgent = c.req.header('user-agent') || '';
     const parsedClient = parseClientInfo(userAgent);
-    const deviceType = body.deviceType || parsedClient.deviceType;
-    const browser = body.browser || parsedClient.browser;
-    const os = body.os || parsedClient.os;
+    const deviceType = ['desktop', 'mobile', 'tablet'].includes(body.deviceType) ? body.deviceType : parsedClient.deviceType;
+    const browser = sanitizeString(String(body.browser || parsedClient.browser)).slice(0, 40) || parsedClient.browser;
+    const os = sanitizeString(String(body.os || parsedClient.os)).slice(0, 40) || parsedClient.os;
+    const memoryMb = Math.max(0, Math.min(Number(body.memoryMb) || 0, 4096));
+    const errorCount = Math.max(0, Math.min(Math.round(Number(body.errorCount) || 0), 1000));
+    const longTaskCount = Math.max(0, Math.min(Math.round(Number(body.longTaskCount) || 0), 1000));
+    const suppressAnomaly = !authenticatedUserId && isDuplicateErrorReport(ip, 'hb_anomaly');
 
     const result = recordTelemetryHeartbeat(c.env, {
       userId,
-      sessionId: body.sessionId,
-      visitorId: body.visitorId,
+      sessionId: typeof body.sessionId === 'string' ? sanitizeString(body.sessionId).slice(0, 80) : null,
+      visitorId: typeof body.visitorId === 'string' ? sanitizeString(body.visitorId).slice(0, 80) : null,
       isNewVisit: Boolean(body.isNewVisit),
       country,
       city,
@@ -126,10 +132,11 @@ app.post('/heartbeat', async (c) => {
       browser,
       os,
       durationSeconds: body.durationSeconds || 45,
-      memoryMb: body.memoryMb || 0,
-      errorCount: body.errorCount || 0,
-      longTaskCount: body.longTaskCount || 0,
-      currentView: body.currentView || 'dashboard'
+      memoryMb,
+      errorCount,
+      longTaskCount,
+      currentView: sanitizeString(String(body.currentView || 'dashboard')).slice(0, 80),
+      suppressAnomaly
     });
 
     return c.json({ ok: true, ...result });
@@ -144,6 +151,16 @@ const _errorDeduplication = new Map(); // hash -> timestamp
 
 function isErrorReportRateLimited(ip) {
   const now = Date.now();
+  if (_errorReportLimits.size > 300) {
+    for (const [k, v] of _errorReportLimits.entries()) {
+      if (now > v.resetAt) _errorReportLimits.delete(k);
+    }
+    while (_errorReportLimits.size > 500) {
+      const oldest = _errorReportLimits.keys().next().value;
+      if (!oldest) break;
+      _errorReportLimits.delete(oldest);
+    }
+  }
   let item = _errorReportLimits.get(ip);
   if (!item || now > item.resetAt) {
     item = { count: 1, resetAt: now + 10 * 60 * 1000 }; // 10 minutes window
@@ -162,10 +179,15 @@ function isDuplicateErrorReport(ip, errorKey) {
     return true; // Duplicate report within 5 minutes
   }
   _errorDeduplication.set(hash, now);
-  // Auto-prune old entries
+  // Auto-prune old entries and bound size
   if (_errorDeduplication.size > 200) {
     for (const [k, v] of _errorDeduplication.entries()) {
       if (now - v > 10 * 60 * 1000) _errorDeduplication.delete(k);
+    }
+    while (_errorDeduplication.size > 500) {
+      const oldest = _errorDeduplication.keys().next().value;
+      if (!oldest) break;
+      _errorDeduplication.delete(oldest);
     }
   }
   return false;
@@ -194,16 +216,23 @@ app.post('/report-error', async (c) => {
     // Anti-Spoofing: Unauthenticated clients cannot impersonate arbitrary registered users
     const authenticatedUserId = c.get('userId');
     const userId = authenticatedUserId || (body.userId === 'usr_demo' ? 'usr_demo' : 'anonymous');
+    const isDemoReport = Boolean(c.get('isDemo') || userId === 'usr_demo' || body.isDemo);
+
+    const errKey = `${userId}:${String(body.errorType || body.errorName || 'err').slice(0, 40)}:${String(body.errorMessage || body.message || '').slice(0, 80)}`;
+    if (isDuplicateErrorReport(ip, errKey)) {
+      return c.json({ ok: true, deduplicated: true, skipped: true, message: 'تم تسجيل هذا البلاغ مسبقاً خلال الدقائق الماضية.' });
+    }
 
     // Cloudflare Edge Geolocation detection
-    const country = c.req.header('cf-ipcountry') || c.req.raw?.cf?.country || body.country || 'AE';
-    const city = c.req.header('cf-ipcity') || c.req.raw?.cf?.city || body.city || (country === 'AE' ? 'Dubai' : 'Riyadh');
+    const country = sanitizeString(String(c.req.header('cf-ipcountry') || c.req.raw?.cf?.country || body.country || 'AE')).slice(0, 10).toUpperCase() || 'AE';
+    const city = sanitizeString(String(c.req.header('cf-ipcity') || c.req.raw?.cf?.city || body.city || (country === 'AE' ? 'Dubai' : 'Riyadh'))).slice(0, 80);
     const userAgent = c.req.header('user-agent') || '';
     const { deviceType, browser, os } = parseClientInfo(userAgent);
 
     const result = await recordErrorIncident(c.env, {
       ...body,
       userId,
+      isDemo: isDemoReport,
       country,
       city,
       ip,
@@ -237,6 +266,9 @@ app.patch('/incidents/:id/resolve', async (c) => {
   }
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
   const incidentId = c.req.param('id');
+  if (!/^[a-zA-Z0-9_-]{3,64}$/.test(incidentId)) {
+    return c.json({ error: 'معرف البلاغ غير صالح' }, 400);
+  }
   const userId = c.get('userId') || 'Admin';
   if (isDemo) {
     return c.json({
@@ -304,13 +336,14 @@ app.post('/test-email', async (c) => {
       recipient = cleanEmail;
     }
     const subject = '🔔 [تجربة البريد] اختبار نظام تنبيهات الأخطاء والحماية لمنصة DARC';
+    const safeRecipient = recipient.replace(/[&<>'"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch]));
     const html = `
       <div style="font-family:sans-serif;direction:rtl;text-align:right;padding:20px;background:#0f172a;color:#f8fafc;border-radius:10px;">
         <h2 style="color:#38bdf8;margin:0 0 10px;">✅ اختبار وصول التنبيهات البريدية بنجاح</h2>
         <p style="color:#94a3b8;font-size:14px;line-height:1.6;">تم التحقق من جاهزية خادم التنبيهات لإرسال تفاصيل أي أخطاء أو أعطال تواجه المهندسين والمستخدمين في منصة DARC Design Team.</p>
         <div style="background:#1e293b;padding:12px 16px;border-radius:6px;font-size:12px;margin:15px 0;">
           <strong>تاريخ الفحص:</strong> ${new Date().toLocaleString('ar-AE')}<br>
-          <strong>المستلم:</strong> ${recipient}
+          <strong>المستلم:</strong> ${safeRecipient}
         </div>
       </div>
     `;

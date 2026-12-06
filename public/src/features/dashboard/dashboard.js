@@ -7,8 +7,9 @@ export function metricCard(label, value, note, type, iconName, noteClass = '') {
 }
 
 export function projectProgress(project) {
+  const progress = Math.max(0, Math.min(100, Number(project?.progress) || 0));
   const fillClass = project.health === 'off_track' ? 'red' : project.health === 'at_risk' ? 'amber' : '';
-  return `<div class="progress-cell"><div class="progress-meta"><span>${t('weightedProgress')}</span><strong>${project.progress}%</strong></div><div class="progress-track"><div class="progress-fill ${fillClass}" style="width:${Math.min(100, project.progress)}%"></div></div></div>`;
+  return `<div class="progress-cell"><div class="progress-meta"><span>${t('weightedProgress')}</span><strong>${progress}%</strong></div><div class="progress-track"><div class="progress-fill ${fillClass}" style="width:${progress}%"></div></div></div>`;
 }
 
 export function projectRow(project) {

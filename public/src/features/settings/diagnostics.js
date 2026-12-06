@@ -267,7 +267,7 @@ export function renderDiagnosticsSection() {
                 title="${choose('انقر لعرض الحوادث الخاصة بهذا المستخدم فقط', 'Click to view only incidents for this user')}"
               >
                 <div style="display:flex;align-items:center;gap:10px;">
-                  <div style="width:34px;height:34px;border-radius:50%;background:${esc(u.avatarColor || '#0d6269')};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;flex-shrink:0;">
+                  <div style="width:34px;height:34px;border-radius:50%;background:${/^#[0-9a-f]{3,8}$/i.test(u.avatarColor || '') ? u.avatarColor : '#0d6269'};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;flex-shrink:0;">
                     ${esc((u.name || 'US').slice(0, 2))}
                   </div>
                   <div style="flex:1;min-width:0;">
@@ -316,7 +316,7 @@ export function renderDiagnosticsSection() {
 
         <div style="font-size:12px;color:var(--muted);">
           ${choose(`عرض ${incidents.length} حادث مسجل`, `Showing ${incidents.length} incidents`)}
-          ${selectedUserObj ? ` (${choose('للمستخدم:', 'for user:')} <strong>${selectedUserObj.name}</strong>)` : ''}
+          ${selectedUserObj ? ` (${choose('للمستخدم:', 'for user:')} <strong>${esc(selectedUserObj.name)}</strong>)` : ''}
         </div>
       </div>
 
@@ -379,7 +379,7 @@ export function renderDiagnosticsSection() {
                     <!-- User and Geo summary -->
                     <div style="display:flex;align-items:center;gap:12px;margin-top:6px;font-size:12px;color:var(--muted);flex-wrap:wrap;">
                       <span style="display:flex;align-items:center;gap:5px;">
-                        <span style="width:18px;height:18px;border-radius:50%;background:${esc(inc.avatarColor || '#0d6269')};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;">
+                        <span style="width:18px;height:18px;border-radius:50%;background:${/^#[0-9a-f]{3,8}$/i.test(inc.avatarColor || '') ? inc.avatarColor : '#0d6269'};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;">
                           ${esc(inc.userName?.slice(0, 2) || 'US')}
                         </span>
                         <strong style="color:var(--ink);">${esc(inc.userName)}</strong> (${esc(inc.userEmail)})
@@ -387,7 +387,7 @@ export function renderDiagnosticsSection() {
                       <span>·</span>
                       <span style="display:inline-flex;align-items:center;gap:4px;">${icon('pin', 12)} ${esc(inc.city)}, ${esc(inc.country)} (${esc(inc.ip)})</span>
                       <span>·</span>
-                      <span style="display:inline-flex;align-items:center;gap:4px;">${icon('clock', 12)} ${new Date(inc.timestamp).toLocaleString(state.lang === 'ar' ? 'ar-AE' : 'en-US')}</span>
+                      <span style="display:inline-flex;align-items:center;gap:4px;">${icon('clock', 12)} ${inc.timestamp && !isNaN(new Date(inc.timestamp).getTime()) ? new Date(inc.timestamp).toLocaleString(state.lang === 'ar' ? 'ar-AE' : 'en-US') : '—'}</span>
                     </div>
                   </div>
                 </div>
@@ -415,7 +415,7 @@ export function renderDiagnosticsSection() {
                 <div><span style="color:var(--muted);">${choose('المتصفح:', 'Browser:')}</span> <strong>${esc(inc.browser || 'Chrome')}</strong></div>
                 <div><span style="color:var(--muted);">${choose('نوع الجهاز:', 'Device:')}</span> <strong>${esc(inc.deviceType || 'Desktop')}</strong></div>
                 <div><span style="color:var(--muted);">${choose('أبعاد الشاشة:', 'Screen:')}</span> <strong>${esc(inc.screenResolution || '1920x1080')}</strong></div>
-                <div><span style="color:var(--muted);">${choose('ذاكرة الـ Heap:', 'Memory:')}</span> <strong style="color:${inc.memoryMb > 130 ? 'var(--red)' : 'var(--teal)'};">${esc(String(inc.memoryMb))} MB</strong></div>
+                <div><span style="color:var(--muted);">${choose('ذاكرة الـ Heap:', 'Memory:')}</span> <strong style="color:${(inc.memoryMb || 0) > 130 ? 'var(--red)' : 'var(--teal)'};">${esc(String(inc.memoryMb ?? 0))} MB</strong></div>
                 <div><span style="color:var(--muted);">${choose('المسار النشط:', 'Route:')}</span> <strong style="color:var(--teal);font-family:monospace;">${esc(inc.currentView || '#dashboard')}</strong></div>
               </div>
 

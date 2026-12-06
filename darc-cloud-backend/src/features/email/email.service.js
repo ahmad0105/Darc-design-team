@@ -5,15 +5,24 @@ function esc(val) {
   return String(val ?? '').replace(/[&<>'"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
 }
 
-export async function sendEmail(env, { to, subject, html, text }) {
+export async function sendEmail(env, { to, subject, html, text, isDemo = false }) {
   const apiKey = env?.RESEND_API_KEY;
   const from = env?.EMAIL_FROM || 'DARC Incident Response <alerts@darc-design.bond>';
-  const recipient = to || env?.ALERT_EMAIL || env?.ADMIN_EMAIL || 'admin@darc-design.bond';
+  const rawRecipient = to || env?.ALERT_EMAIL || env?.ADMIN_EMAIL || 'admin@darc-design.bond';
+  const sanitizeHeader = (v) => String(v ?? '').replace(/[\r\n]+/g, ' ').trim();
+  const recipient = Array.isArray(rawRecipient)
+    ? rawRecipient.map(sanitizeHeader).filter(Boolean)
+    : sanitizeHeader(rawRecipient);
+  const cleanSubject = sanitizeHeader(subject).slice(0, 300);
 
-  if (!apiKey) {
+  const isDemoRecipient = Array.isArray(recipient)
+    ? recipient.some(r => r.toLowerCase().endsWith('.demo'))
+    : String(recipient).toLowerCase().endsWith('.demo');
+
+  if (!apiKey || isDemo || isDemoRecipient) {
     console.log('[EmailService:SimulatedDispatch]', {
       recipient,
-      subject,
+      subject: cleanSubject,
       time: new Date().toISOString()
     });
     return {
@@ -21,10 +30,12 @@ export async function sendEmail(env, { to, subject, html, text }) {
       simulated: true,
       provider: 'sandbox_logger',
       recipient,
-      subject,
+      subject: cleanSubject,
       messageId: 'sim_' + Date.now().toString(36),
       deliveredAt: new Date().toISOString(),
-      note: 'Resend API key is not yet set in environment. Email formatted and validated in sandbox.'
+      note: isDemo || isDemoRecipient
+        ? 'Demo/sandbox recipient isolated from real email delivery.'
+        : 'Resend API key is not yet set in environment. Email formatted and validated in sandbox.'
     };
   }
 
@@ -38,10 +49,11 @@ export async function sendEmail(env, { to, subject, html, text }) {
       body: JSON.stringify({
         from,
         to: Array.isArray(recipient) ? recipient : [recipient],
-        subject,
+        subject: cleanSubject,
         html,
-        text: text || subject
-      })
+        text: text || cleanSubject
+      }),
+      signal: AbortSignal.timeout(10000)
     });
 
     const data = await res.json().catch(() => ({}));
@@ -197,10 +209,12 @@ export async function sendIncidentAlertEmail(env, incident) {
 </html>
   `;
 
+  const isDemoIncident = Boolean(incident?.isDemo || (incident?.userId && String(incident.userId).startsWith('usr_demo')));
   return sendEmail(env, {
     to: recipient,
     subject,
     html,
+    isDemo: isDemoIncident,
     text: `${subject}\n\nUser: ${incident.userName} (${incident.userEmail})\nError: ${incident.errorMessage}\nLocation: ${incident.city}, ${incident.country}\nView details at: https://panel.darc-design.bond/#settings?section=diagnostics`
   });
 }

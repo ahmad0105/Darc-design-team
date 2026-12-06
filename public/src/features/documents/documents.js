@@ -174,7 +174,7 @@ export function renderDocuments() {
           <span class="documents-filter-label">${icon('building', 13)} ${choose('المشروع:', 'Project:')}</span>
           <select data-action="doc-project-filter" class="filter-select select-compact documents-select" style="min-width:160px;">
             <option value="all" ${projectFilter === 'all' ? 'selected' : ''}>${choose('— جميع المشاريع —', '— All Projects —')}</option>
-            ${projects.map(p => `<option value="${esc(p.id)}" ${projectFilter === p.id ? 'selected' : ''}>${esc(p.code)} - ${esc(choose(p.nameAr, p.nameEn))}</option>`).join('')}
+            ${projects.filter(p => !p.deletedAt && !p.deleted_at).map(p => `<option value="${esc(p.id)}" ${projectFilter === p.id ? 'selected' : ''}>${esc(p.code)} - ${esc(choose(p.nameAr, p.nameEn))}</option>`).join('')}
           </select>
         </div>
 
@@ -314,7 +314,7 @@ function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin
 
               <!-- Hover Eye Overlay Button -->
               <div class="doc-card-hover-overlay" style="position:absolute;inset:0;background:rgba(8,14,18,0.45);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);opacity:0;transition:opacity 0.2s ease;display:flex;align-items:center;justify-content:center;z-index:4;">
-                <span class="btn btn-sm" style="background:#ffffff;color:var(--ink);font-weight:800;font-size:12px;padding:6px 14px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,0.25);display:inline-flex;align-items:center;gap:6px;">
+                <span class="btn btn-sm" style="background:#ffffff;color:#0f172a;font-weight:800;font-size:12px;padding:6px 14px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,0.25);display:inline-flex;align-items:center;gap:6px;">
                   ${icon('eye', 14)} <span>${choose('معاينة سريعة', 'Quick Preview')}</span>
                 </span>
               </div>
@@ -595,33 +595,33 @@ function renderEmptyDocumentsState() {
  * Modal for uploading new architectural drawings & deliverables
  */
 export function openUploadDrawingModal(preselectedProjectId = null) {
-  const projects = state.data?.projects || [];
+  const projects = (state.data?.projects || []).filter(p => !p.deletedAt && !p.deleted_at);
   const selectedProjId = preselectedProjectId || projects[0]?.id || '';
-  const filteredTasks = state.data?.tasks?.filter(t => t.projectId === selectedProjId && !t.deletedAt) || [];
+  const filteredTasks = state.data?.tasks?.filter(t => t.projectId === selectedProjId && !t.deletedAt && !t.deleted_at) || [];
 
   const formBody = `
     <form id="upload-drawing-form" style="padding:16px 20px 20px;display:grid;gap:16px;">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+      <div class="form-grid" style="gap:14px;">
         <div class="field">
           <label style="font-size:12px;font-weight:700;">${choose('المشروع المستهدف *', 'Target Project *')}</label>
-          <select id="drawing-upload-project" style="width:100%;min-height:44px;padding:8px 12px 8px 36px;font-size:13px;line-height:1.6;border:1px solid var(--line);border-radius:10px;background-color:var(--surface);color:var(--ink);box-sizing:border-box;" required>
+          <select id="drawing-upload-project" required>
             ${projects.map(p => `<option value="${esc(p.id)}" ${p.id === selectedProjId ? 'selected' : ''}>${esc(p.code)} - ${esc(choose(p.nameAr, p.nameEn))}</option>`).join('')}
           </select>
         </div>
 
         <div class="field">
           <label style="font-size:12px;font-weight:700;">${choose('المهمة الهندسية (اختياري)', 'Engineering Task (Optional)')}</label>
-          <select id="drawing-upload-task" style="width:100%;min-height:44px;padding:8px 12px 8px 36px;font-size:13px;line-height:1.6;border:1px solid var(--line);border-radius:10px;background-color:var(--surface);color:var(--ink);box-sizing:border-box;">
+          <select id="drawing-upload-task">
             <option value="">${choose('— مخطط عام لكامل المشروع —', '— General Project Drawing —')}</option>
             ${filteredTasks.map(t => `<option value="${esc(t.id)}">${esc(choose(t.titleAr, t.titleEn))}</option>`).join('')}
           </select>
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+      <div class="form-grid" style="gap:14px;">
         <div class="field">
           <label style="font-size:12px;font-weight:700;">${choose('التخصص الهندسي', 'Engineering Discipline')}</label>
-          <select id="drawing-upload-discipline" style="width:100%;min-height:44px;padding:8px 12px 8px 36px;font-size:13px;line-height:1.6;border:1px solid var(--line);border-radius:10px;background-color:var(--surface);color:var(--ink);box-sizing:border-box;">
+          <select id="drawing-upload-discipline">
             <option value="architectural">${choose('معماري (Architectural)', 'Architectural')}</option>
             <option value="structural">${choose('إنشائي (Structural)', 'Structural')}</option>
             <option value="mep">${choose('كهروميكانيكي (MEP)', 'MEP')}</option>
@@ -633,7 +633,7 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
 
         <div class="field">
           <label style="font-size:12px;font-weight:700;">${choose('الحالة الهندسية المبدئية', 'Initial Approval Status')}</label>
-          <select id="drawing-upload-status" style="width:100%;min-height:44px;padding:8px 12px 8px 36px;font-size:13px;line-height:1.6;border:1px solid var(--line);border-radius:10px;background-color:var(--surface);color:var(--ink);box-sizing:border-box;">
+          <select id="drawing-upload-status">
             <option value="draft">${choose('مسودة عمل (Draft)', 'Draft')}</option>
             <option value="review" selected>${choose('قيد المراجعة الفنية (Under Review)', 'Under Review')}</option>
             <option value="approved">${choose('معتمد للتنفيذ (Approved for Construction)', 'Approved for Construction')}</option>
@@ -757,6 +757,7 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
         if (!_selectedFiles.length) return;
 
         const projectId = projSelect.value;
+        if (!projectId) return;
         const taskId = taskSelect.value || null;
         const discipline = document.getElementById('drawing-upload-discipline')?.value || 'architectural';
         const status = document.getElementById('drawing-upload-status')?.value || 'draft';

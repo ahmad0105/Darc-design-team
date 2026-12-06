@@ -1,6 +1,6 @@
 import { state } from './state.js';
 import { generatePrefixedId, enqueueOfflineMutation, simulateOfflineMutation, clearOfflineBootstrap } from './offline.js';
-import { choose, hasSessionIndicator, setSessionIndicator } from './utils.js';
+import { choose, hasSessionIndicator, setSessionIndicator, docBlobManager } from './utils.js';
 import { showToast } from '../shared/ui.js';
 import { recordBreadcrumb } from './telemetry.js';
 
@@ -84,9 +84,9 @@ export async function api(path, options = {}) {
   if (!isAuth && !hasSession) {
     invalidateBootstrapEtag();
     if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('darc_token');
       localStorage.removeItem('darc_user_id');
     }
+    docBlobManager.clear();
     clearOfflineBootstrap();
     state.data = null;
     state.view = 'login';
@@ -106,14 +106,12 @@ export async function api(path, options = {}) {
     throw unauthErr;
   }
 
-  const token = (hasSession && typeof localStorage !== 'undefined') ? localStorage.getItem('darc_token') : null;
   const isSilent = Boolean(options.silent || (options.headers && options.headers['X-Silent']));
   const hasOfflineData = (typeof localStorage !== 'undefined') && Boolean(localStorage.getItem('darc_offline_bootstrap'));
   const shouldSendEtag = Boolean(_lastBootstrapEtag) && (isSilent || Boolean(state.data) || hasOfflineData);
   const clientMutationId = isMutation ? (`mut_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`) : null;
 
   const headers = {
-    ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
     ...(options.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
     ...(clientMutationId ? { 'X-Mutation-ID': clientMutationId } : {}),
     ...(path === '/api/bootstrap' && shouldSendEtag ? { 'If-None-Match': _lastBootstrapEtag } : {}),
@@ -121,15 +119,15 @@ export async function api(path, options = {}) {
     ...(options.headers || {})
   };
 
+  const fetchOptions = { ...options, headers, credentials: 'include' };
   if (path === '/api/bootstrap' && !shouldSendEtag) {
-    options.cache = 'no-cache';
+    fetchOptions.cache = 'no-cache';
   }
 
-  options.credentials = 'include';
   const reqStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
   let response;
   try {
-    response = await fetch(API_BASE + path, { ...options, headers });
+    response = await fetch(API_BASE + path, fetchOptions);
     const latency = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - reqStart);
     if (!path.startsWith('/api/telemetry')) {
       recordBreadcrumb('http.request', `${options.method || 'GET'} ${path} (${response.status} - ${latency}ms)`);
@@ -176,9 +174,9 @@ export async function api(path, options = {}) {
       }
       if (path !== '/api/auth/login') {
         if (typeof localStorage !== 'undefined') {
-          localStorage.removeItem('darc_token');
           localStorage.removeItem('darc_user_id');
         }
+        docBlobManager.clear();
         try { clearOfflineBootstrap(); } catch (e) {}
         state.data = null;
         state.view = 'login';

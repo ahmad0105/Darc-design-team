@@ -57,8 +57,8 @@ function resolveInitialRoute() {
   if (typeof window === 'undefined') return defaultRoute;
   try {
     const rawHash = window.location.hash.replace(/^#/, '');
-    if (rawHash && !['login', 'forgot'].includes(rawHash)) {
-      const [viewPart, queryPart] = rawHash.split('?');
+    const [viewPart, queryPart] = rawHash.split('?');
+    if (rawHash && !['login', 'forgot', 'activate', 'reset', 'reset-password'].includes(viewPart)) {
       const validViews = ['dashboard', 'projects', 'tasks', 'documents', 'templates', 'team', 'reports', 'settings', 'project-detail'];
       if (validViews.includes(viewPart)) {
         let activeProjectId = null;
@@ -71,7 +71,7 @@ function resolveInitialRoute() {
           const rawTab = q.get('tab');
           if (rawTab && ['overview', 'tasks', 'drawings', 'documents', 'timeline', 'activity'].includes(rawTab)) projectTab = rawTab;
           const rawSection = q.get('section');
-          if (rawSection && ['profile', 'company', 'roles', 'accounts', 'whatsapp', 'security', 'audit', 'trash', 'analytics', 'diagnostics', 'vault', 'preferences'].includes(rawSection)) settingsSection = rawSection;
+          if (rawSection && ['profile', 'company', 'roles', 'accounts', 'whatsapp', 'security', 'notifications', 'audit', 'trash', 'analytics', 'diagnostics', 'vault', 'preferences'].includes(rawSection)) settingsSection = rawSection;
         }
         return { view: viewPart, activeProjectId, projectTab, settingsSection };
       }

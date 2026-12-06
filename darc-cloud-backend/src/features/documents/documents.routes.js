@@ -9,10 +9,11 @@ import {
 } from '../../core/gdrive.js';
 import { hasPermission, isProjectVisible } from '../../utils/permissions.js';
 import { toCamelCase } from '../../utils/transformers.js';
-import { generateSecureId } from '../../core/security.js';
-import { invalidateBootstrapCache } from '../../core/cache.js';
+import { generateSecureId, validateSafeExternalUrl } from '../../core/security.js';
+import { invalidateBootstrapCache, getCachedRoles } from '../../core/cache.js';
 import { inspectFileBuffer } from '../../core/antivirus.js';
-import { addDemoDocument } from '../demo/demo.service.js';
+import { addDemoDocument, updateDemoDocument, deleteDemoDocument } from '../demo/demo.service.js';
+import { sanitizeString } from '../../core/validator.js';
 import { uploadRateLimiter } from '../../core/rate-limit.js';
 import { createNotification, createBatchNotifications } from '../notifications/notifications.service.js';
 
@@ -32,8 +33,8 @@ export function isDangerousFile(filename, mimeType = '') {
   // 1. Block Unicode BiDi / RTLO override attacks & control characters
   if (/[\u202A-\u202E\u2066-\u2069\x00-\x1f\x7f-\x9f]/.test(trimmed)) return true;
 
-  // 2. Block Directory Traversal & separators
-  if (trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\')) return true;
+  // 2. Block Directory Traversal, encoded separators & null bytes
+  if (trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\') || /%2e%2e|%2f|%5c|%00/i.test(trimmed)) return true;
 
   // 3. Block Hidden system files (.env, .htaccess, .git, etc.)
   if (trimmed.startsWith('.')) return true;
@@ -50,11 +51,14 @@ export function isDangerousFile(filename, mimeType = '') {
   const lowMime = (mimeType || '').toLowerCase();
   if (
     lowMime.includes('javascript') ||
+    lowMime.includes('ecmascript') ||
+    lowMime.includes('vbscript') ||
     lowMime.includes('html') ||
     lowMime.includes('svg+xml') ||
     lowMime.includes('x-msdownload') ||
     lowMime.includes('x-sh') ||
     lowMime.includes('x-php') ||
+    lowMime.includes('x-httpd-php') ||
     lowMime.includes('x-executable') ||
     lowMime.includes('application/x-bat') ||
     lowMime.includes('application/x-msdos-program')
@@ -70,26 +74,31 @@ export function isDangerousFile(filename, mimeType = '') {
 async function canUserUpload(supabase, userId, roleId, projectId = null) {
   if (roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad') return true;
   if (projectId) {
+    const visible = await isProjectVisible(supabase, userId, roleId, projectId);
+    if (!visible) return false;
     return (
       (await hasPermission(supabase, userId, roleId, 'edit_tasks', projectId)) ||
       (await hasPermission(supabase, userId, roleId, 'upload_documents', projectId))
     );
   }
-  return roleId === 'team_lead' || roleId === 'member';
+  return roleId === 'team_lead' || roleId === 'discipline_lead' || roleId === 'team_member' || roleId === 'member' || (await hasPermission(supabase, userId, roleId, 'upload_documents'));
 }
 
 /**
  * Checks if a user is authorized to approve engineering drawings
  */
 async function canUserApprove(supabase, userId, roleId, projectId = null) {
-  if (roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad' || roleId === 'team_lead') return true;
+  if (roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad') return true;
   if (projectId) {
+    const visible = await isProjectVisible(supabase, userId, roleId, projectId);
+    if (!visible) return false;
+    if (roleId === 'team_lead') return true;
     return (
       (await hasPermission(supabase, userId, roleId, 'manage_tasks', projectId)) ||
       (await hasPermission(supabase, userId, roleId, 'approve_tasks', projectId))
     );
   }
-  return false;
+  return roleId === 'team_lead';
 }
 
 /**
@@ -109,6 +118,7 @@ async function autoSupersedePriorVersions(supabase, projectId, docId, filename) 
       .update({ status: 'superseded', superseded_by: docId, updated_at: new Date().toISOString() })
       .eq('project_id', projectId)
       .eq('status', 'approved')
+      .is('deleted_at', null)
       .neq('id', docId)
       .ilike('original_name', `${safePrefix}%`);
   } catch (err) {
@@ -213,7 +223,7 @@ app.use('*', async (c, next) => {
   await next();
 });
 
-// GET /api/documents -> List documents
+// GET /api/documents -> List documents visible to user
 app.get('/', async (c) => {
   const isDemo = c.get('isDemo');
   if (isDemo) {
@@ -221,9 +231,44 @@ app.get('/', async (c) => {
     const demoData = getDemoPayload();
     return c.json({ documents: demoData.documents });
   }
+  const userId = c.get('userId');
+  const roleId = c.get('roleId');
   const supabase = c.get('supabase');
-  const { data: docs } = await supabase.from('documents').select('*').is('deleted_at', null);
-  return c.json({ documents: docs || [] });
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
+
+  const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
+  let canViewAll = isGlobalAdmin;
+  if (!canViewAll && roleId) {
+    const roles = await getCachedRoles(supabase);
+    const userRole = (roles || []).find(r => r.id === roleId);
+    canViewAll = Boolean(userRole?.id === 'portfolio_manager' || userRole?.permissions?.includes('*') || userRole?.permissions?.includes('view_all_projects'));
+  }
+
+  let visibleSet = null;
+  if (!canViewAll) {
+    const [memberRes, managedRes] = await Promise.all([
+      supabase.from('project_members').select('project_id').eq('user_id', userId),
+      supabase.from('projects').select('id').eq('manager_id', userId).is('deleted_at', null)
+    ]);
+    visibleSet = new Set([
+      ...(memberRes.data || []).map(m => m.project_id),
+      ...(managedRes.data || []).map(p => p.id)
+    ].filter(Boolean));
+  }
+
+  const { data: docs, error } = await supabase.from('documents').select('*').is('deleted_at', null);
+  if (error) throw error;
+
+  const safeDocs = (docs || []).filter(d => {
+    if (String(d.id || '').startsWith('doc_demo_') || String(d.project_id || '').startsWith('prj_demo_') || String(d.uploader_id || '').startsWith('usr_demo')) {
+      return false;
+    }
+    if (canViewAll) return true;
+    if (d.project_id) return visibleSet.has(d.project_id);
+    return d.uploader_id === userId;
+  });
+
+  return c.json({ documents: toCamelCase(safeDocs) });
 });
 
 // GET /api/documents/:id -> Redirect to view
@@ -236,7 +281,8 @@ app.get('/:id', async (c) => {
   if (isDemo) {
     const { getDemoPayload } = await import('../demo/demo.service.js');
     const demoData = getDemoPayload();
-    const d = demoData.documents.find(x => x.id === docId) || demoData.documents.find(x => x.originalName === docId) || demoData.documents[0];
+    const d = (demoData.documents || []).find(x => x.id === docId) || (demoData.documents || []).find(x => x.originalName === docId);
+    if (!d) return c.json({ error: 'المستند غير موجود' }, 404);
     const isDownload = c.req.query('download') === '1' || c.req.query('export') === 'download';
     const isStream = c.req.query('stream') === '1';
     if (isDownload || isStream) {
@@ -248,10 +294,16 @@ app.get('/:id', async (c) => {
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
-  const { data: doc } = await supabase.from('documents').select('*').eq('id', docId).is('deleted_at', null).single();
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
+
+  const { data: doc } = await supabase.from('documents').select('*').eq('id', docId).is('deleted_at', null).maybeSingle();
   if (!doc) return c.json({ error: 'المستند غير موجود' }, 404);
 
-  if (doc.project_id && !(await isProjectVisible(supabase, userId, roleId, doc.project_id))) {
+  if (doc.project_id) {
+    if (!(await isProjectVisible(supabase, userId, roleId, doc.project_id))) {
+      return c.json({ error: 'غير مصرح لك بعرض هذا المستند' }, 403);
+    }
+  } else if (doc.uploader_id !== userId && roleId !== 'admin' && userId !== 'usr_ahmad') {
     return c.json({ error: 'غير مصرح لك بعرض هذا المستند' }, 403);
   }
   
@@ -268,7 +320,7 @@ app.get('/:id', async (c) => {
     }
   }
   
-  if (doc.disk_filename && doc.disk_filename.startsWith('http')) {
+  if ((isDownload || isStream) && doc.disk_filename && doc.disk_filename.startsWith('http')) {
     try {
       const u = new URL(doc.disk_filename);
       const isGoogle = u.hostname === 'google.com' || u.hostname.endsWith('.google.com') ||
@@ -284,15 +336,16 @@ app.get('/:id', async (c) => {
           }
         }
         return c.redirect(doc.disk_filename, 302);
-      } else if (isDownload || isStream) {
-        // Open Redirect & SSRF Guard (CWE-601): Only allow safe public HTTP/HTTPS URLs
-        if (['https:', 'http:'].includes(u.protocol) && !u.hostname.includes('localhost') && !u.hostname.includes('127.0.0.1') && !u.hostname.endsWith('.internal')) {
+      } else {
+        // Open Redirect & SSRF Guard (CWE-601): Strictly allow safe public HTTP/HTTPS URLs
+        const urlCheck = validateSafeExternalUrl(doc.disk_filename);
+        if (urlCheck.ok) {
           return c.redirect(doc.disk_filename, 302);
         }
       }
     } catch (e) {}
   }
-  return c.json({ ok: true, document: doc });
+  return c.json({ ok: true, document: toCamelCase(doc) });
 });
 
 // POST /api/documents/session -> Create Direct Resumable Upload Session for Google Drive
@@ -376,7 +429,20 @@ app.post('/finalize', async (c) => {
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
 
+  if (projectId && !/^[a-zA-Z0-9_-]{4,50}$/.test(projectId)) {
+    return c.json({ error: 'معرف المشروع غير صالح' }, 400);
+  }
+  if (taskId && !/^[a-zA-Z0-9_-]{4,50}$/.test(taskId)) {
+    return c.json({ error: 'معرف المهمة غير صالح' }, 400);
+  }
+  if (isDangerousFile(compiledName, mimeType)) {
+    return c.json({ error: 'صيغة الملف غير مسموح برفعها لأسباب أمنية.' }, 400);
+  }
+
   if (isDemo) {
+    if (size && Number(size) > 10 * 1024 * 1024) {
+      return c.json({ error: 'حجم الملف يتجاوز الحد الأقصى المسموح به (10MB في بيئة العرض).' }, 413);
+    }
     const demoDoc = addDemoDocument({
       projectId,
       taskId,
@@ -391,23 +457,21 @@ app.post('/finalize', async (c) => {
     });
   }
 
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
+
   if (!driveFileId || typeof driveFileId !== 'string' || !/^[a-zA-Z0-9_-]{10,128}$/.test(driveFileId)) {
     return c.json({ error: 'معرف ملف Google Drive غير صالح' }, 400);
-  }
-
-  if (projectId && !/^[a-zA-Z0-9_-]{4,50}$/.test(projectId)) {
-    return c.json({ error: 'معرف المشروع غير صالح' }, 400);
-  }
-  if (taskId && !/^[a-zA-Z0-9_-]{4,50}$/.test(taskId)) {
-    return c.json({ error: 'معرف المهمة غير صالح' }, 400);
   }
 
   if (!(await canUserUpload(supabase, userId, roleId, projectId))) {
     return c.json({ error: 'غير مصرح لك برفع مستندات لهذا المشروع' }, 403);
   }
 
-  if (isDangerousFile(compiledName, mimeType)) {
-    return c.json({ error: 'صيغة الملف غير مسموح برفعها لأسباب أمنية.' }, 400);
+  if (taskId) {
+    const { data: taskRow } = await supabase.from('tasks').select('id, project_id').eq('id', taskId).is('deleted_at', null).maybeSingle();
+    if (!taskRow || (projectId && taskRow.project_id !== projectId)) {
+      return c.json({ error: 'المهمة المحددة غير صالحة أو لا تنتمي لهذا المشروع' }, 400);
+    }
   }
 
   try {
@@ -422,13 +486,14 @@ app.post('/finalize', async (c) => {
     const driveResult = await finalizeGoogleDrivePermissions(c.env, driveFileId);
     const docId = generateSecureId('doc_');
     const verifiedSize = driveResult.size || size || 0;
+    const cleanName = sanitizeString(String(compiledName || 'document')).slice(0, 255);
 
     const docData = {
       id: docId,
       project_id: projectId || null,
       task_id: taskId || null,
       uploader_id: userId,
-      original_name: compiledName || 'document',
+      original_name: cleanName,
       disk_filename: driveResult.webViewLink,
       mime_type: mimeType || 'application/octet-stream',
       size: verifiedSize,
@@ -441,13 +506,16 @@ app.post('/finalize', async (c) => {
     if (finalStatus === 'approved' && projectId) {
       await autoSupersedePriorVersions(supabase, projectId, docId, docData.original_name);
     } else if (finalStatus === 'review' && projectId) {
-      notifyReviewersOfDocument(supabase, {
+      const notifTask = notifyReviewersOfDocument(supabase, {
         docId,
         docName: docData.original_name,
         projectId,
         taskId,
         uploaderId: userId
       }).catch(() => {});
+      if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
+        c.executionCtx.waitUntil(notifTask);
+      }
     }
 
     supabase.from('audit_logs').insert([{
@@ -498,14 +566,65 @@ app.put('/chunk', async (c) => {
   // Security check: Prevent Server-Side Request Forgery (SSRF - CWE-918)
   try {
     const parsed = new URL(sessionUrl);
-    if (parsed.protocol !== 'https:' || parsed.hostname !== 'www.googleapis.com' || !parsed.pathname.startsWith('/upload/drive/')) {
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname !== 'www.googleapis.com' ||
+      !parsed.pathname.startsWith('/upload/drive/') ||
+      parsed.username ||
+      parsed.password ||
+      parsed.port
+    ) {
       return c.json({ error: 'Invalid session URL' }, 403);
     }
   } catch {
     return c.json({ error: 'Invalid session URL' }, 400);
   }
 
+  // Parse and authorize metadata BEFORE accepting or forwarding chunk bytes
+  const rawMeta = c.req.header('x-doc-meta') || '{}';
+  let docMeta = {};
+  try {
+    let decoded = rawMeta;
+    try {
+      if (rawMeta.includes('%')) decoded = decodeURIComponent(rawMeta);
+    } catch (_) {}
+    docMeta = JSON.parse(decoded);
+  } catch (parseErr) {
+    try { docMeta = JSON.parse(rawMeta); } catch (_) { docMeta = {}; }
+  }
+  if (!docMeta || typeof docMeta !== 'object' || Array.isArray(docMeta)) {
+    docMeta = {};
+  }
+  delete docMeta.__proto__;
+  delete docMeta.constructor;
+  delete docMeta.prototype;
+
+  const userId = c.get('userId');
+  const roleId = c.get('roleId');
+  const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
+
+  const projectId = (typeof docMeta.projectId === 'string' && /^[a-zA-Z0-9_-]{4,50}$/.test(docMeta.projectId)) ? docMeta.projectId : null;
+  if (docMeta.projectId && !projectId) {
+    return c.json({ error: 'معرف المشروع غير صالح' }, 400);
+  }
+  if (!(await canUserUpload(supabase, userId, roleId, projectId))) {
+    return c.json({ error: 'غير مصرح لك برفع مستندات لهذا المشروع' }, 403);
+  }
+  if (docMeta.compiledName && isDangerousFile(docMeta.compiledName, docMeta.mimeType)) {
+    return c.json({ error: 'صيغة الملف غير مسموح برفعها لأسباب أمنية.' }, 400);
+  }
+
+  const MAX_CHUNK_BYTES = 32 * 1024 * 1024;
+  const contentLen = parseInt(c.req.header('content-length') || '0', 10);
+  if (contentLen > MAX_CHUNK_BYTES) {
+    return c.json({ error: 'حجم الجزء يتجاوز الحد الأقصى المسموح به (32MB).' }, 413);
+  }
+
   const chunk = await c.req.arrayBuffer();
+  if (chunk.byteLength > MAX_CHUNK_BYTES) {
+    return c.json({ error: 'حجم الجزء يتجاوز الحد الأقصى المسموح به (32MB).' }, 413);
+  }
 
   const avScan = inspectFileBuffer(chunk);
   if (avScan.isMalware) {
@@ -534,35 +653,7 @@ app.put('/chunk', async (c) => {
     
     // Now finalize permissions and save to Supabase
     try {
-      const rawMeta = c.req.header('x-doc-meta') || '{}';
-      let docMeta = {};
-      try {
-        let decoded = rawMeta;
-        try {
-          if (rawMeta.includes('%')) decoded = decodeURIComponent(rawMeta);
-        } catch (_) {}
-        docMeta = JSON.parse(decoded);
-      } catch (parseErr) {
-        try { docMeta = JSON.parse(rawMeta); } catch (_) { docMeta = {}; }
-      }
-
-      if (!docMeta || typeof docMeta !== 'object' || Array.isArray(docMeta)) {
-        docMeta = {};
-      }
-      delete docMeta.__proto__;
-      delete docMeta.constructor;
-      delete docMeta.prototype;
-
-      const userId = c.get('userId');
-      const roleId = c.get('roleId');
-      const supabase = c.get('supabase');
-      const projectId = docMeta.projectId || null;
-
-      if (!(await canUserUpload(supabase, userId, roleId, projectId))) {
-        return c.json({ error: 'غير مصرح لك برفع مستندات لهذا المشروع' }, 403);
-      }
-
-      const fileName = docMeta.compiledName || driveData.name || 'document';
+      const fileName = sanitizeString(String(docMeta.compiledName || driveData.name || 'document')).slice(0, 255);
       if (isDangerousFile(fileName, docMeta.mimeType)) {
         return c.json({ error: 'صيغة الملف غير مسموح برفعها لأسباب أمنية.' }, 400);
       }
@@ -582,7 +673,7 @@ app.put('/chunk', async (c) => {
       const docData = {
         id: docId,
         project_id: projectId,
-        task_id: docMeta.taskId || null,
+        task_id: (typeof docMeta.taskId === 'string' && /^[a-zA-Z0-9_-]{4,50}$/.test(docMeta.taskId)) ? docMeta.taskId : null,
         uploader_id: userId,
         original_name: fileName,
         disk_filename: driveResult.webViewLink,
@@ -597,13 +688,16 @@ app.put('/chunk', async (c) => {
       if (finalStatus === 'approved' && projectId) {
         await autoSupersedePriorVersions(supabase, projectId, docId, fileName);
       } else if (finalStatus === 'review' && projectId) {
-        notifyReviewersOfDocument(supabase, {
+        const notifTask = notifyReviewersOfDocument(supabase, {
           docId,
           docName: docData.original_name,
           projectId,
-          taskId: docMeta.taskId || null,
+          taskId: docData.task_id,
           uploaderId: userId
         }).catch(() => {});
+        if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
+          c.executionCtx.waitUntil(notifTask);
+        }
       }
 
       supabase.from('audit_logs').insert([{
@@ -757,38 +851,47 @@ app.patch('/:id', async (c) => {
   }
   const body = await c.req.json().catch(() => ({}));
 
+  if (body.originalName !== undefined) {
+    if (typeof body.originalName !== 'string' || !body.originalName.trim() || body.originalName.length > 255) {
+      return c.json({ error: 'اسم المستند غير صالح' }, 400);
+    }
+    if (isDangerousFile(body.originalName.trim())) {
+      return c.json({ error: 'صيغة الملف غير مسموح برفعها أو تسميتها لأسباب أمنية.' }, 400);
+    }
+  }
+  const VALID_STATUSES = ['draft', 'review', 'approved', 'superseded'];
+  if (body.status !== undefined && !VALID_STATUSES.includes(body.status)) {
+    return c.json({ error: 'حالة المستند غير صالحة' }, 400);
+  }
+
   if (c.get('isDemo')) {
-    return c.json({ ok: true, isDemo: true, document: { id: docId, ...body } });
+    const updated = updateDemoDocument(docId, {
+      ...(body.originalName !== undefined ? { originalName: sanitizeString(body.originalName).slice(0, 255) } : {}),
+      ...(body.status !== undefined ? { status: body.status } : {})
+    });
+    if (!updated) return c.json({ error: 'المستند غير موجود' }, 404);
+    return c.json({ ok: true, isDemo: true, document: updated });
   }
 
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const userId = c.get('userId');
   const roleId = c.get('roleId');
 
-  const { data: doc } = await supabase.from('documents').select('project_id, task_id, uploader_id, original_name, status').eq('id', docId).single();
+  const { data: doc } = await supabase.from('documents').select('project_id, task_id, uploader_id, original_name, status').eq('id', docId).is('deleted_at', null).maybeSingle();
   if (!doc) return c.json({ error: 'المستند غير موجود' }, 404);
-  
-  if (doc.uploader_id !== userId && !(await hasPermission(supabase, userId, roleId, 'edit_tasks', doc.project_id))) {
+
+  const isVisible = doc.project_id ? await isProjectVisible(supabase, userId, roleId, doc.project_id) : (doc.uploader_id === userId || roleId === 'admin' || userId === 'usr_ahmad');
+  if (!isVisible || (doc.uploader_id !== userId && !(await hasPermission(supabase, userId, roleId, 'edit_tasks', doc.project_id)))) {
     return c.json({ error: 'غير مصرح لك بتعديل هذا الملف' }, 403);
   }
   
   const updates = {};
   if (body.originalName !== undefined) {
-    if (typeof body.originalName !== 'string' || !body.originalName.trim() || body.originalName.length > 255) {
-      return c.json({ error: 'اسم المستند غير صالح' }, 400);
-    }
-    const cleanName = body.originalName.trim();
-    if (isDangerousFile(cleanName)) {
-      return c.json({ error: 'صيغة الملف غير مسموح برفعها أو تسميتها لأسباب أمنية.' }, 400);
-    }
-    updates.original_name = cleanName;
+    updates.original_name = sanitizeString(body.originalName).slice(0, 255);
   }
 
-  const VALID_STATUSES = ['draft', 'review', 'approved', 'superseded'];
   if (body.status !== undefined) {
-    if (!VALID_STATUSES.includes(body.status)) {
-      return c.json({ error: 'حالة المستند غير صالحة' }, 400);
-    }
     if (body.status === 'approved') {
       const authorized = await canUserApprove(supabase, userId, roleId, doc.project_id);
       if (!authorized) {
@@ -799,8 +902,9 @@ app.patch('/:id', async (c) => {
   }
   updates.updated_at = new Date().toISOString();
   
-  const { data, error } = await supabase.from('documents').update(updates).eq('id', docId).select().single();
+  const { data, error } = await supabase.from('documents').update(updates).eq('id', docId).is('deleted_at', null).select().maybeSingle();
   if (error) throw error;
+  if (!data) return c.json({ error: 'المستند غير موجود' }, 404);
 
   if (body.status === 'approved' && doc.project_id) {
     await autoSupersedePriorVersions(supabase, doc.project_id, docId, updates.original_name || doc.original_name);
@@ -857,20 +961,26 @@ app.delete('/:id', async (c) => {
   }
 
   if (c.get('isDemo')) {
+    const deleted = deleteDemoDocument(docId);
+    if (!deleted) return c.json({ error: 'المستند غير موجود أو محذوف مسبقاً' }, 404);
     return c.json({ ok: true, isDemo: true, message: 'تم نقل المستند إلى سلة المهملات بنجاح.' });
   }
 
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   
-  const { data: doc } = await supabase.from('documents').select('*').eq('id', docId).is('deleted_at', null).single();
+  const { data: doc } = await supabase.from('documents').select('*').eq('id', docId).is('deleted_at', null).maybeSingle();
   if (!doc) return c.json({ error: 'المستند غير موجود أو محذوف مسبقاً' }, 404);
 
-  const canDelete = (roleId === 'admin') ||
-    (doc.uploader_id === userId) ||
-    (await hasPermission(supabase, userId, roleId, 'delete_documents', doc.project_id)) ||
-    (await hasPermission(supabase, userId, roleId, 'edit_tasks', doc.project_id));
+  const isVisible = doc.project_id ? await isProjectVisible(supabase, userId, roleId, doc.project_id) : (doc.uploader_id === userId || roleId === 'admin' || userId === 'usr_ahmad');
+  const canDelete = (roleId === 'admin' || userId === 'usr_ahmad') ||
+    (isVisible && (
+      (doc.uploader_id === userId) ||
+      (await hasPermission(supabase, userId, roleId, 'delete_documents', doc.project_id)) ||
+      (await hasPermission(supabase, userId, roleId, 'edit_tasks', doc.project_id))
+    ));
 
   if (!canDelete) {
     return c.json({ error: 'غير مصرح لك بحذف هذا الملف' }, 403);

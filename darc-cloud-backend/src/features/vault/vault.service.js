@@ -120,7 +120,8 @@ export async function fetchVaultBackups(env, force = false) {
   }
 
   const accessToken = await getGoogleDriveAccessToken(env);
-  const query = `'${folderId}' in parents and trashed = false`;
+  const safeFolderId = folderId.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const query = `'${safeFolderId}' in parents and trashed = false`;
   const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&orderBy=createdTime desc&pageSize=100&fields=files(id,name,size,createdTime,webContentLink)`;
 
   const res = await fetch(url, {
@@ -135,9 +136,9 @@ export async function fetchVaultBackups(env, force = false) {
   const data = await res.json();
   const allFiles = data.files || [];
 
-  const encFiles = allFiles.filter(f => f.name.endsWith('.sql.gz.enc'));
+  const encFiles = allFiles.filter(f => f?.name && f.name.endsWith('.sql.gz.enc'));
   const shaFilesMap = new Map();
-  allFiles.filter(f => f.name.endsWith('.sha256')).forEach(f => {
+  allFiles.filter(f => f?.name && f.name.endsWith('.sha256')).forEach(f => {
     shaFilesMap.set(f.name, f.id);
   });
 

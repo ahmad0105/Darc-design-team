@@ -3,6 +3,8 @@ import { getDB } from '../../core/db.js';
 import { getDemoPayload } from '../demo/demo.service.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { getCachedUsers } from '../../core/cache.js';
+import { hasPermission } from '../../utils/permissions.js';
+import { logAudit } from '../../core/audit.js';
 
 const auditApp = new Hono();
 
@@ -11,7 +13,7 @@ function escapeCSV(val) {
   if (val === null || val === undefined) return '""';
   let str = typeof val === 'object' ? JSON.stringify(val) : String(val);
   const trimmed = str.trimStart();
-  if (/^[=+@\-]/.test(trimmed) || /^[\t\r]/.test(str)) {
+  if (/^[=+@\-]/.test(trimmed) || /^[\t\r\n]/.test(str)) {
     str = `'${str}`;
   }
   return `"${str.replace(/"/g, '""')}"`;
@@ -23,11 +25,13 @@ auditApp.get('/', async (c) => {
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const isAhmad = userId === 'usr_ahmad';
-  const isAdmin = roleId === 'admin' || isAhmad;
+  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || isAhmad;
 
   const url = new URL(c.req.url);
-  const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') || '50', 10), 1), 2000);
-  const offset = Math.max(parseInt(url.searchParams.get('offset') || '0', 10), 0);
+  const rawLimit = parseInt(url.searchParams.get('limit') || '50', 10);
+  const rawOffset = parseInt(url.searchParams.get('offset') || '0', 10);
+  const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? rawLimit : 50, 1), 2000);
+  const offset = Math.max(Number.isFinite(rawOffset) ? rawOffset : 0, 0);
   const search = (url.searchParams.get('search') || '').trim().toLowerCase();
   const filterAction = url.searchParams.get('action');
   const filterEntityType = url.searchParams.get('entityType');
@@ -92,13 +96,19 @@ auditApp.get('/', async (c) => {
   }
 
   const supabase = getDB(c.env);
+  if (!supabase) {
+    return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+  }
+
+  // Stealth Super Admin: never expose usr_ahmad existence via filtered total counts
+  if (!isAhmad && filterUserId === 'usr_ahmad') {
+    return c.json({ ok: true, logs: [], total: 0, limit, offset });
+  }
 
   // Check permissions: Non-admins without view_audit_logs permission only see their own logs
   let effectiveUserId = null;
   if (!isAdmin) {
-    const { data: userRole } = await supabase.from('users').select('roles(permissions)').eq('id', userId).single();
-    const permissions = userRole?.roles?.permissions || [];
-    const hasAuditPerm = permissions.includes('*') || permissions.includes('view_audit_logs');
+    const hasAuditPerm = await hasPermission(supabase, userId, roleId, 'view_audit_logs');
     if (!hasAuditPerm) {
       effectiveUserId = userId;
     }
@@ -180,17 +190,19 @@ auditApp.get('/export', async (c) => {
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const isAhmad = userId === 'usr_ahmad';
-  const isAdmin = roleId === 'admin' || isAhmad;
+  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || isAhmad;
   const url = new URL(c.req.url);
   const calendarPref = url.searchParams.get('calendar') || 'gregorian';
 
   let effectiveUserId = null;
+  const supabase = isDemo ? null : getDB(c.env);
+  if (!isDemo && !supabase) {
+    return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+  }
+
   if (!isAdmin && !isDemo) {
-    const supabase = getDB(c.env);
-    const { data: userRole } = await supabase.from('users').select('roles(permissions)').eq('id', userId).single();
-    const permissions = userRole?.roles?.permissions || [];
-    const hasAuditPerm = permissions.includes('*') || permissions.includes('view_audit_logs');
-    const hasExportPerm = permissions.includes('export_reports');
+    const hasAuditPerm = await hasPermission(supabase, userId, roleId, 'view_audit_logs');
+    const hasExportPerm = await hasPermission(supabase, userId, roleId, 'export_reports');
     if (!hasAuditPerm && !hasExportPerm) {
       return c.json({ error: 'غير مصرح لك بتصدير سجل الرقابة' }, 403);
     }
@@ -216,10 +228,9 @@ auditApp.get('/export', async (c) => {
       };
     });
   } else {
-    const supabase = getDB(c.env);
-    const { data: dbUsers } = await supabase.from('users').select('id, name, name_ar, name_en, role_id');
+    const dbUsers = await getCachedUsers(supabase);
     const userMap = new Map((dbUsers || []).map(u => [u.id, {
-      name: u.name || u.name_ar,
+      name: u.name,
       nameEn: u.name_en || u.name,
       roleId: u.role_id
     }]));
@@ -261,7 +272,8 @@ auditApp.get('/export', async (c) => {
     const userName = log.user ? `${log.user.name || ''} (${log.user.nameEn || ''})`.trim() : 'النظام / System';
     const userRole = log.user ? log.user.roleId : '—';
     const calLocale = calendarPref === 'hijri' ? 'ar-SA-u-ca-islamic-umalqura' : 'ar-u-ca-gregory';
-    const dt = new Date(log.createdAt).toLocaleString(calLocale, { dateStyle: 'short', timeStyle: 'medium' });
+    const dtMs = log.createdAt ? Date.parse(log.createdAt) : NaN;
+    const dt = Number.isFinite(dtMs) ? new Date(dtMs).toLocaleString(calLocale, { dateStyle: 'short', timeStyle: 'medium' }) : '—';
     const detailText = typeof log.details === 'object' ? JSON.stringify(log.details) : String(log.details || '');
 
     csvRows.push([
@@ -301,23 +313,24 @@ auditApp.post('/', async (c) => {
 
   const body = await c.req.json().catch(() => ({}));
   const supabase = getDB(c.env);
-  const nowIso = new Date().toISOString();
+  if (!supabase) {
+    return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+  }
 
   const action = String(body.action || 'activity').trim().slice(0, 100);
   const entityType = String(body.entityType || 'system').trim().slice(0, 100);
   const entityId = body.entityId ? String(body.entityId).trim().slice(0, 100) : null;
-  const rawDetails = (body.details && typeof body.details === 'object') ? body.details : {};
+  const rawDetails = (body.details && typeof body.details === 'object' && !Array.isArray(body.details)) ? body.details : {};
   const detailsStr = JSON.stringify(rawDetails);
   const safeDetails = detailsStr.length > 50000 ? { summary: 'Payload exceeded size limit' } : rawDetails;
 
-  await supabase.from('audit_logs').insert([{
-    user_id: userId,
+  await logAudit(supabase, {
+    userId,
     action,
-    entity_type: entityType,
-    entity_id: entityId,
-    details: safeDetails,
-    created_at: nowIso
-  }]);
+    entityType,
+    entityId,
+    payload: safeDetails
+  });
 
   return c.json({ ok: true });
 });

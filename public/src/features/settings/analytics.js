@@ -56,8 +56,14 @@ export function getDemoAnalyticsFallback() {
         type: 'HighMemorySpike',
         severity: 'medium',
         status: 'resolved',
-        descriptionAr: 'ارتفاع مؤقت في استهلاك الذاكرة (142MB) أثناء معالجة ملف DWG ثلاثي الأبعاد - تم تقطيع العناصر تلقائياً وتفريغ الذاكرة بنجاح.',
-        descriptionEn: 'Transient memory spike (142MB) during 3D DWG parsing - elements automatically LOD decimated and memory purged.',
+        titleAr: 'ارتفاع مؤقت في استهلاك الذاكرة (HighMemorySpike)',
+        titleEn: 'Transient Memory Spike (HighMemorySpike)',
+        detailAr: 'ارتفاع مؤقت في استهلاك الذاكرة (142MB) أثناء معالجة ملف DWG ثلاثي الأبعاد - تم تقطيع العناصر تلقائياً وتفريغ الذاكرة بنجاح.',
+        detailEn: 'Transient memory spike (142MB) during 3D DWG parsing - elements automatically LOD decimated and memory purged.',
+        city: 'Dubai',
+        countryCode: 'AE',
+        deviceType: 'Desktop',
+        ip: '198.51.100.42',
         timestamp: new Date(Date.now() - 2 * 3600 * 1000).toISOString()
       }
     ]
@@ -277,11 +283,11 @@ export function renderAnalyticsSection() {
             <span class="analytics-kpi-icon teal">${icon('user', 14)}</span>
           </div>
           <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
-            <div class="analytics-kpi-value">${(stats.totalVisits || 384).toLocaleString()}</div>
-            <span style="font-size:12px;color:var(--teal);font-weight:700;">(${(stats.uniqueVisitors || 162).toLocaleString()} ${choose('زائر مستقل', 'uniques')})</span>
+            <div class="analytics-kpi-value">${(stats.totalVisits ?? 0).toLocaleString()}</div>
+            <span style="font-size:12px;color:var(--teal);font-weight:700;">(${(stats.uniqueVisitors ?? 0).toLocaleString()} ${choose('زائر مستقل', 'uniques')})</span>
           </div>
           <div style="font-size:11px;color:var(--mint-strong);font-weight:600;display:flex;align-items:center;gap:4px;">
-            <span>${statusDot('active')} ${stats.activeSessions || 1} ${choose('جلسات نشطة الآن', 'live sessions right now')}</span>
+            <span>${statusDot('active')} ${stats.activeSessions ?? 0} ${choose('جلسات نشطة الآن', 'live sessions right now')}</span>
           </div>
         </div>
 
@@ -421,7 +427,7 @@ export function renderAnalyticsSection() {
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn btn-xs btn-primary" data-action="goto-diagnostics" style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;">
-              <span>${icon('settings', 13)}</span> ${choose('سجل تفاصيل أخطاء المستخدمين ←', 'User Incident Explorer ←')}
+              <span>${icon('settings', 13)}</span> <span>${choose('سجل تفاصيل أخطاء المستخدمين', 'User Incident Explorer')}</span> ${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrow', 12)}
             </button>
             <span class="status-badge ${anomalies.some(a => a.status === 'active') ? 'urgent' : 'done'}">
               ${anomalies.some(a => a.status === 'active') ? choose('تم رصد حالات تستدعي المتابعة', 'Active Anomalies') : choose('جميع الأجهزة تعمل باستهلاك طبيعي', 'Optimal Performance')}
@@ -435,13 +441,13 @@ export function renderAnalyticsSection() {
               <span style="margin-top:2px;display:inline-flex;align-items:center;color:${a.status === 'active' ? '#ef4444' : '#10b981'};flex-shrink:0;">${a.status === 'active' ? icon('alert', 18) : icon('success', 18)}</span>
               <div style="flex:1;min-width:0;">
                 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-                  <strong style="font-size:13px;color:${a.status === 'active' ? 'var(--red)' : 'var(--ink)'};">${esc(choose(a.titleAr || '', a.titleEn || ''))}</strong>
+                  <strong style="font-size:13px;color:${a.status === 'active' ? 'var(--red)' : 'var(--ink)'};">${esc(choose(a.titleAr || a.type || '', a.titleEn || a.type || ''))}</strong>
                   <div style="display:flex;align-items:center;gap:6px;">
                     <span style="font-size:10px;background:var(--surface);border:1px solid var(--line);padding:2px 8px;border-radius:999px;font-family:monospace;">${esc(a.ip || '')}</span>
-                    <span style="font-size:11px;color:var(--muted);">${new Date(a.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                    <span style="font-size:11px;color:var(--muted);">${a.timestamp && !isNaN(new Date(a.timestamp).getTime()) ? new Date(a.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}</span>
                   </div>
                 </div>
-                <p style="margin:4px 0 0;font-size:12px;color:var(--ink-soft);line-height:1.5;">${esc(choose(a.detailAr || '', a.detailEn || ''))}</p>
+                <p style="margin:4px 0 0;font-size:12px;color:var(--ink-soft);line-height:1.5;">${esc(choose(a.detailAr || a.descriptionAr || '', a.detailEn || a.descriptionEn || ''))}</p>
                 <div style="display:flex;align-items:center;gap:10px;margin-top:6px;font-size:11px;color:var(--muted);flex-wrap:wrap;">
                   <span style="display:inline-flex;align-items:center;gap:4px;">${icon('pin', 11)} ${esc(a.city || '')}, ${esc(a.countryCode || '')}</span>
                   <span style="display:inline-flex;align-items:center;gap:4px;">${icon('grid', 11)} ${esc(a.deviceType || '')}</span>
