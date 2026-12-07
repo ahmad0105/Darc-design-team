@@ -242,7 +242,7 @@ export function renderView(force = false) {
   }
 }
 
-export function switchView(view, projectId = undefined) {
+export function switchView(view, projectId = undefined, options = {}) {
   if (state.data && !canAccessView(view)) {
     view = getFirstAllowedView();
   }
@@ -250,6 +250,11 @@ export function switchView(view, projectId = undefined) {
   state.view = view;
   if (projectId !== undefined) state.activeProjectId = projectId;
   if (view === 'settings' && !state.settingsSection) state.settingsSection = 'profile';
+  if (options && Object.prototype.hasOwnProperty.call(options, 'deepLinkTaskId')) {
+    state._activeDeepLinkTaskId = options.deepLinkTaskId || null;
+  } else if (view !== 'tasks' && view !== 'project-detail') {
+    state._activeDeepLinkTaskId = null;
+  }
   state.sidebarOpen = false;
   document.querySelector('.sidebar')?.classList.remove('open');
   document.querySelector('.sidebar-backdrop')?.classList.remove('visible');
@@ -266,8 +271,11 @@ export function switchView(view, projectId = undefined) {
 
   try {
     let hashStr = view;
+    const preservedTaskId = options?.deepLinkTaskId || (state._activeDeepLinkTaskId && document.getElementById('task-form')?.dataset?.taskId === state._activeDeepLinkTaskId ? state._activeDeepLinkTaskId : null);
     if (view === 'project-detail' && state.activeProjectId) {
-      hashStr = `project-detail?id=${encodeURIComponent(state.activeProjectId)}${state.projectTab ? `&tab=${encodeURIComponent(state.projectTab)}` : ''}`;
+      hashStr = `project-detail?id=${encodeURIComponent(state.activeProjectId)}${state.projectTab ? `&tab=${encodeURIComponent(state.projectTab)}` : ''}${preservedTaskId ? `&task=${encodeURIComponent(preservedTaskId)}` : ''}`;
+    } else if (view === 'tasks' && preservedTaskId) {
+      hashStr = `tasks?task=${encodeURIComponent(preservedTaskId)}`;
     } else if (view === 'settings' && state.settingsSection) {
       hashStr = `settings?section=${encodeURIComponent(state.settingsSection)}`;
     }

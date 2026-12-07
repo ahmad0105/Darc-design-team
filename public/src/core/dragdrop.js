@@ -2,7 +2,7 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { renderView } from './router.js';
 import { showToast } from '../shared/ui.js';
-import { choose, esc, setSavedTaskSort, canUserMoveTask } from '../core/utils.js';
+import { choose, esc, setSavedTaskSort, canUserMoveTask, getTaskSortOrder, hasFiniteTaskSortOrder } from '../core/utils.js';
 
 let placeholder = null;
 let activeDraggedTaskId = null;
@@ -24,8 +24,43 @@ let dragOffsetY = 0;
 let isPointerDragging = false;
 let isFinalizingDrop = false;
 let activePointerId = null;
+let activeTouchId = null;
 let touchHoldTimer = null;
 let currentPointerType = 'mouse';
+let lastWindowWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+
+// Per-task rollback snapshots & serialized reorder queue
+const pendingRollbackSnapshots = new Map();
+let reorderRequestChain = Promise.resolve();
+const SORT_STEP = 65536;
+
+function isCardHidden(el) {
+  if (!el) return true;
+  if (el.style?.display === 'none') return true;
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const cs = window.getComputedStyle(el);
+    if (cs && cs.display === 'none') return true;
+  }
+  return false;
+}
+
+function isSameBoardColumn(taskStatus, colStatus) {
+  if (colStatus === 'review') return ['review', 'approval', 'blocked'].includes(taskStatus);
+  return taskStatus === colStatus;
+}
+
+function syncColumnUiMeta(column) {
+  if (!column) return;
+  const cardsContainer = column.querySelector('.board-cards');
+  if (!cardsContainer) return;
+  const visibleCards = Array.from(cardsContainer.querySelectorAll('.task-card')).filter(c => !isCardHidden(c));
+  const countEl = column.querySelector('.board-count');
+  if (countEl) countEl.textContent = String(visibleCards.length);
+  const emptyEl = cardsContainer.querySelector('.empty');
+  if (emptyEl) {
+    emptyEl.style.display = visibleCards.length === 0 ? '' : 'none';
+  }
+}
 
 // Accessible Keyboard Drag State
 let keyboardDraggedTaskId = null;
@@ -55,23 +90,7 @@ function getOrCreatePlaceholder(height) {
     placeholder.className = 'drag-placeholder';
   }
   const h = Math.max(48, Math.min(220, height || draggedCardHeight || 64));
-  placeholder.style.cssText = `
-    border: 2px dashed var(--brand-teal, #0d6269);
-    background: rgba(13, 98, 105, 0.06);
-    border-radius: 12px;
-    height: ${h}px;
-    margin: 8px 0;
-    transition: height 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-    pointer-events: none;
-    box-shadow: inset 0 0 16px rgba(13, 98, 105, 0.12);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--brand-teal, #0d6269);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.3px;
-  `;
+  placeholder.style.height = `${h}px`;
   placeholder.innerHTML = `<span>↓ ${choose('الموضع الجديد للمهمة', 'Drop position')}</span>`;
   return placeholder;
 }
@@ -85,7 +104,8 @@ function removePlaceholder() {
 // Gold-Standard Nearest Element Algorithm (Linear / Atlassian Pragmatic DND Standard)
 // Calculates exact distance offset from cursor center to each card center to eliminate jitter & jumping
 function getDragAfterElement(cardsContainer, clientY) {
-  const cards = Array.from(cardsContainer.querySelectorAll('.task-card:not(.is-dragging):not(#active-drag-ghost)'));
+  const cards = Array.from(cardsContainer.querySelectorAll('.task-card:not(.is-dragging):not(#active-drag-ghost)'))
+    .filter(c => !isCardHidden(c));
   if (cards.length === 0) return null;
 
   return cards.reduce((closest, card) => {
@@ -138,7 +158,7 @@ let activeDockStatus = null;
 
 function showColumnDock() {
   if (typeof document === 'undefined') return;
-  const isMobileOrTouch = window.innerWidth <= 860 || currentPointerType === 'touch';
+  const isMobileOrTouch = window.innerWidth <= 880 || currentPointerType === 'touch';
   if (!isMobileOrTouch) return;
   if (columnDock && columnDock.parentNode) return;
 
@@ -165,7 +185,7 @@ function showColumnDock() {
       <div class="dock-column-pill" data-dock-status="${esc(status)}">
         <span class="${esc(dotClass)}" style="width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0;"></span>
         <span class="dock-pill-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:85px;">${esc(title)}</span>
-        <span class="dock-pill-count" style="font-size:10px;font-weight:700;opacity:0.85;padding:1px 5px;border-radius:10px;background:rgba(0,0,0,0.06);">${esc(count)}</span>
+        <span class="dock-pill-count">${esc(count)}</span>
       </div>
     `;
   });
@@ -317,10 +337,12 @@ function startContinuousAutoScroll() {
         if (hDelta !== 0) {
           const prevLeft = boardEl.scrollLeft;
           try {
-            boardEl.scrollBy({ left: hDelta });
+            boardEl.scrollBy({ left: hDelta, behavior: 'instant' });
           } catch (e) {}
           if (boardEl.scrollLeft === prevLeft) {
-            boardEl.scrollLeft += hDelta;
+            const isRtlDir = document.documentElement.dir === 'rtl' || (typeof getComputedStyle === 'function' && getComputedStyle(boardEl).direction === 'rtl');
+            const rtlMultiplier = (isRtlDir && getRtlScrollType() === 'reverse') ? -1 : 1;
+            boardEl.scrollLeft += hDelta * rtlMultiplier;
           }
           if (boardEl.scrollLeft !== prevLeft) {
             didScroll = true;
@@ -483,7 +505,8 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
   }
 
   // 2. Identify all visible cards in this target column (excluding the dragged card)
-  const existingCards = Array.from(cardsContainer.querySelectorAll('.task-card')).filter(c => c.dataset.taskId !== taskId);
+  const existingCards = Array.from(cardsContainer.querySelectorAll('.task-card'))
+    .filter(c => c.dataset.taskId !== taskId && !isCardHidden(c));
   const existingTaskIds = existingCards.map(c => c.dataset.taskId).filter(Boolean);
 
   // 3. Determine exact insertion index (0 = very top/first, length = very bottom/last)
@@ -528,21 +551,19 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
   }
 
   // 4. Atlassian Self-Drop Guard: If dropped in the EXACT same spot, cancel mutation with 0 state churn
-  const currentCardIdx = Array.from(cardsContainer.querySelectorAll('.task-card')).findIndex(c => c.dataset.taskId === taskId);
+  const visibleColumnCards = Array.from(cardsContainer.querySelectorAll('.task-card')).filter(c => !isCardHidden(c));
+  const currentCardIdx = visibleColumnCards.findIndex(c => c.dataset.taskId === taskId);
   if (isStatusSame && currentCardIdx !== -1 && (insertIdx === currentCardIdx || insertIdx === currentCardIdx + 1)) {
     cleanDragState();
     return;
   }
 
-  // Snapshot previous state for local rollback in case of network or server failure
-  const oldStatus = task.status;
-  const snapshotTasks = (state.data.tasks || []).map(t => ({
-    id: t.id,
-    status: t.status,
-    sortOrder: t.sortOrder || t.sort_order,
-    progress: t.progress,
-    customFields: JSON.parse(JSON.stringify(t.customFields || t.custom_fields || {}))
-  }));
+  const prevSortMode = state.view === 'project-detail'
+    ? (state.projectTaskSort || state.taskSortPref)
+    : (state.myTaskSort || state.taskSortPref);
+  const wasCustomSort = prevSortMode === 'custom';
+  const liveDraggedCard = document.querySelector(`.board-column .task-card[data-task-id="${taskId}"]`);
+  const sourceColEl = liveDraggedCard ? liveDraggedCard.closest('.board-column') : null;
 
   // Clean up drag visuals immediately
   cleanDragState();
@@ -551,49 +572,96 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
   const newColumnTaskIds = [...existingTaskIds];
   newColumnTaskIds.splice(insertIdx, 0, taskId);
 
-  // 6. Update dragged task status & optimistic progress
+  // 7. Calculate Midpoint Fractional sortOrder (O(1) update) before mutating state
+  let newSortOrder = SORT_STEP;
+  let needsBatchNormalize = false;
+
+  if (newColumnTaskIds.length <= 1) {
+    newSortOrder = SORT_STEP;
+  } else if (insertIdx === 0) {
+    const nextTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[1]);
+    if (!hasFiniteTaskSortOrder(nextTask)) {
+      needsBatchNormalize = true;
+    } else {
+      const nextOrder = getTaskSortOrder(nextTask);
+      newSortOrder = nextOrder > 1 ? Math.floor(nextOrder / 2) : 0;
+      if (newSortOrder < 1 || newSortOrder >= nextOrder) needsBatchNormalize = true;
+    }
+  } else if (insertIdx === newColumnTaskIds.length - 1) {
+    const prevTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[newColumnTaskIds.length - 2]);
+    if (!hasFiniteTaskSortOrder(prevTask)) {
+      needsBatchNormalize = true;
+    } else {
+      newSortOrder = getTaskSortOrder(prevTask) + SORT_STEP;
+    }
+  } else {
+    const prevTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[insertIdx - 1]);
+    const nextTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[insertIdx + 1]);
+    if (!hasFiniteTaskSortOrder(prevTask) || !hasFiniteTaskSortOrder(nextTask)) {
+      needsBatchNormalize = true;
+    } else {
+      const prevOrder = getTaskSortOrder(prevTask);
+      const nextOrder = getTaskSortOrder(nextTask);
+      if (nextOrder - prevOrder > 1) {
+        newSortOrder = Math.floor((prevOrder + nextOrder) / 2);
+      } else {
+        needsBatchNormalize = true;
+      }
+    }
+  }
+
+  // Collect hidden same-column tasks so filtered-out cards are preserved deterministically after visible ones
+  const hiddenSameColIds = [];
+  if (needsBatchNormalize) {
+    const visibleSet = new Set(newColumnTaskIds);
+    const hiddenInDom = Array.from(cardsContainer.querySelectorAll('.task-card'))
+      .map(c => c.dataset.taskId)
+      .filter(id => id && !visibleSet.has(id));
+    hiddenInDom.forEach(id => visibleSet.add(id));
+    const hiddenInState = (state.data?.tasks || [])
+      .filter(t => !t.deletedAt && !t.deleted_at && !visibleSet.has(t.id) && isSameBoardColumn(t.status, newStatus))
+      .sort((a, b) => getTaskSortOrder(a) - getTaskSortOrder(b))
+      .map(t => t.id);
+    hiddenSameColIds.push(...hiddenInDom, ...hiddenInState);
+  }
+
+  // Capture per-task rollback snapshots ONLY for tasks touched in this drop
+  const affectedIds = needsBatchNormalize ? [...newColumnTaskIds, ...hiddenSameColIds] : [taskId];
+  const batchSnapshots = new Map();
+  affectedIds.forEach(id => {
+    const t = (state.data?.tasks || []).find(x => x.id === id);
+    if (!t) return;
+    if (!pendingRollbackSnapshots.has(id)) {
+      pendingRollbackSnapshots.set(id, {
+        id: t.id,
+        status: t.status,
+        sortOrder: hasFiniteTaskSortOrder(t) ? getTaskSortOrder(t) : null,
+        progress: t.progress,
+        updatedAt: t.updatedAt,
+        customFields: JSON.parse(JSON.stringify(t.customFields || t.custom_fields || {}))
+      });
+    }
+    batchSnapshots.set(id, pendingRollbackSnapshots.get(id));
+  });
+
+  // 6. Update dragged task status, optimistic progress & updatedAt
+  const oldStatus = task.status;
   if (newStatus === 'review' && ['review', 'approval', 'blocked'].includes(task.status)) {
     // Keep existing sub-status within review/approval/blocked grouping
   } else {
     task.status = newStatus;
   }
 
-  // Automatic progress calculation matching backend business logic
-  if (task.status === 'done') {
-    task.progress = 100;
-  } else if (task.status === 'not_started') {
-    task.progress = 0;
-  } else if (task.status === 'in_progress' && (task.progress === 0 || !task.progress)) {
-    task.progress = 50;
-  } else if (['review', 'approval'].includes(task.status) && (task.progress || 0) < 80) {
-    task.progress = 80;
-  }
+  const nowIso = new Date().toISOString();
+  task.updatedAt = nowIso;
 
-  // 7. Calculate Midpoint Fractional sortOrder (O(1) update)
-  let newSortOrder = 100;
-  let needsBatchNormalize = false;
-
-  if (newColumnTaskIds.length <= 1) {
-    newSortOrder = 100;
-  } else if (insertIdx === 0) {
-    const nextTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[1]);
-    const nextOrder = (nextTask?.sortOrder || nextTask?.sort_order || 100);
-    newSortOrder = Math.max(1, Math.round(nextOrder / 2));
-    if (newSortOrder >= nextOrder) needsBatchNormalize = true;
-  } else if (insertIdx === newColumnTaskIds.length - 1) {
-    const prevTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[newColumnTaskIds.length - 2]);
-    const prevOrder = (prevTask?.sortOrder || prevTask?.sort_order || 100);
-    newSortOrder = prevOrder + 100;
-  } else {
-    const prevTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[insertIdx - 1]);
-    const nextTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[insertIdx + 1]);
-    const prevOrder = (prevTask?.sortOrder || prevTask?.sort_order || 100);
-    const nextOrder = (nextTask?.sortOrder || nextTask?.sort_order || 200);
-
-    if (nextOrder - prevOrder > 1) {
-      newSortOrder = Math.round((prevOrder + nextOrder) / 2);
-    } else {
-      needsBatchNormalize = true;
+  // Automatic progress calculation matching backend business logic (forward & backward)
+  if (oldStatus !== task.status) {
+    const statusProgressMap = { not_started: 0, in_progress: 50, review: 80, approval: 80, done: 100 };
+    if (statusProgressMap[task.status] !== undefined) {
+      task.progress = statusProgressMap[task.status];
+    } else if (task.status === 'blocked' && (oldStatus === 'done' || (Number(task.progress) || 0) >= 100)) {
+      task.progress = 80;
     }
   }
 
@@ -601,58 +669,43 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
   if (!window._recentlyMovedTasks) window._recentlyMovedTasks = new Map();
   const syncItems = [];
 
-  if (needsBatchNormalize) {
-    newColumnTaskIds.forEach((id, idx) => {
-      const t = (state.data?.tasks || []).find(x => x.id === id);
-      if (t) {
-        const order = (idx + 1) * 100;
-        t.sortOrder = order;
-        t.sort_order = order;
-        if (!t.customFields) t.customFields = {};
-        t.customFields.sortOrder = order;
-        t.customFields.sort_order = order;
-        if (!t.custom_fields) t.custom_fields = {};
-        t.custom_fields.sortOrder = order;
-        t.custom_fields.sort_order = order;
+  const applyTaskOrderAndQueueItem = (targetTask, order) => {
+    targetTask.sortOrder = order;
+    targetTask.sort_order = order;
+    targetTask.updatedAt = nowIso;
+    if (!targetTask.customFields) targetTask.customFields = {};
+    targetTask.customFields.sortOrder = order;
+    targetTask.customFields.sort_order = order;
+    if (!targetTask.custom_fields) targetTask.custom_fields = {};
+    targetTask.custom_fields.sortOrder = order;
+    targetTask.custom_fields.sort_order = order;
 
-        window._recentlyMovedTasks.set(id, {
-          status: t.status,
-          sortOrder: order,
-          progress: t.progress,
-          timestamp: nowMovedAt
-        });
-
-        syncItems.push({
-          id: t.id,
-          status: t.status,
-          sortOrder: order,
-          customFields: t.customFields
-        });
-      }
-    });
-  } else {
-    task.sortOrder = newSortOrder;
-    task.sort_order = newSortOrder;
-    if (!task.customFields) task.customFields = {};
-    task.customFields.sortOrder = newSortOrder;
-    task.customFields.sort_order = newSortOrder;
-    if (!task.custom_fields) task.custom_fields = {};
-    task.custom_fields.sortOrder = newSortOrder;
-    task.custom_fields.sort_order = newSortOrder;
-
-    window._recentlyMovedTasks.set(task.id, {
-      status: task.status,
-      sortOrder: newSortOrder,
-      progress: task.progress,
+    window._recentlyMovedTasks.set(targetTask.id, {
+      status: targetTask.status,
+      sortOrder: order,
+      progress: targetTask.progress,
       timestamp: nowMovedAt
     });
 
     syncItems.push({
-      id: task.id,
-      status: task.status,
-      sortOrder: newSortOrder,
-      customFields: task.customFields
+      id: targetTask.id,
+      status: targetTask.status,
+      sortOrder: order
     });
+  };
+
+  if (needsBatchNormalize) {
+    newColumnTaskIds.forEach((id, idx) => {
+      const t = (state.data?.tasks || []).find(x => x.id === id);
+      if (t) applyTaskOrderAndQueueItem(t, (idx + 1) * SORT_STEP);
+    });
+    const baseOffset = newColumnTaskIds.length * SORT_STEP;
+    hiddenSameColIds.forEach((id, idx) => {
+      const t = (state.data?.tasks || []).find(x => x.id === id);
+      if (t) applyTaskOrderAndQueueItem(t, baseOffset + (idx + 1) * SORT_STEP);
+    });
+  } else {
+    applyTaskOrderAndQueueItem(task, newSortOrder);
   }
 
   // Cleanup old entries (> 45s) from recently moved cache
@@ -668,8 +721,36 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
   state.projectTaskSort = 'custom';
   state.myTaskSort = 'custom';
 
-  // 9. Re-render board immediately (instant 0ms optimistic response)
-  renderView(true);
+  // 9. Update DOM surgically when safe on custom sort, otherwise re-render view
+  const canMoveSurgically = Boolean(
+    wasCustomSort &&
+    liveDraggedCard &&
+    cardsContainer &&
+    oldStatus !== 'done' &&
+    task.status !== 'done'
+  );
+  if (canMoveSurgically) {
+    const targetRefCard = existingCards[insertIdx] || null;
+    if (targetRefCard && targetRefCard.parentNode === cardsContainer) {
+      cardsContainer.insertBefore(liveDraggedCard, targetRefCard);
+    } else {
+      const emptyEl = cardsContainer.querySelector('.empty');
+      if (emptyEl && emptyEl.parentNode === cardsContainer) {
+        cardsContainer.insertBefore(liveDraggedCard, emptyEl);
+      } else {
+        cardsContainer.appendChild(liveDraggedCard);
+      }
+    }
+    const progressPct = Math.max(0, Math.min(100, Number(task.progress || 0)));
+    const progressLabelEl = liveDraggedCard.querySelector('.task-progress');
+    if (progressLabelEl) progressLabelEl.textContent = `${progressPct}%`;
+    const progressFillEl = liveDraggedCard.querySelector('.task-progress-bar > div');
+    if (progressFillEl) progressFillEl.style.width = `${progressPct}%`;
+    if (sourceColEl && sourceColEl !== column) syncColumnUiMeta(sourceColEl);
+    syncColumnUiMeta(column);
+  } else {
+    renderView(true);
+  }
 
   // 10. Post-Drop Target Column Retention & Viewport Centering on Mobile
   const newBoard = document.querySelector('.board, .tasks-board, .board-columns');
@@ -725,11 +806,17 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
     });
   }
 
-  // Debounce & Queue batch reorder API sync to consolidate rapid consecutive drops
+  // Debounce & serialize batch reorder API sync to consolidate rapid consecutive drops
   if (window._reorderSyncTimer) clearTimeout(window._reorderSyncTimer);
   window._pendingReorderBatch = window._pendingReorderBatch || new Map();
   syncItems.forEach(item => {
     window._pendingReorderBatch.set(item.id, item);
+  });
+  window._pendingBatchSnapshots = window._pendingBatchSnapshots || new Map();
+  batchSnapshots.forEach((snap, id) => {
+    if (!window._pendingBatchSnapshots.has(id)) {
+      window._pendingBatchSnapshots.set(id, snap);
+    }
   });
 
   // Micro-flush delay: 10ms for instant network dispatch without artificial lag
@@ -737,29 +824,64 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
   window._reorderSyncTimer = setTimeout(() => {
     const batchItems = Array.from(window._pendingReorderBatch.values());
     window._pendingReorderBatch.clear();
+    const snapshotsForFlush = new Map(window._pendingBatchSnapshots);
+    window._pendingBatchSnapshots.clear();
+    const flushMoveTs = nowMovedAt;
 
-    api('/api/tasks/reorder', {
-      method: 'PATCH',
-      body: JSON.stringify({ items: batchItems })
-    }).catch(e => {
-      console.warn('Reorder sync error, performing local rollback:', e);
-      // Automatic Enterprise Rollback: preserve any items moved in subsequent user gestures
-      snapshotTasks.forEach(snap => {
-        const movedInfo = window._recentlyMovedTasks?.get(snap.id);
-        if (movedInfo && movedInfo.timestamp > nowMovedAt) {
-          return; // Do not overwrite a newer user move
+    reorderRequestChain = reorderRequestChain.then(async () => {
+      try {
+        const res = await api('/api/tasks/reorder', {
+          method: 'PATCH',
+          body: JSON.stringify({ items: batchItems }),
+          skipCrossTabBroadcast: true
+        });
+        const serverItems = Array.isArray(res?.items) ? res.items : res?.appliedItems;
+        if (Array.isArray(serverItems)) {
+          serverItems.forEach(applied => {
+            const t = (state.data?.tasks || []).find(x => x.id === applied.id);
+            if (t) {
+              if (applied.updatedAt) t.updatedAt = applied.updatedAt;
+              if (typeof applied.progress === 'number') t.progress = applied.progress;
+              if (typeof applied.sortOrder === 'number' && Number.isFinite(applied.sortOrder)) {
+                t.sortOrder = applied.sortOrder;
+                t.sort_order = applied.sortOrder;
+              }
+            }
+          });
         }
-        const item = (state.data?.tasks || []).find(x => x.id === snap.id);
-        if (item) {
-          item.status = snap.status;
-          item.sortOrder = snap.sortOrder;
-          item.sort_order = snap.sortOrder;
-          item.progress = snap.progress;
-          item.customFields = snap.customFields;
-        }
-      });
-      renderView(true);
-      showToast(choose('فشل حفظ الترتيب الجديد في الخادم. تم التراجع عن التعديل تلقائياً.', 'Failed to save task order to server. Reverted automatically.'), true);
+        batchItems.forEach(item => {
+          const moved = window._recentlyMovedTasks?.get(item.id);
+          if (!moved || moved.timestamp <= flushMoveTs) {
+            pendingRollbackSnapshots.delete(item.id);
+          }
+        });
+      } catch (e) {
+        console.warn('Reorder sync error, performing local rollback:', e);
+        // Automatic Enterprise Rollback: preserve any items moved in subsequent user gestures
+        snapshotsForFlush.forEach(snap => {
+          const movedInfo = window._recentlyMovedTasks?.get(snap.id);
+          if (movedInfo && movedInfo.timestamp > flushMoveTs) {
+            return; // Do not overwrite a newer user move
+          }
+          pendingRollbackSnapshots.delete(snap.id);
+          const item = (state.data?.tasks || []).find(x => x.id === snap.id);
+          if (item) {
+            item.status = snap.status;
+            if (snap.sortOrder !== null && Number.isFinite(snap.sortOrder)) {
+              item.sortOrder = snap.sortOrder;
+              item.sort_order = snap.sortOrder;
+            } else {
+              delete item.sortOrder;
+              delete item.sort_order;
+            }
+            item.progress = snap.progress;
+            if (snap.updatedAt) item.updatedAt = snap.updatedAt;
+            item.customFields = snap.customFields;
+          }
+        });
+        renderView(true);
+        showToast(choose('فشل حفظ الترتيب الجديد في الخادم. تم التراجع عن التعديل تلقائياً.', 'Failed to save task order to server. Reverted automatically.'), true);
+      }
     });
   }, DROP_FLUSH_DELAY_MS);
 }
@@ -794,6 +916,7 @@ function cleanDragState() {
 
   document.body.classList.remove('is-touch-dragging');
   activePointerId = null;
+  activeTouchId = null;
   isPointerDragging = false;
   isFinalizingDrop = false;
   isDraggingActive = false;
@@ -801,7 +924,17 @@ function cleanDragState() {
   isScrollingGesture = false;
   window._isDraggingTask = false;
   window._isTouchHoldingTask = false;
+  window._isKeyboardDraggingTask = false;
+  window._activeDraggedTaskId = null;
   activeDraggedTaskId = null;
+  if (keyboardDraggedCard) {
+    keyboardDraggedCard.classList.remove('is-keyboard-grabbed');
+    keyboardDraggedCard.setAttribute('aria-grabbed', 'false');
+  }
+  keyboardDraggedTaskId = null;
+  keyboardDraggedCard = null;
+  keyboardOriginalStatus = null;
+  keyboardOriginalSortOrder = null;
   currentMouseX = -1;
   currentMouseY = -1;
   prevMouseX = -1;
@@ -859,6 +992,7 @@ function initiateDrag(clientX, clientY, pointerType = currentPointerType) {
   window._isDraggingTask = true;
   window._isTouchHoldingTask = false;
   activeDraggedTaskId = dragCard.dataset.taskId;
+  window._activeDraggedTaskId = activeDraggedTaskId;
   currentMouseX = clientX;
   currentMouseY = clientY;
   prevMouseX = clientX;
@@ -1053,17 +1187,26 @@ async function finalizeDragDrop(clientX, clientY) {
   }
 
   isFinalizingDrop = true;
+  stopContinuousAutoScroll();
 
-  // Quick Drop Target on Mobile Column Dock
-  if (activeDockStatus && activeDraggedTaskId) {
-    const targetCol = document.querySelector(`.board-column[data-status="${activeDockStatus}"]`);
+  // Quick Drop Target on Mobile Column Dock (check hovered pill or element directly at drop point)
+  const dockElAtPoint = (typeof document.elementFromPoint === 'function')
+    ? document.elementFromPoint(clientX, clientY)?.closest?.('.dock-column-pill')
+    : null;
+  const resolvedDockStatus = activeDockStatus || dockElAtPoint?.dataset?.dockStatus || null;
+  if (resolvedDockStatus && activeDraggedTaskId) {
+    const targetCol = document.querySelector(`.board-column[data-status="${resolvedDockStatus}"]`);
     const draggedId = activeDraggedTaskId;
     activeDraggedTaskId = null;
+    window._justDroppedTaskId = draggedId;
+    window._justDroppedAt = Date.now();
+    window._isDraggingTask = false;
+    removePlaceholder();
     if (dragGhost && dragGhost.parentNode) dragGhost.parentNode.removeChild(dragGhost);
     dragGhost = null;
     hideColumnDock();
     if (targetCol && draggedId) {
-      await handleTaskDrop(targetCol, 0, draggedId);
+      await handleTaskDrop(targetCol, Number.MAX_SAFE_INTEGER, draggedId);
       return;
     }
   }
@@ -1130,8 +1273,10 @@ let isScrollingGesture = false;
 let isDragStartedFromGrip = false;
 
 document.addEventListener('pointerdown', (e) => {
-  // Only handle primary button (left mouse click or touch contact)
+  // Only handle primary button (left mouse click or touch contact); ignore secondary fingers while dragging
   if (e.button !== 0 && e.pointerType === 'mouse') return;
+  if (isPointerDragging || activePointerId != null) return;
+  if (e.isPrimary === false) return;
 
   const targetEl = (e.target instanceof Element) ? e.target : (e.target?.parentElement || null);
   const card = targetEl?.closest?.('.task-card');
@@ -1240,6 +1385,7 @@ document.addEventListener('pointermove', (e) => {
 }, { passive: false });
 
 document.addEventListener('pointerup', async (e) => {
+  if (activePointerId != null && e.pointerId !== activePointerId) return;
   if (isFinalizingDrop) return;
   if (touchHoldTimer) {
     clearTimeout(touchHoldTimer);
@@ -1262,7 +1408,8 @@ document.addEventListener('pointerup', async (e) => {
 });
 
 // Clean up drag state on pointer cancellation (e.g. OS gestures, incoming alerts, window interrupts)
-document.addEventListener('pointercancel', () => {
+document.addEventListener('pointercancel', (e) => {
+  if (activePointerId != null && e.pointerId !== activePointerId) return;
   cleanDragState();
 });
 
@@ -1277,17 +1424,32 @@ window.addEventListener('orientationchange', () => {
   if (isPointerDragging || dragCard) cleanDragState();
 });
 window.addEventListener('resize', () => {
-  if (isPointerDragging || dragCard) cleanDragState();
+  const nextWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+  const widthChanged = Math.abs(nextWidth - lastWindowWidth) > 2;
+  lastWindowWidth = nextWidth;
+  if (widthChanged && (isPointerDragging || dragCard)) cleanDragState();
 });
 
 // ── DEDICATED NATIVE TOUCH INTERCEPTORS (iOS Safari, Android Chrome, iPadOS) ──
+
+window.addEventListener('touchstart', (e) => {
+  if (activeTouchId == null && e.changedTouches && e.changedTouches.length > 0) {
+    const targetEl = (e.target instanceof Element) ? e.target : (e.target?.parentElement || null);
+    if (targetEl?.closest?.('.task-card')) {
+      activeTouchId = e.changedTouches[0].identifier;
+    }
+  }
+}, { passive: true });
 
 window.addEventListener('touchmove', (e) => {
   if (isPointerDragging) {
     if (e.cancelable) e.preventDefault();
     if (e.touches && e.touches.length > 0) {
-      const touch = e.touches[0];
-      if (touch && touch.clientX > 0 && touch.clientY > 0) {
+      const touches = Array.from(e.touches);
+      const touch = activeTouchId != null
+        ? touches.find(t => t.identifier === activeTouchId)
+        : touches[0];
+      if (touch && (touch.clientX > 0 || touch.clientY > 0)) {
         currentMouseX = touch.clientX;
         currentMouseY = touch.clientY;
         updateDragMovement(touch.clientX, touch.clientY, 'touch');
@@ -1297,6 +1459,10 @@ window.addEventListener('touchmove', (e) => {
 }, { passive: false });
 
 window.addEventListener('touchend', async (e) => {
+  const changedList = Array.from(e.changedTouches || []);
+  if (activeTouchId != null && !changedList.some(t => t.identifier === activeTouchId)) {
+    return; // Ignore secondary finger lift
+  }
   window._isTouchHoldingTask = false;
   if (touchHoldTimer) {
     clearTimeout(touchHoldTimer);
@@ -1304,7 +1470,7 @@ window.addEventListener('touchend', async (e) => {
   }
   if (isFinalizingDrop) return;
   if (isPointerDragging) {
-    const touch = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : null;
+    const touch = changedList.find(t => activeTouchId == null || t.identifier === activeTouchId) || changedList[0] || null;
     const finalX = touch ? touch.clientX : (currentMouseX >= 0 ? currentMouseX : dragStartX);
     const finalY = touch ? touch.clientY : (currentMouseY >= 0 ? currentMouseY : dragStartY);
     await finalizeDragDrop(finalX, finalY);
@@ -1313,7 +1479,11 @@ window.addEventListener('touchend', async (e) => {
   }
 }, { passive: true });
 
-window.addEventListener('touchcancel', () => {
+window.addEventListener('touchcancel', (e) => {
+  const changedList = Array.from(e.changedTouches || []);
+  if (activeTouchId != null && changedList.length > 0 && !changedList.some(t => t.identifier === activeTouchId)) {
+    return;
+  }
   cleanDragState();
 });
 
@@ -1325,12 +1495,15 @@ document.addEventListener('dragstart', (e) => {
   }
 });
 
-// Capture-phase click interceptor to guarantee task modals NEVER open upon dropping a card
+// Capture-phase click interceptor scoped to dropped task card so toolbar buttons still respond immediately
 document.addEventListener('click', (e) => {
-  if (window._justDroppedAt && (Date.now() - window._justDroppedAt < 500)) {
-    e.preventDefault();
-    e.stopPropagation();
-    e.stopImmediatePropagation();
+  if (window._justDroppedAt && (Date.now() - window._justDroppedAt < 400)) {
+    const clickedCard = (e.target instanceof Element) ? e.target.closest('.task-card') : null;
+    if (clickedCard && (!window._justDroppedTaskId || clickedCard.dataset.taskId === window._justDroppedTaskId)) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    }
   }
 }, true);
 
@@ -1356,8 +1529,9 @@ document.addEventListener('keydown', async (e) => {
       keyboardDraggedTaskId = task.id;
       keyboardDraggedCard = focusedCard;
       keyboardOriginalStatus = task.status;
-      keyboardOriginalSortOrder = task.sortOrder || task.sort_order;
+      keyboardOriginalSortOrder = hasFiniteTaskSortOrder(task) ? getTaskSortOrder(task) : null;
       window._isKeyboardDraggingTask = true;
+      window._activeDraggedTaskId = task.id;
 
       focusedCard.classList.add('is-keyboard-grabbed');
       focusedCard.setAttribute('aria-grabbed', 'true');
@@ -1375,6 +1549,7 @@ document.addEventListener('keydown', async (e) => {
       keyboardDraggedTaskId = null;
       keyboardDraggedCard = null;
       window._isKeyboardDraggingTask = false;
+      window._activeDraggedTaskId = null;
       announceDnd(choose('تم إلغاء الإمساك بالمهمة.', 'Task released.'));
     }
     return;
@@ -1392,10 +1567,13 @@ document.addEventListener('keydown', async (e) => {
     const currentColIdx = allColumns.indexOf(currentColumn);
     const isRtl = document.documentElement.dir === 'rtl' || state.lang === 'ar';
 
-    // Move Within Column (Up / Down)
+    // Move Within Column (Up / Down, skipping hidden cards & .empty)
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      const prevCard = keyboardDraggedCard.previousElementSibling;
+      let prevCard = keyboardDraggedCard.previousElementSibling;
+      while (prevCard && (!prevCard.classList.contains('task-card') || isCardHidden(prevCard))) {
+        prevCard = prevCard.previousElementSibling;
+      }
       if (prevCard && prevCard.classList.contains('task-card')) {
         currentColumn.querySelector('.board-cards').insertBefore(keyboardDraggedCard, prevCard);
         keyboardDraggedCard.focus();
@@ -1406,7 +1584,10 @@ document.addEventListener('keydown', async (e) => {
 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      const nextCard = keyboardDraggedCard.nextElementSibling;
+      let nextCard = keyboardDraggedCard.nextElementSibling;
+      while (nextCard && (!nextCard.classList.contains('task-card') || isCardHidden(nextCard))) {
+        nextCard = nextCard.nextElementSibling;
+      }
       if (nextCard && nextCard.classList.contains('task-card')) {
         currentColumn.querySelector('.board-cards').insertBefore(nextCard, keyboardDraggedCard);
         keyboardDraggedCard.focus();
@@ -1415,7 +1596,7 @@ document.addEventListener('keydown', async (e) => {
       return;
     }
 
-    // Move Across Columns (Left / Right with RTL Awareness)
+    // Move Across Columns (Left / Right with RTL Awareness & .empty/counter sync)
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
       const forwardKey = isRtl ? 'ArrowLeft' : 'ArrowRight';
@@ -1425,7 +1606,14 @@ document.addEventListener('keydown', async (e) => {
         const targetCol = allColumns[targetColIdx];
         const targetCards = targetCol.querySelector('.board-cards');
         if (targetCards) {
-          targetCards.appendChild(keyboardDraggedCard);
+          const emptyEl = targetCards.querySelector('.empty');
+          if (emptyEl && emptyEl.parentNode === targetCards) {
+            targetCards.insertBefore(keyboardDraggedCard, emptyEl);
+          } else {
+            targetCards.appendChild(keyboardDraggedCard);
+          }
+          syncColumnUiMeta(currentColumn);
+          syncColumnUiMeta(targetCol);
           keyboardDraggedCard.focus();
           const targetColTitle = targetCol.querySelector('.board-column-title')?.innerText?.trim() || '';
           announceDnd(choose(`تم النقل إلى عمود: ${targetColTitle}.`, `Moved to column: ${targetColTitle}.`));
@@ -1439,16 +1627,37 @@ document.addEventListener('keydown', async (e) => {
       e.preventDefault();
       const finalColumn = keyboardDraggedCard.closest('.board-column');
       const draggedId = keyboardDraggedTaskId;
-      const rect = keyboardDraggedCard ? keyboardDraggedCard.getBoundingClientRect() : null;
+      const cardsInCol = Array.from(finalColumn?.querySelectorAll('.board-cards .task-card') || []).filter(c => !isCardHidden(c));
+      const droppedDomIdx = cardsInCol.indexOf(keyboardDraggedCard);
+      const prevSiblingCard = droppedDomIdx > 0 ? cardsInCol[droppedDomIdx - 1] : null;
+      const nextSiblingCard = (droppedDomIdx !== -1 && droppedDomIdx + 1 < cardsInCol.length) ? cardsInCol[droppedDomIdx + 1] : null;
+
+      let syntheticClientY = 0;
+      if (nextSiblingCard) {
+        const nRect = nextSiblingCard.getBoundingClientRect();
+        syntheticClientY = nRect.top + 2;
+      } else if (prevSiblingCard) {
+        const pRect = prevSiblingCard.getBoundingClientRect();
+        syntheticClientY = pRect.bottom + 10;
+      } else {
+        const r = keyboardDraggedCard.getBoundingClientRect();
+        syntheticClientY = r ? r.top + 10 : 0;
+      }
 
       keyboardDraggedCard.classList.remove('is-keyboard-grabbed');
       keyboardDraggedCard.setAttribute('aria-grabbed', 'false');
       keyboardDraggedTaskId = null;
       keyboardDraggedCard = null;
       window._isKeyboardDraggingTask = false;
+      window._activeDraggedTaskId = null;
 
       if (finalColumn && draggedId) {
-        await handleTaskDrop(finalColumn, rect ? rect.top + 10 : 0, draggedId);
+        await handleTaskDrop(finalColumn, syntheticClientY, draggedId);
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            document.querySelector(`.task-card[data-task-id="${draggedId}"]`)?.focus({ preventScroll: true });
+          });
+        }
       }
       return;
     }
@@ -1456,18 +1665,31 @@ document.addEventListener('keydown', async (e) => {
     // Cancel with Escape
     if (e.key === 'Escape') {
       e.preventDefault();
+      const cancelledId = keyboardDraggedTaskId;
       keyboardDraggedCard.classList.remove('is-keyboard-grabbed');
       keyboardDraggedCard.setAttribute('aria-grabbed', 'false');
       keyboardDraggedTaskId = null;
       keyboardDraggedCard = null;
       window._isKeyboardDraggingTask = false;
+      window._activeDraggedTaskId = null;
 
       // Restore original state
       task.status = keyboardOriginalStatus;
       if (keyboardOriginalSortOrder !== null) {
         task.sortOrder = keyboardOriginalSortOrder;
+        task.sort_order = keyboardOriginalSortOrder;
+      } else {
+        delete task.sortOrder;
+        delete task.sort_order;
       }
+      keyboardOriginalStatus = null;
+      keyboardOriginalSortOrder = null;
       renderView(true);
+      if (typeof requestAnimationFrame === 'function' && cancelledId) {
+        requestAnimationFrame(() => {
+          document.querySelector(`.task-card[data-task-id="${cancelledId}"]`)?.focus({ preventScroll: true });
+        });
+      }
       announceDnd(choose('تم إلغاء النقل وإعادة المهمة لمكانها الأصلي.', 'Move cancelled. Task returned to original position.'));
       return;
     }

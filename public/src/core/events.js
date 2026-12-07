@@ -3,7 +3,7 @@ import { state } from './state.js';
 import { api, API_BASE, invalidateBootstrapEtag } from './api.js';
 import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
-import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager } from './utils.js';
+import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic } from './utils.js';
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
 import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
@@ -39,9 +39,26 @@ function resolveAuthHashRoute(rawHash) {
   return null;
 }
 
+export { matchesTaskFilters };
+
+const _inFlightTaskActions = new Set();
+
+function resetSessionWorkspaceFilters() {
+  state.taskFilter = 'all';
+  state.taskProjectFilter = 'all';
+  state.taskPriorityFilter = 'all';
+  state.searches = { projects: '', tasks: '', templates: '', documents: '' };
+  state.calendarDate = null;
+  state._activeDeepLinkTaskId = null;
+  if (typeof localStorage !== 'undefined') {
+    try { localStorage.removeItem('darc_calendar_system'); } catch (e) {}
+  }
+}
+
 async function openDeepLinkedTask(taskId) {
   if (!taskId || !/^[a-zA-Z0-9_-]{3,64}$/.test(taskId)) return;
-  let task = (state.data?.tasks || []).find(t => t.id === taskId);
+  state._activeDeepLinkTaskId = taskId;
+  let task = (state.data?.tasks || []).find(t => t.id === taskId && !t.deletedAt && !t.deleted_at);
   if (!task) {
     try {
       const fetched = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
@@ -49,8 +66,16 @@ async function openDeepLinkedTask(taskId) {
         if (!state.data.tasks) state.data.tasks = [];
         if (!state.data.tasks.some(t => t.id === fetched.id)) state.data.tasks.push(fetched);
         task = fetched;
+      } else {
+        showToast(choose('تعذر العثور على المهمة أو تم نقلها لسلة المهملات.', 'Task not found or moved to trash.'), true);
+        state._activeDeepLinkTaskId = null;
+        return;
       }
-    } catch (e) {}
+    } catch (e) {
+      showToast(e?.message || choose('تعذر فتح المهمة المطلوبة أو لا تملك صلاحية الوصول إليها.', 'Could not open linked task or access denied.'), true);
+      state._activeDeepLinkTaskId = null;
+      return;
+    }
   }
   if (task) openTaskModal(task);
 }
@@ -59,6 +84,8 @@ export async function handleSubmit(event) {
   const form = event.target;
   if (!['project-form', 'task-form', 'user-form', 'role-form', 'activation-form', 'task-comment-form', 'template-form', 'force-password-form'].includes(form.id) && !form.dataset.action) return;
   event.preventDefault();
+  if (form.dataset.submitting === 'true') return;
+  form.dataset.submitting = 'true';
   const values = Object.fromEntries(new FormData(form).entries());
   const submitButton = form.querySelector('button[type="submit"]');
   if (submitButton) {
@@ -164,29 +191,36 @@ export async function handleSubmit(event) {
         externalAssignees = rawExternal ? rawExternal.split(/[,،]+/).map(s => s.trim()).filter(Boolean) : [];
       }
 
-      // Collect multiple reminders
+      // Collect multiple reminders (kept transactional via /api/reminders, never storing rem_temp_* in customFields)
       let reminders = [];
       try {
         reminders = JSON.parse(values.remindersJson || '[]');
       } catch (e) {
         reminders = [];
       }
+      let deletedReminderIds = [];
+      try {
+        deletedReminderIds = JSON.parse(values.deletedReminderIdsJson || '[]');
+      } catch (e) {
+        deletedReminderIds = [];
+      }
 
       delete values.additionalAssignees;
       delete values.externalAssignees;
       delete values.remindersJson;
+      delete values.deletedReminderIdsJson;
       delete values.dependencies;
       delete values.weight;
       delete values.progress;
 
       values.customFields = {
         additional_assignees: additionalAssignees,
-        external_assignees: externalAssignees,
-        reminders: reminders
+        external_assignees: externalAssignees
       };
 
       if (!values.projectId) {
-        values.projectId = state.activeProjectId || state.data.projects?.[0]?.id;
+        const activeProject = (state.data?.projects || []).find(p => !p.deletedAt && !p.deleted_at);
+        values.projectId = state.activeProjectId || activeProject?.id;
       }
 
       const isEdit = !!taskId;
@@ -199,11 +233,11 @@ export async function handleSubmit(event) {
 
       let result;
       try {
-        result = await api(isEdit ? `/api/tasks/${taskId}` : '/api/tasks', { method: isEdit ? 'PATCH' : 'POST', body: JSON.stringify(values) });
+        result = await api(isEdit ? `/api/tasks/${encodeURIComponent(taskId)}` : '/api/tasks', { method: isEdit ? 'PATCH' : 'POST', body: JSON.stringify(values) });
       } catch (err) {
-        if (err.message && err.message.includes('تعارض')) {
+        if (err.status === 409 || err.code === 'CONCURRENT_MODIFICATION_CONFLICT' || (err.message && err.message.includes('تعارض'))) {
           await refreshView(true);
-          showToast(err.message, true);
+          showToast(err.message || choose('تم تعديل هذه المهمة من قبل مستخدم آخر، يرجى إعادة المحاولة.', 'Task was modified concurrently. Please review and try again.'), true);
           return;
         }
         throw err;
@@ -232,24 +266,53 @@ export async function handleSubmit(event) {
           }
         }
 
-        // Sync any newly added reminders with /api/reminders
-        if (Array.isArray(reminders) && reminders.length > 0) {
-          for (const rem of reminders) {
-            if (!rem.id || rem.id.startsWith('rem_temp_')) {
-              const remindTime = rem.remindAt ? new Date(rem.remindAt) : null;
-              if (!remindTime || isNaN(remindTime.getTime())) continue;
-              api('/api/reminders', {
-                method: 'POST',
-                body: JSON.stringify({
-                  taskId: result.task.id,
-                  remindAt: remindTime.toISOString(),
-                  noteAr: rem.noteAr || values.titleAr || 'تذكير لمتابعة المهمة'
-                })
-              }).catch(err => console.warn('[Reminder dispatch note]', err));
+        // Synchronize queued reminder deletions and newly added reminders transactionally on save
+        let reminderSyncFailures = 0;
+        if (Array.isArray(deletedReminderIds) && deletedReminderIds.length > 0) {
+          for (const remId of deletedReminderIds) {
+            if (!remId || String(remId).startsWith('rem_temp_')) continue;
+            try {
+              await api(`/api/reminders/${encodeURIComponent(remId)}`, { method: 'DELETE' });
+              if (Array.isArray(state.data.reminders)) {
+                state.data.reminders = state.data.reminders.filter(r => r.id !== remId);
+              }
+            } catch (err) {
+              reminderSyncFailures++;
+              console.warn('[Reminder delete sync]', err);
             }
           }
         }
+        if (Array.isArray(reminders) && reminders.length > 0) {
+          if (!Array.isArray(state.data.reminders)) state.data.reminders = [];
+          for (const rem of reminders) {
+            if (!rem.id || String(rem.id).startsWith('rem_temp_')) {
+              const remindTime = rem.remindAt ? new Date(rem.remindAt) : null;
+              if (!remindTime || isNaN(remindTime.getTime())) continue;
+              try {
+                const remRes = await api('/api/reminders', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    taskId: result.task.id,
+                    remindAt: remindTime.toISOString(),
+                    noteAr: rem.noteAr || values.titleAr || 'تذكير لمتابعة المهمة'
+                  })
+                });
+                const savedRem = remRes?.reminder || remRes?.data || (remRes?.id ? remRes : null);
+                if (savedRem && savedRem.id && !state.data.reminders.some(r => r.id === savedRem.id)) {
+                  state.data.reminders.push(savedRem);
+                }
+              } catch (err) {
+                reminderSyncFailures++;
+                console.warn('[Reminder create sync]', err);
+              }
+            }
+          }
+        }
+        if (reminderSyncFailures > 0) {
+          showToast(choose('تم حفظ المهمة، لكن تعذر مزامنة بعض التذكيرات.', 'Task saved, but some reminders failed to sync.'), true);
+        }
       }
+      state._activeDeepLinkTaskId = null;
       closeModal();
       if (result.task) {
         if (typeof window.recordRecentLocalMutation === 'function') {
@@ -269,7 +332,8 @@ export async function handleSubmit(event) {
     }
     if (form.id === 'task-comment-form') {
       const taskId = form.dataset.taskId;
-      const res = await api(`/api/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify(values) });
+      if (!taskId) return;
+      const res = await api(`/api/tasks/${encodeURIComponent(taskId)}/comments`, { method: 'POST', body: JSON.stringify(values) });
       form.reset();
       if (res.comment) {
         if (!state.data.comments) state.data.comments = [];
@@ -277,13 +341,12 @@ export async function handleSubmit(event) {
           state.data.comments.push(res.comment);
         }
       }
-      const task = state.data.tasks.find(t => t.id === taskId);
+      const task = (state.data.tasks || []).find(t => t.id === taskId) || { id: taskId };
       const listEl = document.getElementById('task-comments-list');
       if (listEl) {
         listEl.innerHTML = renderTaskComments(task);
         listEl.scrollTop = listEl.scrollHeight;
       }
-      if (submitButton) submitButton.disabled = false;
       return;
     }
     
@@ -465,6 +528,7 @@ export async function handleSubmit(event) {
     if (form.id === 'activation-form') renderActivation(values.token, error.message);
     else showToast(error.message, true);
   } finally {
+    delete form.dataset.submitting;
     if (submitButton) {
       submitButton.disabled = false;
       submitButton.classList.remove('is-loading');
@@ -484,6 +548,7 @@ export async function handleClick(event) {
     projectMenu.style.display = 'none';
   }
   if (event.target.classList.contains('modal-backdrop')) {
+    state._activeDeepLinkTaskId = null;
     closeModal();
     return;
   }
@@ -698,6 +763,7 @@ export async function handleClick(event) {
     }
     invalidateBootstrapEtag();
     resetPrefetchSchedule();
+    resetSessionWorkspaceFilters();
     state.data = null;
     state.view = 'login';
     if (typeof history !== 'undefined' && history.replaceState) {
@@ -729,6 +795,7 @@ export async function handleClick(event) {
     }
     invalidateBootstrapEtag();
     resetPrefetchSchedule();
+    resetSessionWorkspaceFilters();
     state.data = null;
     state.view = 'login';
     if (typeof history !== 'undefined' && history.replaceState) {
@@ -747,7 +814,11 @@ export async function handleClick(event) {
     else openShortcutsCheatsheet();
     return;
   }
-  if (action === 'close-modal') { closeModal(); return; }
+  if (action === 'close-modal') {
+    state._activeDeepLinkTaskId = null;
+    closeModal();
+    return;
+  }
   if (action === 'show-notifications') {
     const existing = document.querySelector('.modal[data-modal="notifications"], .modal-notifications');
     if (existing) closeModal();
@@ -1076,7 +1147,7 @@ export async function handleClick(event) {
     const newName = window.prompt(choose('أدخل الاسم الجديد:', 'Enter new name:'), doc.originalName);
     if (!newName || newName === doc.originalName) return;
     try {
-      await api(`/api/documents/${docId}`, { method: 'PATCH', body: JSON.stringify({ originalName: newName }) });
+      await api(`/api/documents/${encodeURIComponent(docId)}`, { method: 'PATCH', body: JSON.stringify({ originalName: newName }) });
       doc.originalName = newName;
       await refreshView(true);
       const task = state.data?.tasks?.find(t => t.id === doc.taskId);
@@ -1103,7 +1174,7 @@ export async function handleClick(event) {
     const doc = state.data?.documents?.find(d => d.id === docId);
     const taskId = doc?.taskId;
     try {
-      await api(`/api/documents/${docId}`, { method: 'DELETE' });
+      await api(`/api/documents/${encodeURIComponent(docId)}`, { method: 'DELETE' });
       if (state.data?.documents) {
         state.data.documents = state.data.documents.filter(d => d.id !== docId);
       }
@@ -1146,28 +1217,44 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'delete-task') {
-    if (!window.confirm(choose('هل أنت متأكد من حذف هذه المهمة؟ سيتم نقلها لسلة المهملات.', 'Are you sure you want to delete this task? It will be moved to trash.'))) return;
     const taskId = target.dataset.taskId;
-    const originalTasks = [...(state.data.tasks || [])];
-    state.data.tasks = state.data.tasks.filter(t => t.id !== taskId);
+    if (!taskId) return;
+    const lockKey = `delete_task_${taskId}`;
+    if (_inFlightTaskActions.has(lockKey)) return;
+    if (!window.confirm(choose('هل أنت متأكد من حذف هذه المهمة؟ سيتم نقلها لسلة المهملات.', 'Are you sure you want to delete this task? It will be moved to trash.'))) return;
+    _inFlightTaskActions.add(lockKey);
+    const taskIdx = (state.data.tasks || []).findIndex(t => t.id === taskId);
+    const removedTask = taskIdx !== -1 ? state.data.tasks[taskIdx] : null;
+    state.data.tasks = (state.data.tasks || []).filter(t => t.id !== taskId);
+    state._activeDeepLinkTaskId = null;
     closeModal();
     renderView();
     showToast(choose('جاري حذف المهمة...', 'Deleting task...'));
     try {
-      await api(`/api/tasks/${taskId}`, { method: 'DELETE' });
+      await api(`/api/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
       state.trashLoaded = false;
       if (typeof navigator !== 'undefined' && navigator.onLine) await refreshView(true);
       showToast(choose('تم حذف المهمة بنجاح.', 'Task deleted successfully.'));
     } catch (error) {
-      state.data.tasks = originalTasks;
+      if (removedTask) {
+        if (!Array.isArray(state.data.tasks)) state.data.tasks = [];
+        if (!state.data.tasks.some(t => t.id === taskId)) {
+          state.data.tasks.splice(Math.min(taskIdx, state.data.tasks.length), 0, removedTask);
+        }
+      }
       renderView();
       showToast(error.message, true);
+    } finally {
+      _inFlightTaskActions.delete(lockKey);
     }
     return;
   }
   if (action === 'edit-task-comment') {
     const commentId = target.dataset.commentId;
     const taskId = target.dataset.taskId;
+    if (!commentId || !taskId) return;
+    const lockKey = `edit_comment_${commentId}`;
+    if (_inFlightTaskActions.has(lockKey)) return;
     const comment = (state.data.comments || []).find(c => c.id === commentId);
     if (!comment) return;
     const newContent = window.prompt(choose('تعديل التعليق:', 'Edit comment:'), comment.content);
@@ -1178,43 +1265,60 @@ export async function handleClick(event) {
       return;
     }
     if (trimmed === comment.content) return;
+    _inFlightTaskActions.add(lockKey);
+    target.disabled = true;
+    target.classList.add('is-loading');
     try {
-      const res = await api(`/api/tasks/${taskId}/comments/${commentId}`, {
+      const res = await api(`/api/tasks/${encodeURIComponent(taskId)}/comments/${encodeURIComponent(commentId)}`, {
         method: 'PATCH',
         body: JSON.stringify({ content: trimmed })
       });
       if (res.comment) {
         const idx = (state.data.comments || []).findIndex(c => c.id === commentId);
         if (idx !== -1) state.data.comments[idx] = res.comment;
-        const task = (state.data.tasks || []).find(t => t.id === taskId);
+        const task = (state.data.tasks || []).find(t => t.id === taskId) || { id: taskId };
         const listEl = document.getElementById('task-comments-list');
-        if (listEl && task) {
+        if (listEl) {
           listEl.innerHTML = renderTaskComments(task);
         }
         showToast(choose('تم تعديل التعليق بنجاح.', 'Comment updated successfully.'));
       }
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      _inFlightTaskActions.delete(lockKey);
+      target.disabled = false;
+      target.classList.remove('is-loading');
     }
     return;
   }
   if (action === 'delete-task-comment') {
     const commentId = target.dataset.commentId;
     const taskId = target.dataset.taskId;
+    if (!commentId || !taskId) return;
+    const lockKey = `delete_comment_${commentId}`;
+    if (_inFlightTaskActions.has(lockKey)) return;
     if (!window.confirm(choose('هل أنت متأكد من حذف هذا التعليق؟', 'Are you sure you want to delete this comment?'))) return;
+    _inFlightTaskActions.add(lockKey);
+    target.disabled = true;
+    target.classList.add('is-loading');
     try {
-      await api(`/api/tasks/${taskId}/comments/${commentId}`, { method: 'DELETE' });
+      await api(`/api/tasks/${encodeURIComponent(taskId)}/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE' });
       if (state.data.comments) {
         state.data.comments = state.data.comments.filter(c => c.id !== commentId);
       }
-      const task = (state.data.tasks || []).find(t => t.id === taskId);
+      const task = (state.data.tasks || []).find(t => t.id === taskId) || { id: taskId };
       const listEl = document.getElementById('task-comments-list');
-      if (listEl && task) {
+      if (listEl) {
         listEl.innerHTML = renderTaskComments(task);
       }
       showToast(choose('تم حذف التعليق بنجاح.', 'Comment deleted successfully.'));
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      _inFlightTaskActions.delete(lockKey);
+      target.disabled = false;
+      target.classList.remove('is-loading');
     }
     return;
   }
@@ -1382,10 +1486,12 @@ export async function handleClick(event) {
       openTaskModal(task);
       return;
     }
-    api(`/api/tasks/${taskId}`).then((fetched) => {
+    api(`/api/tasks/${encodeURIComponent(taskId)}`).then((fetched) => {
       if (fetched && fetched.id) {
         if (!state.data.tasks) state.data.tasks = [];
-        state.data.tasks.push(fetched);
+        if (!state.data.tasks.some(t => t.id === fetched.id)) {
+          state.data.tasks.push(fetched);
+        }
         openTaskModal(fetched);
       } else {
         showToast(choose('تعذر العثور على المهمة أو تم نقلها لسلة المهملات.', 'Task not found or was moved to trash.'), true);
@@ -1395,28 +1501,35 @@ export async function handleClick(event) {
     });
     return;
   }
+  if (action === 'clear-task-filters') {
+    state.taskFilter = 'all';
+    state.taskProjectFilter = 'all';
+    state.taskPriorityFilter = 'all';
+    if (state.searches) state.searches.tasks = '';
+    renderView();
+    return;
+  }
   if (action === 'task-filter') {
     state.taskFilter = target.dataset.filter;
-    target.closest('.segmented-control, .view-toolbar-start')?.querySelectorAll('.segmented-tab, .filter-tab').forEach(b => b.classList.toggle('active', b === target));
-    
-    // Surgical In-Place DOM Filtering: If board cards are present, toggle card visibility directly without full page innerHTML wipe
+    const tabGroup = target.closest('.segmented-control, .view-toolbar-start');
+    tabGroup?.querySelectorAll('.segmented-tab, .filter-tab').forEach(b => {
+      const isSelected = b === target;
+      b.classList.toggle('active', isSelected);
+      if (b.getAttribute('role') === 'tab') {
+        b.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      }
+    });
+
+    // Surgical In-Place DOM Filtering unified across all active filters & search query
     const board = document.querySelector('.board, .tasks-board, .board-columns');
     if (board && (state.view === 'tasks' || state.view === 'project-detail')) {
-      const currentUid = state.data?.user?.id;
       const cards = board.querySelectorAll('.task-card');
       if (cards.length) {
+        const taskMap = new Map((state.data?.tasks || []).map(t => [t.id, t]));
         cards.forEach(card => {
-          const taskId = card.dataset.taskId;
-          const task = (state.data?.tasks || []).find(t => t.id === taskId);
+          const task = taskMap.get(card.dataset.taskId);
           if (!task) return;
-          const matchesFilter = state.taskFilter === 'all' || 
-            (state.taskFilter === 'mine' && isTaskAssignedToUser(task, currentUid)) || 
-            (state.taskFilter === 'due_soon' && isDueSoon(task)) || 
-            (state.taskFilter === 'overdue' && isOverdue(task)) || 
-            (state.taskFilter === 'blocked' && task.status === 'blocked');
-          const matchesProject = !state.taskProjectFilter || state.taskProjectFilter === 'all' || task.projectId === state.taskProjectFilter;
-          const matchesPriority = !state.taskPriorityFilter || state.taskPriorityFilter === 'all' || task.priority === state.taskPriorityFilter;
-          card.style.display = (matchesFilter && matchesProject && matchesPriority) ? '' : 'none';
+          card.style.display = matchesTaskFilters(task) ? '' : 'none';
         });
         board.querySelectorAll('.board-column').forEach(col => {
           const visibleCards = col.querySelectorAll('.task-card:not([style*="display: none"])');
@@ -1936,6 +2049,10 @@ export async function handleClick(event) {
 let _searchDebounceTimer = null;
 
 export function handleInput(event) {
+  const dirtyTaskForm = event.target.closest?.('#task-form');
+  if (dirtyTaskForm) {
+    dirtyTaskForm.dataset.dirty = 'true';
+  }
   if (event.target.name === 'content' && event.target.closest('#task-comment-form')) {
     const val = event.target.value;
     const match = val.match(/@([a-zA-Z\u0600-\u06FF0-9_]*)$/);
@@ -2047,18 +2164,26 @@ export function handleInput(event) {
   const query = (event.target.value || '').trim().toLowerCase();
   state.searches[search] = event.target.value;
 
-  // Instant In-Place DOM Filtering (0ms Latency, Zero DOM Destruction, Zero Input Lag)
+  // Instant In-Place DOM Filtering unified with active tabs/project/priority filters
   if (search === 'tasks') {
+    const queryNorm = normalizeArabic(query);
+    const taskMap = new Map((state.data?.tasks || []).map(t => [t.id, t]));
     const cards = document.querySelectorAll('.task-card');
     cards.forEach(card => {
-      if (!query) {
+      const task = taskMap.get(card.dataset.taskId);
+      if (task) {
+        card.style.display = matchesTaskFilters(task) ? '' : 'none';
+        return;
+      }
+      if (!queryNorm) {
         card.style.display = '';
         return;
       }
-      const title = (card.querySelector('.task-card-title, strong')?.textContent || '').toLowerCase();
-      const code = (card.querySelector('.task-code, .badge')?.textContent || '').toLowerCase();
-      const assignee = (card.querySelector('.task-assignee, .avatar')?.getAttribute('title') || '').toLowerCase();
-      const match = title.includes(query) || code.includes(query) || assignee.includes(query);
+      const title = normalizeArabic(card.querySelector('h4, .task-card-title, strong')?.textContent || '');
+      const code = normalizeArabic(card.querySelector('.task-code, .badge')?.textContent || '');
+      const assigneeEl = card.querySelector('.task-primary-name, .task-assignee, .avatar');
+      const assignee = normalizeArabic(assigneeEl?.getAttribute('title') || assigneeEl?.textContent || '');
+      const match = title.includes(queryNorm) || code.includes(queryNorm) || assignee.includes(queryNorm);
       card.style.display = match ? '' : 'none';
     });
     // Update column counters smoothly
@@ -2221,6 +2346,10 @@ export async function handleChange(event) {
     return;
   }
 
+  if (event.target.form?.id === 'task-form') {
+    event.target.form.dataset.dirty = 'true';
+  }
+
   if (event.target.name === 'templateId' && event.target.form?.id === 'task-form') {
     const form = event.target.form;
     const templateId = event.target.value;
@@ -2256,7 +2385,14 @@ export async function handleChange(event) {
     if (badge) {
       const pMap = { not_started: 0, in_progress: 50, review: 80, approval: 80, done: 100 };
       const val = pMap[event.target.value];
-      badge.textContent = val !== undefined ? `(${val}%)` : '';
+      if (val !== undefined) {
+        badge.textContent = `(${val}%)`;
+      } else {
+        const taskId = event.target.form.dataset.taskId;
+        const currentTask = taskId ? (state.data?.tasks || []).find(t => t.id === taskId) : null;
+        const fallbackProg = badge.dataset.initialProgress ?? event.target.form?.dataset?.initialProgress ?? currentTask?.progress ?? 0;
+        badge.textContent = `(${fallbackProg}%)`;
+      }
     }
     return;
   }
@@ -2499,8 +2635,9 @@ async function queryGDriveStatus(sessionUrl, fileSize) {
 
 let _floatingUploadTimeout = null;
 let _floatingUploadRemoveTimeout = null;
+let _activeFloatingUploadJob = null;
 
-export function getOrCreateFloatingUploadWidget({ projectName, taskName, totalFiles }) {
+export function getOrCreateFloatingUploadWidget({ projectName, taskName, totalFiles, jobId = null }) {
   if (_floatingUploadTimeout) {
     clearTimeout(_floatingUploadTimeout);
     _floatingUploadTimeout = null;
@@ -2609,8 +2746,10 @@ export function updateFloatingUploadWidget({
   etaText,
   statusNote,
   isError,
-  isDone
+  isDone,
+  jobId = null
 }) {
+  if (jobId && _activeFloatingUploadJob && jobId !== _activeFloatingUploadJob) return;
   const widget = document.getElementById('floating-upload-manager');
   if (!widget) return;
 
@@ -2709,8 +2848,8 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
   const project = targetProjectId ? state.data?.projects?.find(p => p.id === targetProjectId) : null;
   const existingDocs = state.data?.documents ? state.data.documents.filter(d => (!d.deletedAt) && (taskId ? d.taskId === taskId : d.projectId === targetProjectId)) : [];
 
-  const projName = project ? project.nameAr : 'Project';
-  const taskName = task ? task.titleAr : (discipline || 'General');
+  const projName = project ? choose(project.nameAr, project.nameEn || project.nameAr) : 'Project';
+  const taskName = task ? choose(task.titleAr, task.titleEn || task.titleAr) : (discipline || 'General');
 
   const nextVersions = {};
   const getNextVersion = (ext) => {
@@ -2726,20 +2865,28 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
     return maxV + 1;
   };
 
-  const progressContainer = document.getElementById('upload-progress-container');
-  const progressBar = document.getElementById('upload-progress-bar');
-  const progressPercent = document.getElementById('upload-progress-percent');
-  const progressText = document.getElementById('upload-progress-text');
-  const dropzone = document.getElementById('task-dropzone');
+  const isSameTaskModalOpen = () => {
+    if (!isTaskModal || !taskId) return false;
+    const dz = document.getElementById('task-dropzone');
+    const inp = document.getElementById('task-upload-input');
+    return (dz?.dataset?.taskId === taskId) || (inp?.dataset?.taskId === taskId);
+  };
 
-  if (isTaskModal && progressContainer) progressContainer.style.display = 'block';
-  if (isTaskModal && dropzone) dropzone.style.pointerEvents = 'none';
+  const progressContainer = isSameTaskModalOpen() ? document.getElementById('upload-progress-container') : null;
+  const dropzone = isSameTaskModalOpen() ? document.getElementById('task-dropzone') : null;
+
+  if (progressContainer) progressContainer.style.display = 'block';
+  if (dropzone) dropzone.style.pointerEvents = 'none';
+
+  const uploadJobId = Symbol('uploadJob');
+  _activeFloatingUploadJob = uploadJobId;
 
   // Initialize Persistent Floating Upload Widget on document.body
   getOrCreateFloatingUploadWidget({
     projectName: projName,
     taskName: taskName,
-    totalFiles: files.length
+    totalFiles: files.length,
+    jobId: uploadJobId
   });
 
   // Screen WakeLock & Tab Close Protection for massive 10GB+ engineering files
@@ -2799,6 +2946,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
         : `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
 
       updateFloatingUploadWidget({
+        jobId: uploadJobId,
         fileName: file.name,
         fileIndex: i + 1,
         totalFiles: files.length,
@@ -2852,7 +3000,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
           ? `${(totalUploaded / (1024 * 1024 * 1024)).toFixed(2)} GB`
           : `${(totalUploaded / (1024 * 1024)).toFixed(1)} MB`;
 
-        if (isTaskModal) {
+        if (isSameTaskModalOpen()) {
           const bar = document.getElementById('upload-progress-bar');
           const pPercent = document.getElementById('upload-progress-percent');
           const pText = document.getElementById('upload-progress-text');
@@ -2885,6 +3033,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
         const etaText = etaSeconds < 60 ? `${etaSeconds} s` : `${Math.floor(etaSeconds / 60)}m`;
 
         updateFloatingUploadWidget({
+          jobId: uploadJobId,
           fileName: file.name,
           fileIndex: i + 1,
           totalFiles: files.length,
@@ -2971,6 +3120,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
           } catch (chunkErr) {
             chunkRetries++;
             updateFloatingUploadWidget({
+              jobId: uploadJobId,
               fileName: file.name,
               fileIndex: i + 1,
               totalFiles: files.length,
@@ -3014,7 +3164,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
     }
 
     await refreshView(true);
-    if (isTaskModal && taskId) {
+    if (isSameTaskModalOpen() && taskId) {
       const updatedTask = state.data?.tasks?.find(t => t.id === taskId);
       const docListEl = document.getElementById('task-documents-list');
       if (docListEl && updatedTask) {
@@ -3027,6 +3177,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
 
     // Mark floating widget as done
     updateFloatingUploadWidget({
+      jobId: uploadJobId,
       fileIndex: files.length,
       totalFiles: files.length,
       pct: 100,
@@ -3036,11 +3187,15 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
     showToast(choose('تم رفع المخطط وتوثيقه بنجاح إلى الخادم', 'Drawing uploaded & registered successfully'), 'upload');
   } catch (err) {
     updateFloatingUploadWidget({
+      jobId: uploadJobId,
       isError: true,
       statusNote: err.message
     });
     showToast(err.message, true);
   } finally {
+    if (_activeFloatingUploadJob === uploadJobId) {
+      _activeFloatingUploadJob = null;
+    }
     if (typeof window !== 'undefined') {
       window.removeEventListener('beforeunload', preventTabClose);
     }
@@ -3048,7 +3203,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
       try { wakeLock.release(); } catch (e) {}
       wakeLock = null;
     }
-    if (isTaskModal) {
+    if (isSameTaskModalOpen()) {
       const pContainer = document.getElementById('upload-progress-container');
       const bar = document.getElementById('upload-progress-bar');
       const dz = document.getElementById('task-dropzone');
@@ -3190,7 +3345,7 @@ if (typeof window !== 'undefined' && !window._taskDropzoneListenersSet) {
           files: cleanFiles,
           projectId: task.projectId,
           taskId: taskId,
-          discipline: task.categoryAr || 'عام',
+          discipline: choose(task.categoryAr, task.categoryEn || task.categoryAr) || 'عام',
           status: 'draft',
           isTaskModal: false
         });
@@ -3286,12 +3441,17 @@ export async function init() {
 
   // Instant 0ms Paint: If offline cache is available, pre-render workspace immediately
   const cachedData = getOfflineBootstrap();
+  let deepLinkOpened = false;
   if (cachedData && cachedData.user) {
     state.data = cachedData;
     if (!canAccessView(state.view)) {
       state.view = getFirstAllowedView();
     }
     renderApp();
+    if (pendingDeepLinkTaskId && (state.data.tasks || []).some(t => t.id === pendingDeepLinkTaskId && !t.deletedAt && !t.deleted_at)) {
+      deepLinkOpened = true;
+      openDeepLinkedTask(pendingDeepLinkTaskId);
+    }
   } else {
     renderLoading();
   }
@@ -3308,7 +3468,7 @@ export async function init() {
       state.settingsSection = 'profile';
       renderView(true);
     }
-    if (pendingDeepLinkTaskId) {
+    if (pendingDeepLinkTaskId && (!deepLinkOpened || !document.getElementById('task-form'))) {
       openDeepLinkedTask(pendingDeepLinkTaskId);
     }
     if (state.data?.user?.customFields?.calendarSystem) {
@@ -3540,8 +3700,9 @@ if (typeof window !== 'undefined' && !window._hashChangeListenerSet) {
         state.settingsSection = 'profile';
       }
       if (state.view !== viewPart || state.activeProjectId !== pid) {
-        switchView(viewPart, pid);
+        switchView(viewPart, pid, { deepLinkTaskId });
       } else {
+        if (deepLinkTaskId !== undefined) state._activeDeepLinkTaskId = deepLinkTaskId || null;
         renderView();
         if (viewPart === 'settings') {
           const main = document.getElementById('main-content');

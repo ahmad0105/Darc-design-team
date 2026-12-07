@@ -229,21 +229,39 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
     const raw = localStorage.getItem(STORAGE_QUEUE_KEY);
     const queue = raw ? JSON.parse(raw) : [];
 
-    // Outbox Compaction: If deleting a task/project that was only created locally in this outbox
+    // Outbox Compaction: Clean up obsolete/deleted task or project mutations safely
     if (method === 'DELETE') {
-      if (path.startsWith('/api/tasks/')) {
+      if (path.startsWith('/api/tasks/') && !path.includes('/comments/')) {
         const taskId = path.split('/')[3];
         const createdLocally = queue.some(m => m.method === 'POST' && m.path === '/api/tasks' && m.body?.id === taskId);
-        if (createdLocally) {
-          const compacted = queue.filter(m => !(
+        // Scrub deleted taskId out of any pending batch reorder items
+        const scrubbedQueue = [];
+        for (const m of queue) {
+          if (m.method === 'PATCH' && m.path === '/api/tasks/reorder' && Array.isArray(m.body?.items)) {
+            const remainingItems = m.body.items.filter(it => it?.id !== taskId);
+            if (remainingItems.length > 0) {
+              scrubbedQueue.push({ ...m, body: { ...m.body, items: remainingItems } });
+            }
+            continue;
+          }
+          if (
             (m.path === '/api/tasks' && m.body?.id === taskId) ||
             m.path === `/api/tasks/${taskId}` ||
             m.path.startsWith(`/api/tasks/${taskId}/`)
-          ));
-          localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(compacted));
+          ) {
+            if (createdLocally || m.method !== 'DELETE') {
+              continue; // Drop prior creates/patches for this deleted task
+            }
+          }
+          scrubbedQueue.push(m);
+        }
+        if (createdLocally) {
+          localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(scrubbedQueue));
           emitQueueChange();
           return { id: 'compacted', compacted: true };
         }
+        queue.length = 0;
+        queue.push(...scrubbedQueue);
       } else if (path.startsWith('/api/projects/')) {
         const projId = path.split('/')[3];
         const createdLocally = queue.some(m => m.method === 'POST' && m.path === '/api/projects' && m.body?.id === projId);
@@ -251,12 +269,25 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
           const orphanTaskIds = new Set(
             queue.filter(m => m.method === 'POST' && m.path === '/api/tasks' && m.body?.projectId === projId && m.body?.id).map(m => m.body.id)
           );
-          const compacted = queue.filter(m => !(
-            (m.path === '/api/projects' && m.body?.id === projId) ||
-            m.path === `/api/projects/${projId}` ||
-            (m.method === 'POST' && m.path === '/api/tasks' && m.body?.projectId === projId) ||
-            [...orphanTaskIds].some(tid => m.path === `/api/tasks/${tid}` || m.path.startsWith(`/api/tasks/${tid}/`))
-          ));
+          const compacted = [];
+          for (const m of queue) {
+            if (m.method === 'PATCH' && m.path === '/api/tasks/reorder' && Array.isArray(m.body?.items)) {
+              const remainingItems = m.body.items.filter(it => !orphanTaskIds.has(it?.id));
+              if (remainingItems.length > 0) {
+                compacted.push({ ...m, body: { ...m.body, items: remainingItems } });
+              }
+              continue;
+            }
+            if (
+              (m.path === '/api/projects' && m.body?.id === projId) ||
+              m.path === `/api/projects/${projId}` ||
+              (m.method === 'POST' && m.path === '/api/tasks' && m.body?.projectId === projId) ||
+              [...orphanTaskIds].some(tid => m.path === `/api/tasks/${tid}` || m.path.startsWith(`/api/tasks/${tid}/`))
+            ) {
+              continue;
+            }
+            compacted.push(m);
+          }
           localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(compacted));
           emitQueueChange();
           return { id: 'compacted', compacted: true };
@@ -264,9 +295,20 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
       }
     }
 
-    // Outbox Compaction for Task Reorder: merge items into single consolidated reorder
+    // Outbox Compaction for Task Reorder: coalesce only with trailing reorder when causal order is intact
     if (method === 'PATCH' && path === '/api/tasks/reorder' && body?.items && Array.isArray(body.items)) {
-      const existingReorderIdx = queue.findIndex(m => m.method === 'PATCH' && m.path === '/api/tasks/reorder');
+      let existingReorderIdx = -1;
+      for (let idx = queue.length - 1; idx >= 0; idx--) {
+        const qItem = queue[idx];
+        if (qItem.method === 'PATCH' && qItem.path === '/api/tasks/reorder') {
+          existingReorderIdx = idx;
+          break;
+        }
+        // Stop searching across causal barriers (create/delete/task patch after reorder)
+        if (qItem.path?.startsWith('/api/tasks')) {
+          break;
+        }
+      }
       if (existingReorderIdx !== -1) {
         const existing = queue[existingReorderIdx];
         const itemMap = new Map((existing.body?.items || []).map(i => [i.id, i]));
@@ -280,18 +322,14 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
     }
 
     // Outbox Compaction for Entity Updates (PATCH): coalesce successive edits to same entity
-    if (method === 'PATCH' && body && typeof body === 'object') {
+    if (method === 'PATCH' && path !== '/api/tasks/reorder' && body && typeof body === 'object') {
       const existingPatchIdx = queue.findIndex(m => m.method === 'PATCH' && m.path === path);
       if (existingPatchIdx !== -1) {
         const existing = queue[existingPatchIdx];
-        if (path === '/api/tasks/reorder' && Array.isArray(body.items)) {
-          // Coalesce reorder items into a unified latest batch without loss
-          const existingMap = new Map((existing.body?.items || []).map(it => [it.id, it]));
-          body.items.forEach(it => existingMap.set(it.id, it));
-          existing.body = { items: Array.from(existingMap.values()) };
-        } else {
-          existing.body = { ...(existing.body || {}), ...body };
-        }
+        const mergedCf = (existing.body?.customFields || body.customFields)
+          ? { ...(existing.body?.customFields || {}), ...(body.customFields || {}) }
+          : undefined;
+        existing.body = { ...(existing.body || {}), ...body, ...(mergedCf ? { customFields: mergedCf } : {}) };
         existing.createdAt = new Date().toISOString();
         localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(queue));
         emitQueueChange();
@@ -436,12 +474,25 @@ export function simulateOfflineMutation(path, method, body, state) {
   }
 
   // 2. Task Update: PATCH /api/tasks/:id
-  if (method === 'PATCH' && path.startsWith('/api/tasks/') && body) {
+  if (method === 'PATCH' && path.startsWith('/api/tasks/') && path !== '/api/tasks/reorder' && body) {
     const taskId = path.split('/')[3];
     const taskIndex = (state.data.tasks || []).findIndex(t => t.id === taskId);
     if (taskIndex !== -1) {
       const current = state.data.tasks[taskIndex];
-      const updated = { ...current, ...body, updatedAt: now, _isOfflinePending: true };
+      const mergedCF = (body.customFields || body.custom_fields)
+        ? { ...(current.customFields || current.custom_fields || {}), ...(body.customFields || body.custom_fields || {}) }
+        : current.customFields;
+      const updated = {
+        ...current,
+        ...body,
+        ...(mergedCF !== undefined ? { customFields: mergedCF } : {}),
+        updatedAt: now,
+        _isOfflinePending: true
+      };
+      if (body.status !== undefined && body.progress === undefined) {
+        const autoProgress = { not_started: 0, in_progress: 50, review: 80, approval: 80, done: 100 }[body.status];
+        if (autoProgress !== undefined) updated.progress = autoProgress;
+      }
       if (body.assigneeId !== undefined) {
         updated.assignee = state.data.users?.find(u => u.id === body.assigneeId) || null;
       }
@@ -547,9 +598,21 @@ export function simulateOfflineMutation(path, method, body, state) {
       body.items.forEach(item => {
         const t = state.data.tasks.find(x => x.id === item.id);
         if (t) {
-          if (item.status) t.status = item.status;
-          if (item.sortOrder) t.sortOrder = item.sortOrder;
+          if (item.status) {
+            t.status = item.status;
+            const autoP = { not_started: 0, in_progress: 50, review: 80, approval: 80, done: 100 }[item.status];
+            if (autoP !== undefined) t.progress = autoP;
+          }
+          const sOrder = (typeof item.sortOrder === 'number' && Number.isFinite(item.sortOrder))
+            ? item.sortOrder
+            : ((typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)) ? item.sort_order : null);
+          if (sOrder !== null) {
+            t.sortOrder = sOrder;
+            t.sort_order = sOrder;
+            t.customFields = { ...(t.customFields || {}), sortOrder: sOrder, sort_order: sOrder };
+          }
           if (item.customFields) t.customFields = { ...(t.customFields || {}), ...item.customFields };
+          t.updatedAt = now;
           t._isOfflinePending = true;
         }
       });

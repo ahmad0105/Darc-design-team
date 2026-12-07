@@ -1,4 +1,91 @@
 import { createDemoDataset } from './demo.data.js';
+import { sanitizeString } from '../../core/validator.js';
+import { generateSecureId } from '../../core/security.js';
+
+const VALID_DEMO_TASK_STATUSES = ['not_started', 'in_progress', 'review', 'approval', 'done', 'blocked', 'canceled'];
+const VALID_DEMO_TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'];
+
+function parseDemoStrictNumber(val) {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : null;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : null;
+  }
+  return null;
+}
+
+function parseDemoDateInput(val) {
+  if (val === undefined) return { provided: false, value: null };
+  if (val === null || val === '') return { provided: true, value: null };
+  if (typeof val !== 'string') return { provided: true, error: 'صيغة التاريخ غير صالحة' };
+  const trimmed = val.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const d = new Date(`${trimmed}T00:00:00Z`);
+    if (isNaN(d.getTime())) return { provided: true, error: 'التاريخ غير صالح' };
+    return { provided: true, value: trimmed };
+  }
+  const d = new Date(trimmed);
+  if (isNaN(d.getTime())) return { provided: true, error: 'التاريخ غير صالح' };
+  return { provided: true, value: d.toISOString().split('T')[0] };
+}
+
+function extractDemoSortOrder(task) {
+  if (!task || typeof task !== 'object') return 0;
+  const candidates = [
+    task.sortOrder,
+    task.sort_order,
+    task.customFields?.sortOrder,
+    task.customFields?.sort_order,
+    task.custom_fields?.sortOrder,
+    task.custom_fields?.sort_order
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'number' && Number.isFinite(c)) return c;
+  }
+  return 0;
+}
+
+function sanitizeDemoCustomFields(cf) {
+  if (!cf || typeof cf !== 'object' || Array.isArray(cf)) return {};
+  const clean = { ...cf };
+  delete clean.__proto__;
+  delete clean.constructor;
+  delete clean.prototype;
+  delete clean.tokenVersion;
+  delete clean.resetToken;
+  delete clean.resetExpiresAt;
+  if (Array.isArray(clean.dependencies)) {
+    clean.dependencies = clean.dependencies
+      .filter(x => typeof x === 'string' && x.trim().length > 0)
+      .map(x => x.trim().slice(0, 50));
+  }
+  if (Array.isArray(clean.additionalAssignees)) {
+    clean.additionalAssignees = clean.additionalAssignees
+      .filter(x => typeof x === 'string' && x.trim().length > 0)
+      .map(x => x.trim().slice(0, 50));
+  }
+  if (Array.isArray(clean.externalAssignees)) {
+    clean.externalAssignees = clean.externalAssignees
+      .filter(x => typeof x === 'string' && x.trim().length > 0)
+      .map(x => x.trim().replace(/<[^>]*>/g, '').replace(/[<>]/g, '').slice(0, 100));
+  }
+  return clean;
+}
+
+function getNextDemoProjectSortOrder(projectId) {
+  const sameProjectTasks = (_demoStore.tasks || []).filter(t => t.projectId === projectId);
+  if (sameProjectTasks.length === 0) return 0;
+  return Math.max(...sameProjectTasks.map(extractDemoSortOrder)) + 65536;
+}
+
+function cleanupPendingDemoRemindersForTask(taskId) {
+  if (!Array.isArray(_demoStore.reminders) || !taskId) return;
+  _demoStore.reminders = _demoStore.reminders.filter(r => r.taskId !== taskId || r.isSent);
+}
 
 // Auto-cleanup interval: Exactly 15 minutes (900,000 ms)
 // Automatically purges all demo mutations and restores pristine showcase state
@@ -88,78 +175,435 @@ function sanitizeDemoPatch(updates) {
   delete clean.__proto__;
   delete clean.constructor;
   delete clean.prototype;
+  delete clean.id;
+  delete clean.projectId;
+  delete clean.project_id;
+  delete clean.createdAt;
+  delete clean.created_at;
+  delete clean.type;
+  delete clean.expectedUpdatedAt;
+  delete clean.forceOverwrite;
   return clean;
 }
 
-export function applyDemoTaskUpdate(taskId, updates) {
+export function updateDemoTaskStrict(taskId, updates = {}) {
   checkAndAutoReset();
   const task = _demoStore.tasks.find(t => t.id === taskId);
-  if (task) {
-    const cleanUpdates = sanitizeDemoPatch(updates);
-    const oldStatus = task.status;
-    Object.assign(task, cleanUpdates, { updatedAt: new Date().toISOString() });
-    if (cleanUpdates.status && cleanUpdates.progress === undefined) {
+  if (!task) return { task: null, error: 'المهمة غير موجودة', status: 404 };
+
+  if (updates.expectedUpdatedAt && !updates.forceOverwrite && task.updatedAt) {
+    const serverMs = new Date(task.updatedAt).getTime();
+    const expectedMs = new Date(updates.expectedUpdatedAt).getTime();
+    if (Number.isFinite(serverMs) && Number.isFinite(expectedMs) && serverMs - expectedMs > 2000) {
+      return {
+        task: null,
+        error: 'تعارض في التعديل: قام عضو آخر في الفريق بتحديث هذه المهمة أثناء قيامك بالعمل عليها.',
+        code: 'CONCURRENT_MODIFICATION_CONFLICT',
+        status: 409,
+        latestTask: task
+      };
+    }
+  }
+
+  const cleanUpdates = sanitizeDemoPatch(updates);
+  const oldStatus = task.status;
+  const normalizedUpdates = {};
+
+  const titleArIn = cleanUpdates.titleAr !== undefined ? cleanUpdates.titleAr : cleanUpdates.title_ar;
+  if (titleArIn !== undefined) {
+    const cleaned = sanitizeString(String(titleArIn || '')).slice(0, 255);
+    if (!cleaned) return { task: null, error: 'اسم المهمة بالعربية لا يمكن أن يكون فارغاً', status: 400 };
+    normalizedUpdates.titleAr = cleaned;
+  }
+
+  const titleEnIn = cleanUpdates.titleEn !== undefined ? cleanUpdates.titleEn : cleanUpdates.title_en;
+  if (titleEnIn !== undefined) {
+    normalizedUpdates.titleEn = sanitizeString(String(titleEnIn || '')).slice(0, 255);
+  }
+
+  const descArIn = cleanUpdates.descriptionAr !== undefined ? cleanUpdates.descriptionAr : cleanUpdates.description_ar;
+  if (descArIn !== undefined) {
+    normalizedUpdates.descriptionAr = sanitizeString(String(descArIn || '')).slice(0, 4000);
+  }
+
+  const descEnIn = cleanUpdates.descriptionEn !== undefined ? cleanUpdates.descriptionEn : cleanUpdates.description_en;
+  if (descEnIn !== undefined) {
+    normalizedUpdates.descriptionEn = sanitizeString(String(descEnIn || '')).slice(0, 4000);
+  }
+
+  const typeArIn = cleanUpdates.typeAr !== undefined ? cleanUpdates.typeAr : cleanUpdates.type_ar;
+  if (typeArIn !== undefined) {
+    normalizedUpdates.typeAr = typeArIn ? sanitizeString(String(typeArIn)).slice(0, 50) : null;
+  }
+
+  const typeEnIn = cleanUpdates.typeEn !== undefined ? cleanUpdates.typeEn : cleanUpdates.type_en;
+  if (typeEnIn !== undefined) {
+    normalizedUpdates.typeEn = typeEnIn ? sanitizeString(String(typeEnIn)).slice(0, 50) : null;
+  }
+
+  if (cleanUpdates.status !== undefined) {
+    if (!VALID_DEMO_TASK_STATUSES.includes(cleanUpdates.status)) {
+      return { task: null, error: 'حالة المهمة غير صالحة', status: 400 };
+    }
+    normalizedUpdates.status = cleanUpdates.status;
+  }
+
+  if (cleanUpdates.priority !== undefined) {
+    if (!VALID_DEMO_TASK_PRIORITIES.includes(cleanUpdates.priority)) {
+      return { task: null, error: 'أولوية المهمة غير صالحة', status: 400 };
+    }
+    normalizedUpdates.priority = cleanUpdates.priority;
+  }
+
+  if (cleanUpdates.weight !== undefined) {
+    const parsedW = parseDemoStrictNumber(cleanUpdates.weight);
+    if (parsedW === null) return { task: null, error: 'قيمة وزن المهمة غير صالحة', status: 400 };
+    normalizedUpdates.weight = Math.max(1, Math.min(100, Math.round(parsedW)));
+  }
+
+  const rawProgress = cleanUpdates.progress;
+  const hasExplicitProgress = rawProgress !== undefined && rawProgress !== null && rawProgress !== '';
+  if (hasExplicitProgress) {
+    const parsedP = parseDemoStrictNumber(rawProgress);
+    if (parsedP === null) return { task: null, error: 'قيمة نسبة الإنجاز غير صالحة', status: 400 };
+    normalizedUpdates.progress = Math.max(0, Math.min(100, Math.round(parsedP)));
+  }
+
+  for (const [camel, snake] of [['assigneeId', 'assignee_id'], ['reviewerId', 'reviewer_id'], ['approverId', 'approver_id'], ['parentTaskId', 'parent_task_id'], ['templateId', 'template_id']]) {
+    const fkVal = cleanUpdates[camel] !== undefined ? cleanUpdates[camel] : cleanUpdates[snake];
+    if (fkVal !== undefined) {
+      normalizedUpdates[camel] = (typeof fkVal === 'string' && fkVal.trim()) ? fkVal.trim() : null;
+    }
+  }
+
+  const startRaw = cleanUpdates.startDate !== undefined ? cleanUpdates.startDate : cleanUpdates.start_date;
+  const dueRaw = cleanUpdates.dueDate !== undefined ? cleanUpdates.dueDate : cleanUpdates.due_date;
+  const parsedStart = parseDemoDateInput(startRaw);
+  if (parsedStart.error) return { task: null, error: parsedStart.error, status: 400 };
+  const parsedDue = parseDemoDateInput(dueRaw);
+  if (parsedDue.error) return { task: null, error: parsedDue.error, status: 400 };
+  if (parsedStart.provided) normalizedUpdates.startDate = parsedStart.value;
+  if (parsedDue.provided) normalizedUpdates.dueDate = parsedDue.value;
+
+  if (parsedStart.provided || parsedDue.provided) {
+    const effStart = normalizedUpdates.startDate !== undefined ? normalizedUpdates.startDate : task.startDate;
+    const effDue = normalizedUpdates.dueDate !== undefined ? normalizedUpdates.dueDate : task.dueDate;
+    if (effStart && effDue && String(effDue).slice(0, 10) < String(effStart).slice(0, 10)) {
+      return { task: null, error: 'تاريخ الانتهاء يجب أن يكون مساوياً أو لاحقاً لتاريخ البدء', status: 400 };
+    }
+  }
+
+  if (cleanUpdates.sortOrder !== undefined || cleanUpdates.sort_order !== undefined) {
+    const rawSort = cleanUpdates.sortOrder !== undefined ? cleanUpdates.sortOrder : cleanUpdates.sort_order;
+    const parsedSort = parseDemoStrictNumber(rawSort);
+    if (parsedSort === null) return { task: null, error: 'قيمة الترتيب (sortOrder) غير صالحة', status: 400 };
+    normalizedUpdates.sortOrder = parsedSort;
+  }
+
+  const nextCFInput = cleanUpdates.customFields !== undefined ? cleanUpdates.customFields : cleanUpdates.custom_fields;
+  if (nextCFInput !== undefined || Array.isArray(cleanUpdates.dependencies) || normalizedUpdates.sortOrder !== undefined) {
+    const existingCF = (task.customFields && typeof task.customFields === 'object') ? task.customFields : {};
+    const depUpdate = Array.isArray(cleanUpdates.dependencies) ? { dependencies: cleanUpdates.dependencies } : {};
+    const sortUpdate = normalizedUpdates.sortOrder !== undefined ? { sortOrder: normalizedUpdates.sortOrder, sort_order: normalizedUpdates.sortOrder } : {};
+    normalizedUpdates.customFields = sanitizeDemoCustomFields({
+      ...existingCF,
+      ...(nextCFInput && typeof nextCFInput === 'object' ? nextCFInput : {}),
+      ...depUpdate,
+      ...sortUpdate
+    });
+    if (Array.isArray(normalizedUpdates.customFields.dependencies)) {
+      normalizedUpdates.dependencies = normalizedUpdates.customFields.dependencies;
+    }
+  }
+
+  const nextStatus = normalizedUpdates.status || task.status;
+  if (nextStatus === 'done' && oldStatus !== 'done') {
+    const deps = normalizedUpdates.customFields?.dependencies || normalizedUpdates.dependencies || task.customFields?.dependencies || task.dependencies || [];
+    if (Array.isArray(deps) && deps.length > 0) {
+      const hasIncomplete = deps.some(depId => {
+        const dep = _demoStore.tasks.find(t => t.id === depId);
+        return dep && dep.status !== 'done' && dep.status !== 'completed';
+      });
+      if (hasIncomplete) {
+        return { task: null, error: 'لا يمكن إكمال المهمة قبل إنجاز المهام المعتمدة عليها', code: 'INCOMPLETE_DEPENDENCIES', status: 400 };
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+  Object.assign(task, normalizedUpdates, { updatedAt: now });
+
+  if (normalizedUpdates.status && !hasExplicitProgress) {
+    if (task.status === 'blocked' && (oldStatus === 'done' || task.progress >= 100)) {
+      task.progress = 80;
+    } else {
       const autoP = calculateDemoAutoProgress(task.status);
       if (autoP !== null) {
         task.progress = autoP;
       }
     }
-    if (cleanUpdates.status && oldStatus !== cleanUpdates.status && Array.isArray(_demoStore.auditLogs)) {
-      _demoStore.auditLogs.unshift({
-        id: 'aud_demo_' + Math.random().toString(36).substring(2, 8),
-        userId: 'usr_demo',
-        action: 'status_change',
-        entityType: 'task',
-        entityId: task.id,
-        details: {
-          title: task.titleAr || task.titleEn || task.title || 'Demo Task',
-          oldStatus,
-          newStatus: cleanUpdates.status
-        },
-        createdAt: new Date().toISOString()
-      });
-    }
-    recalculateDemoProjectProgress(task.projectId);
-    bumpDemoVersion();
-    return task;
   }
-  return null;
+
+  if (task.status === 'done' && oldStatus !== 'done') {
+    task.completedAt = now;
+  } else if (normalizedUpdates.status && task.status !== 'done' && oldStatus === 'done') {
+    task.completedAt = null;
+  }
+
+  if (task.status === 'done' || task.status === 'canceled') {
+    cleanupPendingDemoRemindersForTask(task.id);
+  }
+
+  if (normalizedUpdates.status && oldStatus !== normalizedUpdates.status && Array.isArray(_demoStore.auditLogs)) {
+    _demoStore.auditLogs.unshift({
+      id: 'aud_demo_' + Math.random().toString(36).substring(2, 8),
+      userId: 'usr_demo',
+      action: 'status_change',
+      entityType: 'task',
+      entityId: task.id,
+      details: {
+        title: task.titleAr || task.titleEn || task.title || 'Demo Task',
+        oldStatus,
+        newStatus: normalizedUpdates.status
+      },
+      createdAt: now
+    });
+  }
+  recalculateDemoProjectProgress(task.projectId);
+  bumpDemoVersion();
+  return { task, status: 200 };
+}
+
+export function applyDemoTaskUpdate(taskId, updates) {
+  const res = updateDemoTaskStrict(taskId, updates);
+  return res.task || null;
+}
+
+export function applyDemoTasksReorder(items = []) {
+  checkAndAutoReset();
+  if (!Array.isArray(items) || items.length === 0) {
+    return { ok: true, items: [] };
+  }
+
+  const now = new Date().toISOString();
+  const plannedStatusMap = new Map();
+
+  for (const item of items) {
+    if (!item || !item.id) continue;
+    if (item.status !== undefined && item.status !== null && !VALID_DEMO_TASK_STATUSES.includes(item.status)) {
+      return { ok: false, status: 400, error: 'حالة المهمة غير صالحة' };
+    }
+    if (item.sortOrder !== undefined || item.sort_order !== undefined) {
+      const rawSort = item.sortOrder !== undefined ? item.sortOrder : item.sort_order;
+      if (parseDemoStrictNumber(rawSort) === null) {
+        return { ok: false, status: 400, error: 'قيمة الترتيب (sortOrder) غير صالحة' };
+      }
+    }
+    if (item.status) {
+      plannedStatusMap.set(item.id, item.status);
+    }
+  }
+
+  for (const item of items) {
+    if (!item || !item.id) continue;
+    const task = _demoStore.tasks.find(t => t.id === item.id);
+    if (!task) continue;
+    const nextStatus = item.status || task.status;
+    if (nextStatus === 'done' && task.status !== 'done') {
+      const deps = task.customFields?.dependencies || task.dependencies || [];
+      if (Array.isArray(deps) && deps.length > 0) {
+        const hasIncomplete = deps.some(depId => {
+          const batchStatus = plannedStatusMap.get(depId);
+          if (batchStatus) return batchStatus !== 'done' && batchStatus !== 'completed';
+          const dep = _demoStore.tasks.find(t => t.id === depId);
+          return dep && dep.status !== 'done' && dep.status !== 'completed';
+        });
+        if (hasIncomplete) {
+          return {
+            ok: false,
+            status: 400,
+            code: 'INCOMPLETE_DEPENDENCIES',
+            error: 'لا يمكن إكمال المهمة قبل إنجاز المهام المعتمدة عليها'
+          };
+        }
+      }
+    }
+  }
+
+  const appliedItems = [];
+  const affectedProjects = new Set();
+
+  for (const item of items) {
+    if (!item || !item.id) continue;
+    const task = _demoStore.tasks.find(t => t.id === item.id);
+    if (!task) continue;
+
+    const existingSortOrder = extractDemoSortOrder(task);
+    const hasIncomingSort = item.sortOrder !== undefined || item.sort_order !== undefined;
+    const sortOrderVal = hasIncomingSort
+      ? parseDemoStrictNumber(item.sortOrder !== undefined ? item.sortOrder : item.sort_order)
+      : existingSortOrder;
+    const effectiveStatus = item.status || task.status;
+    const isStatusChanging = effectiveStatus !== task.status;
+    const isSortChanging = sortOrderVal !== existingSortOrder;
+
+    if (!isStatusChanging && !isSortChanging) continue;
+
+    const oldStatus = task.status;
+    task.status = effectiveStatus;
+    task.sortOrder = sortOrderVal;
+    const existingCF = (task.customFields && typeof task.customFields === 'object') ? task.customFields : {};
+    task.customFields = { ...existingCF, sortOrder: sortOrderVal, sort_order: sortOrderVal };
+    task.updatedAt = now;
+
+    if (isStatusChanging) {
+      if (effectiveStatus === 'blocked' && (oldStatus === 'done' || task.progress >= 100)) {
+        task.progress = 80;
+      } else {
+        const autoP = calculateDemoAutoProgress(effectiveStatus);
+        if (autoP !== null) task.progress = autoP;
+      }
+      if (effectiveStatus === 'done' && oldStatus !== 'done') {
+        task.completedAt = now;
+      } else if (effectiveStatus !== 'done' && oldStatus === 'done') {
+        task.completedAt = null;
+      }
+      if (effectiveStatus === 'done' || effectiveStatus === 'canceled') {
+        cleanupPendingDemoRemindersForTask(task.id);
+      }
+      if (Array.isArray(_demoStore.auditLogs)) {
+        _demoStore.auditLogs.unshift({
+          id: 'aud_demo_' + Math.random().toString(36).substring(2, 8),
+          userId: 'usr_demo',
+          action: 'status_change',
+          entityType: 'task',
+          entityId: task.id,
+          details: { title: task.titleAr || task.titleEn || 'Demo Task', oldStatus, newStatus: effectiveStatus },
+          createdAt: now
+        });
+      }
+    }
+
+    affectedProjects.add(task.projectId);
+    appliedItems.push({
+      id: task.id,
+      projectId: task.projectId,
+      project_id: task.projectId,
+      status: task.status,
+      sortOrder: sortOrderVal,
+      progress: task.progress,
+      updatedAt: now,
+      updated_at: now,
+      ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {})
+    });
+  }
+
+  for (const pid of affectedProjects) {
+    recalculateDemoProjectProgress(pid);
+  }
+  if (appliedItems.length > 0) bumpDemoVersion();
+  return { ok: true, items: appliedItems };
+}
+
+export function createDemoTaskStrict(taskData = {}) {
+  checkAndAutoReset();
+  const projectId = taskData.projectId || taskData.project_id || 'prj_demo_villa';
+  if (taskData.projectId || taskData.project_id) {
+    const projectExists = (_demoStore.projects || []).some(p => p.id === projectId);
+    if (!projectExists) return { task: null, error: 'المشروع غير موجود', status: 404 };
+  }
+
+  const rawTitleAr = taskData.titleAr !== undefined ? taskData.titleAr : (taskData.title_ar !== undefined ? taskData.title_ar : taskData.title);
+  const titleAr = sanitizeString(String(rawTitleAr !== undefined ? rawTitleAr : 'مهمة تجريبية جديدة')).slice(0, 255);
+  if (!titleAr) {
+    return { task: null, error: 'اسم المهمة مطلوب', status: 400 };
+  }
+  const rawTitleEn = taskData.titleEn !== undefined ? taskData.titleEn : (taskData.title_en !== undefined ? taskData.title_en : taskData.title);
+  const titleEn = sanitizeString(String(rawTitleEn || titleAr || 'New Demo Task')).slice(0, 255);
+
+  const status = VALID_DEMO_TASK_STATUSES.includes(taskData.status) ? taskData.status : 'not_started';
+
+  let progress;
+  const rawProgress = taskData.progress;
+  if (rawProgress === undefined || rawProgress === null || rawProgress === '') {
+    const autoP = calculateDemoAutoProgress(status);
+    progress = autoP !== null ? autoP : 0;
+  } else {
+    const parsedProg = parseDemoStrictNumber(rawProgress);
+    if (parsedProg === null) return { task: null, error: 'قيمة نسبة الإنجاز غير صالحة', status: 400 };
+    progress = Math.max(0, Math.min(100, Math.round(parsedProg)));
+  }
+
+  let weight = 1;
+  if (taskData.weight !== undefined && taskData.weight !== null && taskData.weight !== '') {
+    const parsedWeight = parseDemoStrictNumber(taskData.weight);
+    if (parsedWeight === null) return { task: null, error: 'قيمة وزن المهمة غير صالحة', status: 400 };
+    weight = Math.max(1, Math.min(100, Math.round(parsedWeight)));
+  }
+
+  const parsedStart = parseDemoDateInput(taskData.startDate !== undefined ? taskData.startDate : taskData.start_date);
+  if (parsedStart.error) return { task: null, error: parsedStart.error, status: 400 };
+  const parsedDue = parseDemoDateInput(taskData.dueDate !== undefined ? taskData.dueDate : taskData.due_date);
+  if (parsedDue.error) return { task: null, error: parsedDue.error, status: 400 };
+
+  const startDate = parsedStart.provided ? parsedStart.value : new Date().toISOString().split('T')[0];
+  const dueDate = parsedDue.provided ? parsedDue.value : new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0];
+  if (startDate && dueDate && String(dueDate).slice(0, 10) < String(startDate).slice(0, 10)) {
+    return { task: null, error: 'تاريخ الانتهاء يجب أن يكون مساوياً أو لاحقاً لتاريخ البدء', status: 400 };
+  }
+
+  const incomingSort = taskData.sortOrder !== undefined ? taskData.sortOrder : (taskData.sort_order !== undefined ? taskData.sort_order : taskData.customFields?.sortOrder);
+  const parsedSort = parseDemoStrictNumber(incomingSort);
+  const sortOrder = parsedSort !== null ? parsedSort : getNextDemoProjectSortOrder(projectId);
+
+  const customFields = sanitizeDemoCustomFields({
+    ...(taskData.customFields || taskData.custom_fields || {}),
+    ...(Array.isArray(taskData.dependencies) ? { dependencies: taskData.dependencies } : {}),
+    sortOrder,
+    sort_order: sortOrder
+  });
+
+  const cleanFk = (val) => (typeof val === 'string' && val.trim().length > 0) ? val.trim() : null;
+  const now = new Date().toISOString();
+
+  const newTask = {
+    id: (typeof taskData.id === 'string' && /^tsk_[a-zA-Z0-9_-]{6,36}$/.test(taskData.id))
+      ? taskData.id
+      : ('tsk_demo_' + Math.random().toString(36).slice(2, 8)),
+    projectId,
+    titleAr,
+    titleEn,
+    descriptionAr: sanitizeString(String(taskData.descriptionAr || taskData.description_ar || '')).slice(0, 4000),
+    descriptionEn: sanitizeString(String(taskData.descriptionEn || taskData.description_en || '')).slice(0, 4000),
+    status,
+    priority: VALID_DEMO_TASK_PRIORITIES.includes(taskData.priority) ? taskData.priority : 'medium',
+    weight,
+    progress,
+    sortOrder,
+    assigneeId: cleanFk(taskData.assigneeId || taskData.assignee_id),
+    reviewerId: cleanFk(taskData.reviewerId || taskData.reviewer_id),
+    approverId: cleanFk(taskData.approverId || taskData.approver_id),
+    parentTaskId: cleanFk(taskData.parentTaskId || taskData.parent_task_id),
+    templateId: cleanFk(taskData.templateId || taskData.template_id),
+    typeAr: (taskData.typeAr || taskData.type_ar) ? sanitizeString(String(taskData.typeAr || taskData.type_ar)).slice(0, 50) : null,
+    typeEn: (taskData.typeEn || taskData.type_en) ? sanitizeString(String(taskData.typeEn || taskData.type_en)).slice(0, 50) : null,
+    customFields,
+    ...(Array.isArray(customFields.dependencies) ? { dependencies: customFields.dependencies } : {}),
+    startDate,
+    dueDate,
+    completedAt: status === 'done' ? now : null,
+    createdAt: now,
+    updatedAt: now
+  };
+  _demoStore.tasks.push(newTask);
+  recalculateDemoProjectProgress(newTask.projectId);
+  bumpDemoVersion();
+  return { task: newTask, status: 201 };
 }
 
 export function createDemoTask(taskData = {}) {
-  checkAndAutoReset();
-  const status = ['not_started', 'in_progress', 'review', 'approval', 'done', 'blocked', 'canceled'].includes(taskData.status) ? taskData.status : 'not_started';
-  let progress;
-  if (taskData.progress !== undefined && taskData.progress !== null && !isNaN(Number(taskData.progress))) {
-    progress = Math.max(0, Math.min(100, Math.round(Number(taskData.progress))));
-  } else {
-    const autoP = calculateDemoAutoProgress(status);
-    progress = autoP !== null ? autoP : 0;
-  }
-  const rawWeight = Number(taskData.weight);
-  const weight = (!isNaN(rawWeight) && rawWeight >= 1) ? Math.min(100, Math.round(rawWeight)) : 5;
-  const newTask = {
-    id: taskData.id || ('tsk_demo_' + Math.random().toString(36).substr(2, 6)),
-    projectId: taskData.projectId || 'prj_demo_villa',
-    titleAr: taskData.titleAr || taskData.title || 'مهمة تجريبية جديدة',
-    titleEn: taskData.titleEn || taskData.title || 'New Demo Task',
-    descriptionAr: taskData.descriptionAr || '',
-    descriptionEn: taskData.descriptionEn || '',
-    status,
-    priority: ['low', 'medium', 'high', 'urgent'].includes(taskData.priority) ? taskData.priority : 'medium',
-    weight,
-    progress,
-    assigneeId: taskData.assigneeId || 'usr_demo_arch',
-    reviewerId: taskData.reviewerId || 'usr_demo',
-    startDate: taskData.startDate || new Date().toISOString().split('T')[0],
-    dueDate: taskData.dueDate || new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0],
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  };
-  _demoStore.tasks.unshift(newTask);
-  recalculateDemoProjectProgress(newTask.projectId);
-  bumpDemoVersion();
-  return newTask;
+  const res = createDemoTaskStrict(taskData);
+  return res.task;
 }
 
 export function addDemoDocument(docData = {}) {
@@ -222,9 +666,11 @@ export function deleteDemoTask(taskId) {
   if (idx !== -1) {
     const [task] = _demoStore.tasks.splice(idx, 1);
     const now = new Date().toISOString();
-    const trashed = { ...task, type: 'task', deletedAt: now };
+    const trashed = { ...task, status: 'canceled', completedAt: null, type: 'task', deletedAt: now };
     if (!_demoStore.trash) _demoStore.trash = [];
     _demoStore.trash.unshift(trashed);
+
+    cleanupPendingDemoRemindersForTask(taskId);
 
     const remainingDocs = [];
     for (const d of _demoStore.documents) {
@@ -356,6 +802,12 @@ export function restoreDemoItem(type, id) {
   const idx = _demoStore.trash.findIndex(item => item.id === id);
   if (idx === -1) return false;
 
+  const targetEntry = _demoStore.trash[idx];
+  const resolvedType = type || targetEntry.type;
+  if (resolvedType === 'task' && targetEntry.projectId && !(_demoStore.projects || []).some(p => p.id === targetEntry.projectId)) {
+    return false;
+  }
+
   const [item] = _demoStore.trash.splice(idx, 1);
   const deletedAtMs = item.deletedAt ? new Date(item.deletedAt).getTime() : 0;
   delete item.deletedAt;
@@ -374,6 +826,11 @@ export function restoreDemoItem(type, id) {
         const restoredTask = { ...entry };
         delete restoredTask.deletedAt;
         delete restoredTask.type;
+        if (restoredTask.status === 'canceled') {
+          restoredTask.status = 'not_started';
+          restoredTask.progress = 0;
+          restoredTask.completedAt = null;
+        }
         _demoStore.tasks.unshift(restoredTask);
       } else if (isCascade && entry.type === 'document') {
         const restoredDoc = { ...entry };
@@ -388,6 +845,11 @@ export function restoreDemoItem(type, id) {
     recalculateDemoProjectProgress(item.id);
   } else if (type === 'task' || item.type === 'task') {
     delete item.type;
+    if (item.status === 'canceled') {
+      item.status = 'not_started';
+      item.progress = 0;
+      item.completedAt = null;
+    }
     _demoStore.tasks.unshift(item);
 
     // Cascade-restore documents deleted with this task
@@ -433,29 +895,117 @@ export function emptyDemoTrash() {
   return true;
 }
 
-export function updateDemoComment(commentId, content) {
+export function updateDemoComment(commentId, content, options = {}) {
   checkAndAutoReset();
-  if (!_demoStore.comments) return null;
-  const cmt = _demoStore.comments.find(c => c.id === commentId);
-  if (cmt) {
-    cmt.content = content;
-    cmt.updatedAt = new Date().toISOString();
-    bumpDemoVersion();
-    return cmt;
+  if (!_demoStore.comments) return options.detailed ? { comment: null, error: 'التعليق غير موجود', status: 404 } : null;
+  const cmt = _demoStore.comments.find(c =>
+    c.id === commentId &&
+    !c.deletedAt &&
+    (!options.taskId || c.taskId === options.taskId)
+  );
+  if (!cmt) {
+    return options.detailed ? { comment: null, error: 'التعليق غير موجود', status: 404 } : null;
   }
-  return null;
+  if (options.userId && options.roleId !== 'admin' && cmt.userId !== options.userId) {
+    return options.detailed ? { comment: null, error: 'غير مصرح لك بتعديل هذا التعليق', status: 403 } : null;
+  }
+  cmt.content = sanitizeString(String(content || '')).slice(0, 5000);
+  cmt.updatedAt = new Date().toISOString();
+  bumpDemoVersion();
+  return options.detailed ? { comment: cmt, status: 200 } : cmt;
 }
 
-export function deleteDemoComment(commentId) {
+export function deleteDemoComment(commentId, options = {}) {
   checkAndAutoReset();
-  if (!_demoStore.comments) return false;
-  const idx = _demoStore.comments.findIndex(c => c.id === commentId);
-  if (idx !== -1) {
-    _demoStore.comments.splice(idx, 1);
-    bumpDemoVersion();
-    return true;
+  if (!_demoStore.comments) return options.detailed ? { ok: false, error: 'التعليق غير موجود', status: 404 } : false;
+  const cmt = _demoStore.comments.find(c =>
+    c.id === commentId &&
+    !c.deletedAt &&
+    (!options.taskId || c.taskId === options.taskId)
+  );
+  if (!cmt) {
+    return options.detailed ? { ok: false, error: 'التعليق غير موجود', status: 404 } : false;
   }
-  return false;
+  if (options.userId && options.roleId !== 'admin' && cmt.userId !== options.userId) {
+    return options.detailed ? { ok: false, error: 'غير مصرح لك بحذف هذا التعليق', status: 403 } : false;
+  }
+  cmt.deletedAt = new Date().toISOString();
+  cmt.updatedAt = cmt.deletedAt;
+  bumpDemoVersion();
+  return options.detailed ? { ok: true, status: 200 } : true;
+}
+
+export function createDemoReminder(data = {}) {
+  checkAndAutoReset();
+  if (!_demoStore.reminders) _demoStore.reminders = [];
+  const parsed = data.remindAt ? new Date(data.remindAt) : null;
+  if (!parsed || isNaN(parsed.getTime())) {
+    return { reminder: null, error: 'موعد التذكير (remindAt) مطلوب ويجب أن يكون تاريخاً صالحاً', status: 400 };
+  }
+  if (parsed.getTime() <= Date.now()) {
+    return { reminder: null, error: 'موعد التذكير يجب أن يكون في المستقبل', status: 400 };
+  }
+
+  let task = null;
+  if (data.taskId) {
+    task = (_demoStore.tasks || []).find(t => t.id === data.taskId);
+    if (!task) return { reminder: null, error: 'المهمة المحددة غير موجودة', status: 404 };
+    if (task.status === 'done' || task.status === 'canceled') {
+      return { reminder: null, error: 'لا يمكن إضافة تذكير لمهمة مكتملة أو ملغاة', status: 400 };
+    }
+  }
+
+  const now = new Date().toISOString();
+  const id = generateSecureId('rem_demo_');
+  const noteAr = sanitizeString(String(data.noteAr || (task ? `تذكير بمهمة: ${task.titleAr}` : 'تذكير'))).slice(0, 500);
+  const noteEn = sanitizeString(String(data.noteEn || (task ? `Task reminder: ${task.titleEn || task.titleAr}` : 'Reminder'))).slice(0, 500);
+  const reminder = {
+    id,
+    taskId: data.taskId || null,
+    userId: data.userId || 'usr_demo',
+    titleAr: noteAr,
+    titleEn: noteEn,
+    noteAr,
+    noteEn,
+    remindAt: parsed.toISOString(),
+    createdBy: data.createdBy || data.userId || 'usr_demo',
+    isSent: false,
+    sentAt: null,
+    createdAt: now
+  };
+  _demoStore.reminders.push(reminder);
+  bumpDemoVersion();
+  return { reminder, status: 201 };
+}
+
+export function listDemoReminders(taskId = null, userId = 'usr_demo') {
+  checkAndAutoReset();
+  const activeTaskMap = new Map((_demoStore.tasks || []).map(t => [t.id, t]));
+  return (_demoStore.reminders || [])
+    .filter(r => {
+      if (r.isSent) return false;
+      if (r.taskId) {
+        const t = activeTaskMap.get(r.taskId);
+        if (!t || t.status === 'done' || t.status === 'canceled') return false;
+      }
+      if (taskId) return r.taskId === taskId;
+      return !userId || r.userId === userId;
+    })
+    .sort((a, b) => new Date(a.remindAt).getTime() - new Date(b.remindAt).getTime());
+}
+
+export function deleteDemoReminder(id, options = {}) {
+  checkAndAutoReset();
+  if (!_demoStore.reminders) return { ok: false, error: 'التذكير غير موجود', status: 404 };
+  const idx = _demoStore.reminders.findIndex(r => r.id === id);
+  if (idx === -1) return { ok: false, error: 'التذكير غير موجود', status: 404 };
+  const rem = _demoStore.reminders[idx];
+  if (options.userId && options.roleId !== 'admin' && rem.userId !== options.userId && rem.createdBy !== options.userId) {
+    return { ok: false, error: 'غير مصرح بحذف هذا التذكير', status: 403 };
+  }
+  _demoStore.reminders.splice(idx, 1);
+  bumpDemoVersion();
+  return { ok: true, status: 200 };
 }
 
 export function setDemoNotificationReadStatus(id, isRead = true) {

@@ -5,7 +5,150 @@ import { toCamelCase } from '../../utils/transformers.js';
 import { createNotification, createBatchNotifications } from '../notifications/notifications.service.js';
 import { invalidateBootstrapCache, getCachedRoles } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
-import { applyDemoTaskUpdate, createDemoTask, deleteDemoTask, getDemoPayload, addDemoComment, updateDemoComment, deleteDemoComment } from '../demo/demo.service.js';
+import { runInBackground } from '../../core/security.js';
+import {
+  applyDemoTasksReorder,
+  createDemoTaskStrict,
+  updateDemoTaskStrict,
+  deleteDemoTask,
+  getDemoPayload,
+  addDemoComment,
+  updateDemoComment,
+  deleteDemoComment
+} from '../demo/demo.service.js';
+
+const VALID_TASK_STATUSES = ['not_started', 'in_progress', 'review', 'approval', 'done', 'blocked', 'canceled'];
+const VALID_TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'];
+
+function parseStrictNumber(val) {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : null;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : null;
+  }
+  return null;
+}
+
+function extractSortOrder(task) {
+  if (!task || typeof task !== 'object') return 0;
+  const candidates = [
+    task.sort_order,
+    task.sortOrder,
+    task.custom_fields?.sortOrder,
+    task.custom_fields?.sort_order,
+    task.customFields?.sortOrder,
+    task.customFields?.sort_order
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'number' && Number.isFinite(c)) return c;
+  }
+  return 0;
+}
+
+function formatTaskForResponse(row) {
+  const camel = toCamelCase(row);
+  if (!camel || typeof camel !== 'object') return camel;
+  const sortOrder = extractSortOrder(row);
+  const completedAt = row.completed_at ?? camel.completedAt ?? row.custom_fields?.completedAt ?? camel.customFields?.completedAt ?? null;
+  return {
+    ...camel,
+    sortOrder,
+    ...(completedAt !== undefined ? { completedAt } : {})
+  };
+}
+
+async function validateActiveUsers(supabase, userIds = []) {
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return null;
+  for (const id of uniqueIds) {
+    if (!isValidEntityId(id) || String(id).startsWith('usr_demo')) {
+      return 'معرف المستخدم المحدد غير صالح';
+    }
+  }
+  const { data: users, error } = await supabase
+    .from('users')
+    .select('id, status, deleted_at')
+    .in('id', uniqueIds);
+  if (error) throw error;
+  const userMap = new Map((users || []).map(u => [u.id, u]));
+  for (const id of uniqueIds) {
+    const u = userMap.get(id);
+    if (!u || u.deleted_at || u.status !== 'active') {
+      return 'المستخدم المحدد غير موجود أو غير نشط';
+    }
+  }
+  return null;
+}
+
+async function dispatchTaskStatusNotifications(supabase, actorId, entries = []) {
+  for (const entry of entries) {
+    try {
+      const { task, oldStatus, newStatus, oldAssigneeId, newAssigneeId } = entry;
+      if (!task) continue;
+      const taskId = task.id;
+      const projectId = task.project_id || task.projectId;
+      const effectiveTitle = task.title_ar || task.titleAr || 'مهمة';
+
+      if (newAssigneeId && newAssigneeId !== oldAssigneeId && newAssigneeId !== actorId) {
+        await createNotification(supabase, {
+          userId: newAssigneeId,
+          type: 'assignment',
+          params: { taskTitle: effectiveTitle },
+          taskId,
+          projectId
+        });
+      }
+
+      if (newStatus && newStatus !== oldStatus) {
+        if (newStatus === 'blocked') {
+          const effAssignee = newAssigneeId || task.assignee_id || task.assigneeId;
+          if (effAssignee && effAssignee !== actorId) {
+            await createNotification(supabase, {
+              userId: effAssignee,
+              type: 'task_blocked',
+              params: { taskTitle: effectiveTitle },
+              taskId,
+              projectId
+            });
+          }
+        } else if (newStatus === 'review' || newStatus === 'approval') {
+          const effApprover = task.approver_id || task.approverId;
+          const effReviewer = task.reviewer_id || task.reviewerId;
+          const target = newStatus === 'approval' ? (effApprover || effReviewer) : (effReviewer || effApprover);
+          if (target && target !== actorId) {
+            await createNotification(supabase, {
+              userId: target,
+              type: newStatus === 'approval' ? 'task_approval' : 'task_review',
+              params: { taskTitle: effectiveTitle },
+              taskId,
+              projectId
+            });
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[Tasks Notification Error]', err.message);
+    }
+  }
+}
+
+async function cleanupPendingRemindersForTasks(supabase, taskIds = []) {
+  const uniqueIds = Array.from(new Set(taskIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+  try {
+    await supabase
+      .from('reminders')
+      .delete()
+      .in('task_id', uniqueIds)
+      .eq('is_sent', false);
+  } catch (err) {
+    console.warn('[Reminders Cleanup Note]', err.message);
+  }
+}
 
 function parseDateInput(val) {
   if (val === undefined) return { provided: false, value: null };
@@ -131,12 +274,15 @@ app.get('/', async (c) => {
     .filter(t => !String(t.id || '').startsWith('tsk_demo_') && !String(t.project_id || '').startsWith('prj_demo_'))
     .map(t => {
       const sanitized = (!isAhmad && t.assignee_id === 'usr_ahmad') ? { ...t, assignee_id: null } : t;
-      const sortOrder = typeof sanitized.sort_order === 'number'
-        ? sanitized.sort_order
-        : (sanitized.custom_fields?.sortOrder ?? sanitized.custom_fields?.sort_order ?? 0);
-      return { ...toCamelCase(sanitized), sortOrder };
+      return formatTaskForResponse(sanitized);
     })
-    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    .sort((a, b) => {
+      const diff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      if (diff !== 0) return diff;
+      const createdCmp = String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+      if (createdCmp !== 0) return createdCmp;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
 
   return c.json({ tasks: safeTasks });
 });
@@ -148,8 +294,9 @@ app.post('/', async (c) => {
   const body = await c.req.json().catch(() => ({}));
 
   if (c.get('isDemo')) {
-    const created = createDemoTask(body);
-    return c.json({ task: created }, 201);
+    const res = createDemoTaskStrict(body);
+    if (res.error) return c.json({ error: res.error }, res.status || 400);
+    return c.json({ task: res.task }, 201);
   }
 
   const supabase = c.get('supabase');
@@ -183,17 +330,21 @@ app.post('/', async (c) => {
   // Handle template cloning if templateId provided
   const rawTemplateId = cleanFk(body.templateId || body.template_id);
   const templateId = (rawTemplateId && /^[a-zA-Z0-9_-]{3,64}$/.test(rawTemplateId)) ? rawTemplateId : null;
+  if (rawTemplateId && !templateId) {
+    return c.json({ error: 'معرف القالب غير صالح' }, 400);
+  }
   if (templateId) {
     const { data: template } = await supabase.from('templates').select('*').eq('id', templateId).is('deleted_at', null).maybeSingle();
-    if (template) {
-      if (!titleAr) titleAr = template.name_ar;
-      if (!titleEn) titleEn = template.name_en;
+    if (!template) {
+      return c.json({ error: 'القالب المحدد غير موجود' }, 404);
     }
+    if (!titleAr) titleAr = template.name_ar;
+    if (!titleEn) titleEn = template.name_en;
   }
 
   titleAr = sanitizeString(String(titleAr || '')).slice(0, 255);
   titleEn = sanitizeString(String(titleEn || titleAr)).slice(0, 255);
-  
+
   if (!titleAr) return c.json({ error: 'اسم المهمة مطلوب' }, 400);
 
   // Support idempotent offline sync with pre-assigned ID
@@ -204,7 +355,7 @@ app.post('/', async (c) => {
       if (existing.deleted_at || !(await isProjectVisible(supabase, userId, roleId, existing.project_id))) {
         return c.json({ error: 'معرف المهمة مستخدم بالفعل أو غير متاح' }, 409);
       }
-      return c.json({ task: toCamelCase(existing), idempotent: true }, 200);
+      return c.json({ task: formatTaskForResponse(existing), idempotent: true }, 200);
     }
   }
 
@@ -212,25 +363,102 @@ app.post('/', async (c) => {
   if (parsedStart.error) return c.json({ error: parsedStart.error }, 400);
   const parsedDue = parseDateInput(body.dueDate !== undefined ? body.dueDate : body.due_date);
   if (parsedDue.error) return c.json({ error: parsedDue.error }, 400);
-
-  const status = ['not_started', 'in_progress', 'review', 'approval', 'done', 'blocked', 'canceled'].includes(body.status) ? body.status : 'not_started';
-  
-  // Reversible auto-progress mapping (unless caller explicitly supplied a numeric progress)
-  let progress;
-  if (body.progress !== undefined && body.progress !== null && !isNaN(Number(body.progress))) {
-    progress = Math.max(0, Math.min(100, Math.round(Number(body.progress))));
-  } else {
-    const autoP = calculateAutoProgress(status);
-    progress = autoP !== null ? autoP : 0;
+  if (parsedStart.value && parsedDue.value && parsedDue.value < parsedStart.value) {
+    return c.json({ error: 'تاريخ الانتهاء يجب أن يكون مساوياً أو لاحقاً لتاريخ البدء' }, 400);
   }
 
-  const rawWeight = typeof body.weight === 'number' ? body.weight : (Number(body.weight) || 1);
-  const weight = Math.max(1, Math.min(100, Math.round(rawWeight)));
+  if (body.status !== undefined && body.status !== null && !VALID_TASK_STATUSES.includes(body.status)) {
+    return c.json({ error: 'حالة المهمة غير صالحة' }, 400);
+  }
+  const status = VALID_TASK_STATUSES.includes(body.status) ? body.status : 'not_started';
 
+  if (body.priority !== undefined && body.priority !== null && !VALID_TASK_PRIORITIES.includes(body.priority)) {
+    return c.json({ error: 'أولوية المهمة غير صالحة' }, 400);
+  }
+  const priority = VALID_TASK_PRIORITIES.includes(body.priority) ? body.priority : 'medium';
+
+  // Reversible auto-progress mapping (strict finite validation; null/"" delegates to auto-progress)
+  let progress;
+  if (body.progress === undefined || body.progress === null || body.progress === '') {
+    const autoP = calculateAutoProgress(status);
+    progress = autoP !== null ? autoP : 0;
+  } else {
+    const parsedProg = parseStrictNumber(body.progress);
+    if (parsedProg === null) {
+      return c.json({ error: 'قيمة نسبة الإنجاز غير صالحة' }, 400);
+    }
+    progress = Math.max(0, Math.min(100, Math.round(parsedProg)));
+  }
+
+  let weight = 1;
+  if (body.weight !== undefined && body.weight !== null && body.weight !== '') {
+    const parsedWeight = parseStrictNumber(body.weight);
+    if (parsedWeight === null) {
+      return c.json({ error: 'قيمة وزن المهمة غير صالحة' }, 400);
+    }
+    weight = Math.max(1, Math.min(100, Math.round(parsedWeight)));
+  }
+
+  const assigneeId = cleanFk(body.assigneeId || body.assignee_id);
+  const reviewerId = cleanFk(body.reviewerId || body.reviewer_id);
+  const approverId = cleanFk(body.approverId || body.approver_id);
+  const parentTaskId = cleanFk(body.parentTaskId || body.parent_task_id);
+
+  const userFkErr = await validateActiveUsers(supabase, [assigneeId, reviewerId, approverId].filter(Boolean));
+  if (userFkErr) return c.json({ error: userFkErr }, 400);
+
+  if (parentTaskId) {
+    if (!isValidEntityId(parentTaskId) || (providedId && parentTaskId === providedId)) {
+      return c.json({ error: 'معرف المهمة الرئيسية غير صالح' }, 400);
+    }
+    const { data: parentTask } = await supabase
+      .from('tasks')
+      .select('id, project_id')
+      .eq('id', parentTaskId)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (!parentTask || parentTask.project_id !== projectId) {
+      return c.json({ error: 'المهمة الرئيسية غير موجودة أو لا تنتمي لنفس المشروع' }, 400);
+    }
+  }
+
+  const rawCF = (body.customFields && typeof body.customFields === 'object' && !Array.isArray(body.customFields))
+    ? body.customFields
+    : ((body.custom_fields && typeof body.custom_fields === 'object' && !Array.isArray(body.custom_fields)) ? body.custom_fields : {});
+
+  const incomingSort = body.sortOrder !== undefined ? body.sortOrder : (body.sort_order !== undefined ? body.sort_order : (rawCF.sortOrder !== undefined ? rawCF.sortOrder : rawCF.sort_order));
+  let sortOrder = parseStrictNumber(incomingSort);
+  if (sortOrder === null) {
+    const { data: projectTasks } = await supabase
+      .from('tasks')
+      .select('sort_order, custom_fields')
+      .eq('project_id', projectId)
+      .is('deleted_at', null);
+    sortOrder = (projectTasks && projectTasks.length > 0)
+      ? Math.max(...projectTasks.map(extractSortOrder)) + 65536
+      : 0;
+  }
+
+  const now = new Date().toISOString();
   const customFields = sanitizeCustomFields({
-    ...(body.customFields || body.custom_fields || {}),
-    ...(Array.isArray(body.dependencies) ? { dependencies: body.dependencies } : {})
+    ...rawCF,
+    ...(Array.isArray(body.dependencies) ? { dependencies: body.dependencies } : {}),
+    sortOrder,
+    sort_order: sortOrder,
+    ...(status === 'done' ? { completedAt: now } : {})
   });
+
+  if (status === 'done' && Array.isArray(customFields.dependencies) && customFields.dependencies.length > 0) {
+    const { data: depTasks } = await supabase
+      .from('tasks')
+      .select('id, status')
+      .in('id', customFields.dependencies)
+      .is('deleted_at', null);
+    const hasIncomplete = (depTasks || []).some(d => d.status !== 'done' && d.status !== 'completed');
+    if (hasIncomplete) {
+      return c.json({ error: 'لا يمكن إكمال المهمة قبل إنجاز المهام المعتمدة عليها', code: 'INCOMPLETE_DEPENDENCIES' }, 400);
+    }
+  }
 
   const taskData = {
     ...(providedId ? { id: providedId } : {}),
@@ -240,15 +468,16 @@ app.post('/', async (c) => {
     description_ar: sanitizeString(String(body.descriptionAr || body.description_ar || '')).slice(0, 4000),
     description_en: sanitizeString(String(body.descriptionEn || body.description_en || body.descriptionAr || body.description_ar || '')).slice(0, 4000),
     status,
-    priority: ['low', 'medium', 'high', 'urgent'].includes(body.priority) ? body.priority : 'medium',
-    assignee_id: cleanFk(body.assigneeId || body.assignee_id),
-    reviewer_id: cleanFk(body.reviewerId || body.reviewer_id),
-    approver_id: cleanFk(body.approverId || body.approver_id),
-    parent_task_id: cleanFk(body.parentTaskId || body.parent_task_id),
+    priority,
+    assignee_id: assigneeId,
+    reviewer_id: reviewerId,
+    approver_id: approverId,
+    parent_task_id: parentTaskId,
     start_date: parsedStart.value,
     due_date: parsedDue.value,
     weight,
     progress,
+    sort_order: sortOrder,
     custom_fields: customFields,
     template_id: templateId || null,
     type_ar: body.typeAr || body.type_ar ? sanitizeString(String(body.typeAr || body.type_ar)).slice(0, 50) : null,
@@ -262,27 +491,31 @@ app.post('/', async (c) => {
 
   // Notify assignee on task creation if assigned to a team member
   if (task.assignee_id && task.assignee_id !== userId) {
-    const notifTask = createNotification(supabase, {
+    runInBackground(c, createNotification(supabase, {
       userId: task.assignee_id,
       type: 'assignment',
       params: { taskTitle: task.title_ar },
       taskId: task.id,
       projectId: task.project_id
-    }).catch(() => {});
-    if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-      c.executionCtx.waitUntil(notifTask);
-    }
+    }));
   }
 
-  supabase.from('audit_logs').insert([{ user_id: userId, action: 'create', entity_type: 'task', entity_id: task.id, details: { title: task.title_ar } }]).then().catch(() => {});
+  runInBackground(c, Promise.resolve(supabase.from('audit_logs').insert([{
+    user_id: userId,
+    action: 'create',
+    entity_type: 'task',
+    entity_id: task.id,
+    details: { title: task.title_ar }
+  }])));
 
+  const formattedTask = formatTaskForResponse(task);
   c.set('mutationDelta', {
     table: 'tasks',
     action: 'INSERT',
-    record: toCamelCase(task)
+    record: formattedTask
   });
 
-  return c.json({ task: toCamelCase(task) }, 201);
+  return c.json({ task: formattedTask }, 201);
 });
 
 // PATCH /api/tasks/reorder - Batch update task sort orders & statuses (Anti-N+1 Optimized)
@@ -290,17 +523,20 @@ app.patch('/reorder', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const items = Array.isArray(body.items) ? body.items : [];
   if (items.length > 250) {
-    return c.json({ error: 'Batch size limit exceeded (maximum 250 items)' }, 400);
+    return c.json({ error: 'تم تجاوز الحد الأقصى لحجم الدفعة (250 مهمة كحد أقصى)' }, 400);
   }
 
   if (c.get('isDemo')) {
-    items.forEach(item => applyDemoTaskUpdate(item.id, item));
+    const res = applyDemoTasksReorder(items);
+    if (!res.ok) {
+      return c.json({ error: res.error, ...(res.code ? { code: res.code } : {}) }, res.status || 400);
+    }
     c.set('mutationDelta', {
       table: 'tasks',
       action: 'BATCH_REORDER',
-      record: { items }
+      record: { items: res.items }
     });
-    return c.json({ ok: true, items });
+    return c.json({ ok: true, items: res.items });
   }
 
   const userId = c.get('userId');
@@ -308,32 +544,61 @@ app.patch('/reorder', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  if (!items.length) return c.json({ ok: true });
+  if (!items.length) return c.json({ ok: true, items: [] });
+
+  // Validate input items before hitting the DB
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || !item.id) continue;
+    if (item.status !== undefined && item.status !== null && !VALID_TASK_STATUSES.includes(item.status)) {
+      return c.json({ error: 'حالة المهمة غير صالحة' }, 400);
+    }
+    if (item.sortOrder !== undefined || item.sort_order !== undefined) {
+      const rawSort = item.sortOrder !== undefined ? item.sortOrder : item.sort_order;
+      if (parseStrictNumber(rawSort) === null) {
+        return c.json({ error: 'قيمة الترتيب (sortOrder) غير صالحة' }, 400);
+      }
+    }
+  }
 
   const now = new Date().toISOString();
-  const taskIds = Array.from(new Set(items.map(i => i.id).filter(Boolean)));
-  if (!taskIds.length) return c.json({ ok: true });
+  const taskIds = Array.from(new Set(items.map(i => i?.id).filter(Boolean)));
+  if (!taskIds.length) return c.json({ ok: true, items: [] });
 
   // 1. Anti-N+1: Batch fetch all relevant active tasks in a single query
   const { data: existingTasks, error: fetchErr } = await supabase
     .from('tasks')
-    .select('id, project_id, assignee_id, custom_fields, status')
+    .select('id, project_id, assignee_id, reviewer_id, approver_id, title_ar, progress, sort_order, custom_fields, status')
     .in('id', taskIds)
     .is('deleted_at', null);
 
-  if (fetchErr || !existingTasks || !existingTasks.length) {
-    return c.json({ ok: true, items: [] });
+  if (fetchErr) throw fetchErr;
+  if (!existingTasks || !existingTasks.length) {
+    return c.json({ error: 'المهام المحددة غير موجودة' }, 404);
   }
 
-  const taskMap = new Map(existingTasks.map(t => [t.id, t]));
   const projectIds = Array.from(new Set(existingTasks.map(t => t.project_id).filter(Boolean)));
+
+  // Verify parent projects are active (not soft-deleted)
+  const { data: activeProjects, error: projErr } = projectIds.length > 0
+    ? await supabase.from('projects').select('id, manager_id').in('id', projectIds).is('deleted_at', null)
+    : { data: [], error: null };
+  if (projErr) throw projErr;
+
+  const activeProjectMap = new Map((activeProjects || []).map(p => [p.id, p]));
+  const activeTasks = existingTasks.filter(t => !t.project_id || activeProjectMap.has(t.project_id));
+  if (!activeTasks.length) {
+    return c.json({ error: 'المشاريع المرتبطة بهذه المهام غير موجودة أو محذوفة' }, 404);
+  }
+
+  const taskMap = new Map(activeTasks.map(t => [t.id, t]));
+  const activeProjectIds = Array.from(activeProjectMap.keys());
 
   // 2. Anti-N+1: Batch check project visibility and editing permissions
   const projectEditAllowed = new Map();
   const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || roleId === 'account_permissions_manager' || userId === 'usr_ahmad';
 
   if (isGlobalAdmin) {
-    for (const pid of projectIds) projectEditAllowed.set(pid, true);
+    for (const pid of activeProjectIds) projectEditAllowed.set(pid, true);
   } else {
     const roles = await getCachedRoles(supabase);
     const roleMap = new Map((roles || []).map(r => [r.id, r]));
@@ -342,26 +607,20 @@ app.patch('/reorder', async (c) => {
       Boolean(baseRole?.permissions?.includes('*') || baseRole?.permissions?.includes('manage_projects') || baseRole?.permissions?.includes('edit_projects'));
 
     if (hasGlobalManage) {
-      for (const pid of projectIds) projectEditAllowed.set(pid, true);
+      for (const pid of activeProjectIds) projectEditAllowed.set(pid, true);
     } else {
-      // Check if user is project manager directly on these projects
-      const { data: projectRows } = await supabase
-        .from('projects')
-        .select('id, manager_id')
-        .in('id', projectIds);
-      const pmMap = new Map((projectRows || []).map(p => [p.id, p.manager_id]));
-
-      // Single query to fetch user memberships across all distinct projects in this batch
-      const { data: memberships } = await supabase
-        .from('project_members')
-        .select('project_id, role_id')
-        .eq('user_id', userId)
-        .in('project_id', projectIds);
+      const { data: memberships } = activeProjectIds.length > 0
+        ? await supabase
+          .from('project_members')
+          .select('project_id, role_id')
+          .eq('user_id', userId)
+          .in('project_id', activeProjectIds)
+        : { data: [] };
 
       const memberRoleMap = new Map((memberships || []).map(m => [m.project_id, m.role_id]));
 
-      for (const pid of projectIds) {
-        if (pmMap.get(pid) === userId) {
+      for (const pid of activeProjectIds) {
+        if (activeProjectMap.get(pid)?.manager_id === userId) {
           projectEditAllowed.set(pid, true);
         } else {
           const memberRoleId = memberRoleMap.get(pid);
@@ -378,29 +637,93 @@ app.patch('/reorder', async (c) => {
     }
   }
 
-  // 3. Process updates and aggregate status-change audit logs
-  const auditLogsToInsert = [];
-  const updatePromises = [];
-  const appliedItems = [];
+  // Enforce permission check across all requested active tasks before mutating
+  const unauthorizedIds = [];
+  const plannedStatusMap = new Map();
+  const depCheckIds = new Set();
 
   for (const item of items) {
-    if (!item.id) continue;
+    if (!item?.id) continue;
     const existing = taskMap.get(item.id);
     if (!existing) continue;
 
     const existingCF = (existing.custom_fields && typeof existing.custom_fields === 'object') ? existing.custom_fields : {};
     const additional = existingCF.additional_assignees || existingCF.additionalAssignees || [];
     const isAdditional = Array.isArray(additional) && additional.includes(userId);
-
-    // Check project-level permission, assignee, or additionalAssignee update
     const canEditProject = projectEditAllowed.get(existing.project_id) || false;
     const canEdit = canEditProject || existing.assignee_id === userId || isAdditional;
-    if (!canEdit) continue;
+    if (!canEdit) {
+      unauthorizedIds.push(item.id);
+      continue;
+    }
 
-    const isStatusChanging = item.status && item.status !== existing.status;
-    const incomingCF = (item.customFields || item.custom_fields || {});
-    const sortOrderVal = typeof item.sortOrder === 'number' ? item.sortOrder : (typeof item.sort_order === 'number' ? item.sort_order : 0);
-    const existingSortOrder = typeof existingCF.sortOrder === 'number' ? existingCF.sortOrder : (typeof existingCF.sort_order === 'number' ? existingCF.sort_order : 0);
+    const effectiveStatus = item.status || existing.status;
+    plannedStatusMap.set(item.id, effectiveStatus);
+    if (effectiveStatus === 'done' && existing.status !== 'done' && Array.isArray(existingCF.dependencies)) {
+      for (const depId of existingCF.dependencies) {
+        if (typeof depId === 'string' && depId.trim()) depCheckIds.add(depId.trim());
+      }
+    }
+  }
+
+  if (unauthorizedIds.length > 0) {
+    return c.json({ error: 'لا تملك الصلاحية المطلوبة لتحريك هذه المهام', rejectedIds: unauthorizedIds }, 403);
+  }
+
+  // Batch check dependencies for tasks moving into 'done'
+  if (depCheckIds.size > 0) {
+    const { data: depRows, error: depErr } = await supabase
+      .from('tasks')
+      .select('id, status')
+      .in('id', Array.from(depCheckIds))
+      .is('deleted_at', null);
+    if (depErr) throw depErr;
+    const depStatusMap = new Map((depRows || []).map(d => [d.id, d.status]));
+
+    for (const item of items) {
+      if (!item?.id) continue;
+      const existing = taskMap.get(item.id);
+      if (!existing) continue;
+      const effectiveStatus = item.status || existing.status;
+      if (effectiveStatus === 'done' && existing.status !== 'done') {
+        const deps = existing.custom_fields?.dependencies;
+        if (Array.isArray(deps) && deps.length > 0) {
+          const hasIncomplete = deps.some(depId => {
+            const st = plannedStatusMap.get(depId) || depStatusMap.get(depId);
+            return st && st !== 'done' && st !== 'completed';
+          });
+          if (hasIncomplete) {
+            return c.json({
+              error: 'لا يمكن إكمال المهمة قبل إنجاز المهام المعتمدة عليها',
+              code: 'INCOMPLETE_DEPENDENCIES'
+            }, 400);
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Process updates and aggregate status-change audit logs + notifications
+  const auditLogsToInsert = [];
+  const taskUpdatePromises = [];
+  const appliedItems = [];
+  const notificationEntries = [];
+  const terminalTaskIds = [];
+
+  for (const item of items) {
+    if (!item?.id) continue;
+    const existing = taskMap.get(item.id);
+    if (!existing) continue;
+
+    const existingCF = (existing.custom_fields && typeof existing.custom_fields === 'object') ? existing.custom_fields : {};
+    const existingSortOrder = extractSortOrder(existing);
+    const hasIncomingSort = item.sortOrder !== undefined || item.sort_order !== undefined;
+    const sortOrderVal = hasIncomingSort
+      ? parseStrictNumber(item.sortOrder !== undefined ? item.sortOrder : item.sort_order)
+      : existingSortOrder;
+
+    const effectiveStatus = item.status || existing.status;
+    const isStatusChanging = effectiveStatus !== existing.status;
     const isSortOrderChanging = sortOrderVal !== existingSortOrder;
 
     // High-Throughput Delta Filtering: Only update records that truly changed status or position
@@ -408,52 +731,94 @@ app.patch('/reorder', async (c) => {
       continue;
     }
 
-    const mergedCF = {
+    const nextCF = {
       ...existingCF,
-      ...incomingCF,
       sortOrder: sortOrderVal,
       sort_order: sortOrderVal
     };
+    if (effectiveStatus === 'done' && existing.status !== 'done') {
+      nextCF.completedAt = now;
+    } else if (effectiveStatus !== 'done' && existing.status === 'done') {
+      nextCF.completedAt = null;
+    }
 
     const updates = {
-      custom_fields: sanitizeCustomFields(mergedCF),
+      sort_order: sortOrderVal,
+      custom_fields: sanitizeCustomFields(nextCF),
       updated_at: now
     };
 
-    if (item.status && ['not_started', 'in_progress', 'review', 'approval', 'done', 'blocked', 'canceled'].includes(item.status)) {
-      if (existing.status !== item.status) {
-        auditLogsToInsert.push({
-          user_id: userId,
-          action: 'status_change',
-          entity_type: 'task',
-          entity_id: item.id,
-          details: { oldStatus: existing.status, newStatus: item.status }
+    if (isStatusChanging) {
+      auditLogsToInsert.push({
+        user_id: userId,
+        action: 'status_change',
+        entity_type: 'task',
+        entity_id: item.id,
+        details: { oldStatus: existing.status, newStatus: effectiveStatus }
+      });
+      updates.status = effectiveStatus;
+      if (effectiveStatus === 'blocked' && (existing.status === 'done' || existing.progress >= 100)) {
+        updates.progress = 80;
+      } else {
+        const autoP = calculateAutoProgress(effectiveStatus);
+        if (autoP !== null) {
+          updates.progress = autoP;
+        }
+      }
+      if (effectiveStatus === 'blocked' || effectiveStatus === 'review' || effectiveStatus === 'approval') {
+        notificationEntries.push({
+          task: existing,
+          oldStatus: existing.status,
+          newStatus: effectiveStatus
         });
       }
-      updates.status = item.status;
-      const autoP = calculateAutoProgress(item.status);
-      if (autoP !== null) {
-        updates.progress = autoP;
-        item.progress = autoP;
-      }
-      item.updatedAt = now;
-      item.updated_at = now;
-      if (existing.project_id) {
-        item.projectId = existing.project_id;
-        item.project_id = existing.project_id;
+      if (effectiveStatus === 'done' || effectiveStatus === 'canceled') {
+        terminalTaskIds.push(item.id);
       }
     }
 
-    appliedItems.push(item);
-    updatePromises.push(supabase.from('tasks').update(updates).eq('id', item.id));
+    const nextProgress = updates.progress !== undefined ? updates.progress : existing.progress;
+    const nextCompletedAt = nextCF.completedAt !== undefined ? nextCF.completedAt : (existingCF.completedAt ?? null);
+
+    appliedItems.push({
+      id: item.id,
+      projectId: existing.project_id,
+      project_id: existing.project_id,
+      status: effectiveStatus,
+      sortOrder: sortOrderVal,
+      progress: nextProgress,
+      updatedAt: now,
+      updated_at: now,
+      ...(nextCompletedAt !== undefined ? { completedAt: nextCompletedAt } : {})
+    });
+    taskUpdatePromises.push(supabase.from('tasks').update(updates).eq('id', item.id).is('deleted_at', null));
   }
 
-  // 4. Execute updates and batch insert audit logs in parallel
+  // 4. Execute updates and check every Supabase response for errors
+  if (taskUpdatePromises.length > 0) {
+    const updateResults = await Promise.all(taskUpdatePromises);
+    const failedUpdate = updateResults.find(r => r?.error);
+    if (failedUpdate) {
+      console.error('[Tasks Reorder Error]', failedUpdate.error);
+      return c.json({ error: 'فشل تحديث ترتيب أو حالة المهام في قاعدة البيانات' }, 500);
+    }
+  }
+
   if (auditLogsToInsert.length > 0) {
-    updatePromises.push(supabase.from('audit_logs').insert(auditLogsToInsert));
+    const auditRes = await supabase.from('audit_logs').insert(auditLogsToInsert);
+    if (auditRes?.error) {
+      console.error('[Tasks Reorder Audit Error]', auditRes.error);
+      return c.json({ error: 'فشل تسجيل سجل تغييرات المهام' }, 500);
+    }
   }
 
-  await Promise.all(updatePromises);
+  if (notificationEntries.length > 0) {
+    runInBackground(c, dispatchTaskStatusNotifications(supabase, userId, notificationEntries));
+  }
+  if (terminalTaskIds.length > 0) {
+    runInBackground(c, cleanupPendingRemindersForTasks(supabase, terminalTaskIds));
+  }
+
   invalidateBootstrapCache();
 
   c.set('mutationDelta', {
@@ -474,9 +839,15 @@ app.patch('/:id', async (c) => {
   const body = await c.req.json().catch(() => ({}));
 
   if (c.get('isDemo')) {
-    const updated = applyDemoTaskUpdate(taskId, body);
-    if (!updated) return c.json({ error: 'المهمة غير موجودة' }, 404);
-    return c.json({ task: toCamelCase(updated) });
+    const res = updateDemoTaskStrict(taskId, body);
+    if (res.error) {
+      return c.json({
+        error: res.error,
+        ...(res.code ? { code: res.code } : {}),
+        ...(res.latestTask ? { latestTask: res.latestTask } : {})
+      }, res.status || 400);
+    }
+    return c.json({ task: formatTaskForResponse(res.task) });
   }
 
   const userId = c.get('userId');
@@ -493,11 +864,8 @@ app.patch('/:id', async (c) => {
   const isAdditional = Array.isArray(additional) && additional.includes(userId);
 
   const isVisible = await isProjectVisible(supabase, userId, roleId, task.project_id);
-  const canEdit = isVisible && (
-    (await hasPermission(supabase, userId, roleId, 'edit_tasks', task.project_id)) || 
-    task.assignee_id === userId ||
-    isAdditional
-  );
+  const hasManagerEdit = (roleId === 'admin' || userId === 'usr_ahmad') || (await hasPermission(supabase, userId, roleId, 'edit_tasks', task.project_id));
+  const canEdit = isVisible && (hasManagerEdit || task.assignee_id === userId || isAdditional);
 
   if (!canEdit) {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لهذه العملية' }, 403);
@@ -507,33 +875,31 @@ app.patch('/:id', async (c) => {
   if (body.expectedUpdatedAt && !body.forceOverwrite && task.updated_at) {
     const serverUpdatedMs = new Date(task.updated_at).getTime();
     const clientExpectedMs = new Date(body.expectedUpdatedAt).getTime();
-    if (serverUpdatedMs - clientExpectedMs > 2000) {
+    if (Number.isFinite(serverUpdatedMs) && Number.isFinite(clientExpectedMs) && serverUpdatedMs - clientExpectedMs > 2000) {
       return c.json({
         error: 'تعارض في التعديل: قام عضو آخر في الفريق بتحديث هذه المهمة أثناء قيامك بالعمل عليها. تم منع الكتابة فوق التعديل الأحدث للحفاظ على سلامة البيانات.',
         code: 'CONCURRENT_MODIFICATION_CONFLICT',
-        latestTask: toCamelCase(task)
+        latestTask: formatTaskForResponse(task)
       }, 409);
     }
   }
 
   const updates = {};
-  const hasManagerEdit = (roleId === 'admin' || userId === 'usr_ahmad') || (await hasPermission(supabase, userId, roleId, 'edit_tasks', task.project_id));
-  
-  const fieldMap = { 
-    titleAr: 'title_ar', titleEn: 'title_en', descriptionAr: 'description_ar', descriptionEn: 'description_en', 
-    status: 'status', priority: 'priority', 
+  const fieldMap = {
+    titleAr: 'title_ar', titleEn: 'title_en', descriptionAr: 'description_ar', descriptionEn: 'description_en',
+    status: 'status', priority: 'priority',
     assigneeId: 'assignee_id', reviewerId: 'reviewer_id', approverId: 'approver_id', parentTaskId: 'parent_task_id',
-    startDate: 'start_date', dueDate: 'due_date', 
+    startDate: 'start_date', dueDate: 'due_date',
     weight: 'weight', progress: 'progress',
     templateId: 'template_id', typeAr: 'type_ar', typeEn: 'type_en'
   };
-  
+
   for (const [camel, snake] of Object.entries(fieldMap)) {
     const valInBody = body[camel] !== undefined ? body[camel] : body[snake];
     if (valInBody !== undefined) {
       let val = valInBody;
-      // Protected fields: only managers with edit_tasks can reassign or adjust weights
-      if (!hasManagerEdit && ['assignee_id', 'reviewer_id', 'approver_id', 'weight'].includes(snake)) {
+      // Protected fields: only managers with edit_tasks can reassign, reparent, change template, or adjust weights
+      if (!hasManagerEdit && ['assignee_id', 'reviewer_id', 'approver_id', 'weight', 'parent_task_id', 'template_id'].includes(snake)) {
         continue;
       }
       if (['start_date', 'due_date'].includes(snake)) {
@@ -543,17 +909,25 @@ app.patch('/:id', async (c) => {
       } else if (['assignee_id', 'reviewer_id', 'approver_id', 'parent_task_id', 'template_id'].includes(snake)) {
         val = (typeof val === 'string' && val.trim()) ? val.trim() : null;
       } else if (snake === 'weight') {
-        const num = Number(val);
-        if (isNaN(num)) continue;
+        const num = parseStrictNumber(val);
+        if (num === null) return c.json({ error: 'قيمة وزن المهمة غير صالحة' }, 400);
         val = Math.max(1, Math.min(100, Math.round(num)));
       } else if (snake === 'progress') {
-        const num = Number(val);
-        if (isNaN(num)) continue;
+        if (val === null || val === '') {
+          // Null/empty delegates to calculateAutoProgress when status changes
+          continue;
+        }
+        const num = parseStrictNumber(val);
+        if (num === null) return c.json({ error: 'قيمة نسبة الإنجاز غير صالحة' }, 400);
         val = Math.max(0, Math.min(100, Math.round(num)));
       } else if (snake === 'status') {
-        if (!val || !['not_started', 'in_progress', 'review', 'approval', 'done', 'blocked', 'canceled'].includes(val)) continue;
+        if (!val || !VALID_TASK_STATUSES.includes(val)) {
+          return c.json({ error: 'حالة المهمة غير صالحة' }, 400);
+        }
       } else if (snake === 'priority') {
-        if (!val || !['low', 'medium', 'high', 'urgent'].includes(val)) continue;
+        if (!val || !VALID_TASK_PRIORITIES.includes(val)) {
+          return c.json({ error: 'أولوية المهمة غير صالحة' }, 400);
+        }
       } else if (typeof val === 'string') {
         const maxLen = snake.startsWith('description') ? 4000 : (snake.startsWith('type') ? 50 : 255);
         val = sanitizeString(val).slice(0, maxLen);
@@ -565,22 +939,118 @@ app.patch('/:id', async (c) => {
     }
   }
 
-  // Handle custom_fields and dependencies update
-  if (body.customFields !== undefined || body.custom_fields !== undefined || body.dependencies !== undefined) {
-    const incomingCF = body.customFields !== undefined ? body.customFields : (body.custom_fields || {});
-    const depUpdate = Array.isArray(body.dependencies) ? { dependencies: body.dependencies } : {};
-    updates.custom_fields = sanitizeCustomFields({ ...existingCF, ...incomingCF, ...depUpdate });
-  }
-
-  // Reversible auto-progress on status change (unless caller explicitly provided progress number)
-  if (updates.status !== undefined && body.progress === undefined) {
-    const autoP = calculateAutoProgress(updates.status);
-    if (autoP !== null) {
-      updates.progress = autoP;
+  // Validate effective start_date <= due_date when dates are modified
+  if (updates.start_date !== undefined || updates.due_date !== undefined) {
+    const effStart = updates.start_date !== undefined ? updates.start_date : task.start_date;
+    const effDue = updates.due_date !== undefined ? updates.due_date : task.due_date;
+    if (effStart && effDue && String(effDue).slice(0, 10) < String(effStart).slice(0, 10)) {
+      return c.json({ error: 'تاريخ الانتهاء يجب أن يكون مساوياً أو لاحقاً لتاريخ البدء' }, 400);
     }
   }
 
-  updates.updated_at = new Date().toISOString();
+  // Validate modified active user FKs, parent_task_id, and template_id
+  const changedUserFks = [];
+  if (updates.assignee_id && updates.assignee_id !== task.assignee_id) changedUserFks.push(updates.assignee_id);
+  if (updates.reviewer_id && updates.reviewer_id !== task.reviewer_id) changedUserFks.push(updates.reviewer_id);
+  if (updates.approver_id && updates.approver_id !== task.approver_id) changedUserFks.push(updates.approver_id);
+  if (changedUserFks.length > 0) {
+    const userFkErr = await validateActiveUsers(supabase, changedUserFks);
+    if (userFkErr) return c.json({ error: userFkErr }, 400);
+  }
+
+  if (updates.parent_task_id && updates.parent_task_id !== task.parent_task_id) {
+    if (!isValidEntityId(updates.parent_task_id) || updates.parent_task_id === taskId) {
+      return c.json({ error: 'معرف المهمة الرئيسية غير صالح' }, 400);
+    }
+    const { data: parentTask } = await supabase
+      .from('tasks')
+      .select('id, project_id')
+      .eq('id', updates.parent_task_id)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (!parentTask || parentTask.project_id !== task.project_id) {
+      return c.json({ error: 'المهمة الرئيسية غير موجودة أو لا تنتمي لنفس المشروع' }, 400);
+    }
+  }
+
+  if (updates.template_id && updates.template_id !== task.template_id) {
+    if (!/^[a-zA-Z0-9_-]{3,64}$/.test(updates.template_id)) {
+      return c.json({ error: 'معرف القالب غير صالح' }, 400);
+    }
+    const { data: tpl } = await supabase
+      .from('templates')
+      .select('id')
+      .eq('id', updates.template_id)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (!tpl) return c.json({ error: 'القالب المحدد غير موجود' }, 404);
+  }
+
+  const now = new Date().toISOString();
+
+  // Handle custom_fields and dependencies update (plus optional top-level sortOrder)
+  const hasIncomingSort = body.sortOrder !== undefined || body.sort_order !== undefined;
+  let explicitSortUpdate = {};
+  if (hasIncomingSort) {
+    const parsedSort = parseStrictNumber(body.sortOrder !== undefined ? body.sortOrder : body.sort_order);
+    if (parsedSort === null) return c.json({ error: 'قيمة الترتيب (sortOrder) غير صالحة' }, 400);
+    explicitSortUpdate = { sortOrder: parsedSort, sort_order: parsedSort };
+    updates.sort_order = parsedSort;
+  }
+
+  let completedAtPatch = {};
+  if (updates.status === 'done' && task.status !== 'done') {
+    completedAtPatch = { completedAt: now };
+  } else if (updates.status !== undefined && updates.status !== 'done' && task.status === 'done') {
+    completedAtPatch = { completedAt: null };
+  }
+
+  if (body.customFields !== undefined || body.custom_fields !== undefined || body.dependencies !== undefined || hasIncomingSort || Object.keys(completedAtPatch).length > 0) {
+    const incomingCF = body.customFields !== undefined ? body.customFields : (body.custom_fields || {});
+    const depUpdate = Array.isArray(body.dependencies) ? { dependencies: body.dependencies } : {};
+    updates.custom_fields = sanitizeCustomFields({
+      ...existingCF,
+      ...(incomingCF && typeof incomingCF === 'object' ? incomingCF : {}),
+      ...depUpdate,
+      ...explicitSortUpdate,
+      ...completedAtPatch
+    });
+  }
+
+  // Validate dependencies when transitioning to 'done'
+  if (updates.status === 'done' && task.status !== 'done') {
+    const deps = (updates.custom_fields || existingCF)?.dependencies;
+    if (Array.isArray(deps) && deps.length > 0) {
+      const { data: depTasks, error: depErr } = await supabase
+        .from('tasks')
+        .select('id, status')
+        .in('id', deps)
+        .is('deleted_at', null);
+      if (depErr) throw depErr;
+      const hasIncomplete = (depTasks || []).some(d => d.status !== 'done' && d.status !== 'completed');
+      if (hasIncomplete) {
+        return c.json({
+          error: 'لا يمكن إكمال المهمة قبل إنجاز المهام المعتمدة عليها',
+          code: 'INCOMPLETE_DEPENDENCIES'
+        }, 400);
+      }
+    }
+  }
+
+  // Reversible auto-progress on status change (unless caller explicitly supplied a numeric progress)
+  const hasExplicitProgress = body.progress !== undefined && body.progress !== null && body.progress !== '';
+  if (updates.status !== undefined && !hasExplicitProgress) {
+    if (updates.status === 'blocked' && (task.status === 'done' || task.progress >= 100)) {
+      updates.progress = 80;
+    } else {
+      const autoP = calculateAutoProgress(updates.status);
+      if (autoP !== null) {
+        updates.progress = autoP;
+      }
+    }
+  }
+
+  updates.updated_at = now;
 
   const { data: updatedTask, error } = await supabase.from('tasks').update(updates).eq('id', taskId).is('deleted_at', null).select().maybeSingle();
   if (error) throw error;
@@ -588,60 +1058,18 @@ app.patch('/:id', async (c) => {
 
   invalidateBootstrapCache();
 
-  // Async smart notifications dispatch
-  const notifBg = (async () => {
-    try {
-      const effectiveTitle = updatedTask.title_ar || task.title_ar;
-      // 1. If assignee changed to someone else, notify the new assignee
-      if (updates.assignee_id && updates.assignee_id !== task.assignee_id && updates.assignee_id !== userId) {
-        await createNotification(supabase, {
-          userId: updates.assignee_id,
-          type: 'assignment',
-          params: { taskTitle: effectiveTitle },
-          taskId,
-          projectId: task.project_id
-        });
-      }
-
-      // 2. If status changed to blocked, notify the assignee
-      if (updates.status === 'blocked' && task.status !== 'blocked') {
-        const effAssignee = updatedTask.assignee_id || task.assignee_id;
-        const notifyTarget = (effAssignee && effAssignee !== userId) ? effAssignee : null;
-        if (notifyTarget) {
-          await createNotification(supabase, {
-            userId: notifyTarget,
-            type: 'task_blocked',
-            params: { taskTitle: effectiveTitle },
-            taskId,
-            projectId: task.project_id
-          });
-        }
-      }
-
-      // 3. If status changed to review or approval, notify reviewer/approver
-      if ((updates.status === 'review' || updates.status === 'approval') && task.status !== updates.status) {
-        const effApprover = updatedTask.approver_id || task.approver_id;
-        const effReviewer = updatedTask.reviewer_id || task.reviewer_id;
-        const target = updates.status === 'approval' ? (effApprover || effReviewer) : (effReviewer || effApprover);
-        if (target && target !== userId) {
-          const isApproval = updates.status === 'approval';
-          await createNotification(supabase, {
-            userId: target,
-            type: isApproval ? 'task_approval' : 'task_review',
-            params: { taskTitle: effectiveTitle },
-            taskId,
-            projectId: task.project_id
-          });
-        }
-      }
-    } catch (notifErr) {
-      console.warn('[Tasks Notification Error]', notifErr.message);
-    }
-  })().catch(() => {});
-
-  if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-    c.executionCtx.waitUntil(notifBg);
+  if (updates.status === 'done' || updates.status === 'canceled') {
+    runInBackground(c, cleanupPendingRemindersForTasks(supabase, [taskId]));
   }
+
+  // Async smart notifications dispatch via shared helper
+  runInBackground(c, dispatchTaskStatusNotifications(supabase, userId, [{
+    task: updatedTask,
+    oldStatus: task.status,
+    newStatus: updates.status,
+    oldAssigneeId: task.assignee_id,
+    newAssigneeId: updates.assignee_id
+  }]));
 
   // Sanitize audit details to prevent any sensitive fields from leaking into logs
   const safeAuditDetails = { ...body };
@@ -649,16 +1077,23 @@ app.patch('/:id', async (c) => {
   delete safeAuditDetails.password_hash;
   delete safeAuditDetails.token;
   delete safeAuditDetails.apiKey;
-  supabase.from('audit_logs').insert([{ user_id: userId, action: 'update', entity_type: 'task', entity_id: taskId, details: safeAuditDetails }]).then().catch(() => {});
+  runInBackground(c, Promise.resolve(supabase.from('audit_logs').insert([{
+    user_id: userId,
+    action: 'update',
+    entity_type: 'task',
+    entity_id: taskId,
+    details: safeAuditDetails
+  }])));
 
+  const formattedUpdated = formatTaskForResponse(updatedTask);
   c.set('mutationDelta', {
     table: 'tasks',
     action: 'UPDATE',
-    record: toCamelCase(updatedTask),
-    oldRecord: toCamelCase(task)
+    record: formattedUpdated,
+    oldRecord: formatTaskForResponse(task)
   });
 
-  return c.json({ task: toCamelCase(updatedTask) });
+  return c.json({ task: formattedUpdated });
 });
 
 // DELETE /api/tasks/:id
@@ -697,6 +1132,7 @@ app.delete('/:id', async (c) => {
   const [delRes] = await Promise.all([
     supabase.from('tasks').update({ status: 'canceled', updated_at: now, deleted_at: now }).eq('id', taskId).is('deleted_at', null),
     supabase.from('documents').update({ deleted_at: now, updated_at: now }).eq('task_id', taskId).is('deleted_at', null),
+    supabase.from('reminders').delete().eq('task_id', taskId).eq('is_sent', false),
     supabase.from('audit_logs').insert([{ user_id: userId, action: 'delete', entity_type: 'task', entity_id: taskId }])
   ]);
 
@@ -747,7 +1183,7 @@ app.get('/:id', async (c) => {
   }
 
   const safeTask = (userId !== 'usr_ahmad' && task.assignee_id === 'usr_ahmad') ? { ...task, assignee_id: null } : task;
-  return c.json(toCamelCase(safeTask));
+  return c.json(formatTaskForResponse(safeTask));
 });
 
 // POST /api/tasks/:id/comments
@@ -812,23 +1248,15 @@ app.post('/:id/comments', async (c) => {
   // Fire notifications asynchronously in the background so user response is instantaneous
   const bgTask = (async () => {
     try {
-      if (task.assignee_id && task.assignee_id !== userId) {
-        const senderName = comment?.user?.name || comment?.user?.name_en || comment?.user?.email || 'عضو بالفريق';
-        await createNotification(supabase, {
-          userId: task.assignee_id,
-          type: 'comment',
-          params: { taskTitle: task.title_ar || 'مهمة', senderName },
-          taskId,
-          projectId: task.project_id
-        });
-      }
+      const targetUsersMap = new Map();
+      let isCollectiveMention = false;
 
       const mentionsMatch = content.match(/@([\p{L}\p{N}_.\-]+)/gu);
       if (mentionsMatch) {
         const usernames = Array.from(new Set(mentionsMatch.map(m => m.slice(1).toLowerCase())));
         if (usernames.length > 0) {
           const COLLECTIVE_KEYWORDS = new Set(['all', 'الكل', 'everyone', 'team', 'الجميع', 'فريق', 'here', 'channel']);
-          const isCollectiveMention = usernames.some(u => COLLECTIVE_KEYWORDS.has(u));
+          isCollectiveMention = usernames.some(u => COLLECTIVE_KEYWORDS.has(u));
 
           // 1. Fetch project members
           const { data: projectMembers } = await supabase
@@ -836,43 +1264,38 @@ app.post('/:id/comments', async (c) => {
             .select('user_id, users(id, name, name_en, email, role_id, status, phone, custom_fields)')
             .eq('project_id', task.project_id);
 
-          // 2. Fetch all active admins/managers (حتى المدير!)
+          // 2. Fetch all active admins/managers
           const { data: adminUsers } = await supabase
             .from('users')
             .select('id, name, name_en, email, role_id, status, phone, custom_fields')
             .eq('role_id', 'admin')
             .eq('status', 'active');
 
-          const targetUsersMap = new Map();
-
           if (isCollectiveMention) {
-            // Add all active project members
             (projectMembers || []).forEach(pm => {
               if (pm.user_id && pm.user_id !== userId && pm.user_id !== 'usr_ahmad' && (!pm.users || pm.users.status === 'active')) {
                 targetUsersMap.set(pm.user_id, pm.users || { id: pm.user_id });
               }
             });
-            // Add all active admins / directors
             (adminUsers || []).forEach(adm => {
               if (adm.id && adm.id !== userId && adm.id !== 'usr_ahmad') {
                 targetUsersMap.set(adm.id, adm);
               }
             });
           } else {
-            // Match individual mentions
             const allCandidates = [
               ...(projectMembers || []).map(pm => pm.users).filter(u => u && u.status === 'active'),
               ...(adminUsers || [])
             ];
             for (const username of usernames) {
-              const found = allCandidates.find(u =>
+              const matches = allCandidates.filter(u =>
                 u.id !== userId &&
                 (u.id !== 'usr_ahmad' || userId === 'usr_ahmad') &&
                 ((u.name_en && u.name_en.toLowerCase().replace(/\s+/g, '') === username) ||
                  (u.name && u.name.toLowerCase().replace(/\s+/g, '') === username) ||
                  (u.email && u.email.split('@')[0].toLowerCase() === username))
               );
-              if (found) {
+              for (const found of matches) {
                 targetUsersMap.set(found.id, found);
               }
             }
@@ -880,7 +1303,7 @@ app.post('/:id/comments', async (c) => {
 
           if (targetUsersMap.size > 0) {
             const { data: author } = await supabase.from('users').select('name, name_en').eq('id', userId).maybeSingle();
-            const senderName = author?.name || author?.name_en || 'أحد أعضاء الفريق';
+            const senderName = author?.name || author?.name_en || comment?.user?.name || 'أحد أعضاء الفريق';
 
             const { data: proj } = await supabase.from('projects').select('name_ar, name_en').eq('id', task.project_id).maybeSingle();
             const projectName = proj?.name_ar || proj?.name_en || 'مشروع هندسي';
@@ -904,7 +1327,6 @@ app.post('/:id/comments', async (c) => {
               await createBatchNotifications(supabase, notifEntries);
             }
 
-            // Group Broadcast (Optional): If a group recipient is configured in settings
             if (isCollectiveMention) {
               import('../whatsapp/whatsapp.service.js').then(async ({ getWhatsAppConfig, sendWhatsAppAlert }) => {
                 const waConfig = await getWhatsAppConfig(supabase);
@@ -924,14 +1346,24 @@ app.post('/:id/comments', async (c) => {
           }
         }
       }
+
+      // Notify task assignee ONLY if they were not already notified via @mention
+      if (task.assignee_id && task.assignee_id !== userId && !targetUsersMap.has(task.assignee_id)) {
+        const senderName = comment?.user?.name || comment?.user?.name_en || comment?.user?.email || 'عضو بالفريق';
+        await createNotification(supabase, {
+          userId: task.assignee_id,
+          type: 'comment',
+          params: { taskTitle: task.title_ar || 'مهمة', senderName },
+          taskId,
+          projectId: task.project_id
+        });
+      }
     } catch (notifErr) {
       console.warn('[Notifications] Async dispatch error:', notifErr.message);
     }
   })();
 
-  if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-    c.executionCtx.waitUntil(bgTask);
-  }
+  runInBackground(c, bgTask);
 
   invalidateBootstrapCache();
 
@@ -958,9 +1390,9 @@ app.patch('/:id/comments/:commentId', async (c) => {
   if (c.get('isDemo')) {
     const content = sanitizeString(String(body.content || '')).slice(0, 5000);
     if (!content) return c.json({ error: 'محتوى التعليق لا يمكن أن يكون فارغاً' }, 400);
-    const updated = updateDemoComment(commentId, content);
-    if (!updated) return c.json({ error: 'التعليق غير موجود' }, 404);
-    return c.json({ ok: true, comment: updated });
+    const res = updateDemoComment(commentId, content, { taskId, userId, roleId, detailed: true });
+    if (res.error) return c.json({ error: res.error }, res.status || 404);
+    return c.json({ ok: true, comment: res.comment });
   }
 
   const supabase = c.get('supabase');
@@ -994,10 +1426,13 @@ app.patch('/:id/comments/:commentId', async (c) => {
     .from('comments')
     .update({ content, updated_at: new Date().toISOString() })
     .eq('id', commentId)
+    .eq('task_id', taskId)
+    .is('deleted_at', null)
     .select(`*, user:user_id(id, name, name_en, email, avatar_color)`)
-    .single();
+    .maybeSingle();
 
   if (updateErr) throw updateErr;
+  if (!updatedComment) return c.json({ error: 'التعليق غير موجود' }, 404);
 
   invalidateBootstrapCache();
 
@@ -1021,8 +1456,8 @@ app.delete('/:id/comments/:commentId', async (c) => {
   const roleId = c.get('roleId');
 
   if (c.get('isDemo')) {
-    const deleted = deleteDemoComment(commentId);
-    if (!deleted) return c.json({ error: 'التعليق غير موجود' }, 404);
+    const res = deleteDemoComment(commentId, { taskId, userId, roleId, detailed: true });
+    if (!res.ok) return c.json({ error: res.error }, res.status || 404);
     return c.json({ ok: true });
   }
 
@@ -1050,11 +1485,13 @@ app.delete('/:id/comments/:commentId', async (c) => {
     return c.json({ error: 'غير مصرح لك بحذف هذا التعليق' }, 403);
   }
 
+  const now = new Date().toISOString();
   const { error: delErr } = await supabase
     .from('comments')
-    .delete()
+    .update({ deleted_at: now, updated_at: now })
     .eq('id', commentId)
-    .eq('task_id', taskId);
+    .eq('task_id', taskId)
+    .is('deleted_at', null);
 
   if (delErr) throw delErr;
 
@@ -1079,8 +1516,12 @@ app.get('/:id/comments', async (c) => {
   const isDemo = c.get('isDemo');
   if (isDemo) {
     const demoData = getDemoPayload();
+    const demoTask = (demoData.tasks || []).find(t => t.id === taskId);
+    if (!demoTask) {
+      return c.json({ error: 'المهمة غير موجودة' }, 404);
+    }
     const taskComments = (demoData.comments || [])
-      .filter(cm => cm.taskId === taskId)
+      .filter(cm => cm.taskId === taskId && !cm.deletedAt && !cm.deleted_at)
       .map(cm => {
         const u = (demoData.users || []).find(user => user.id === cm.userId) || {
           id: cm.userId,
@@ -1103,7 +1544,10 @@ app.get('/:id/comments', async (c) => {
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
   const { data: task } = await supabase.from('tasks').select('project_id').eq('id', taskId).is('deleted_at', null).maybeSingle();
-  if (!task || !(await isProjectVisible(supabase, userId, roleId, task.project_id))) {
+  if (!task) {
+    return c.json({ error: 'المهمة غير موجودة' }, 404);
+  }
+  if (!(await isProjectVisible(supabase, userId, roleId, task.project_id))) {
     return c.json({ error: 'غير مصرح' }, 403);
   }
 

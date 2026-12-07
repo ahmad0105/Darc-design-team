@@ -99,9 +99,13 @@
 [data-theme="dark"] .modal,
 [data-theme="dark"] .modal-shell,
 [data-theme="dark"] .data-table,
-[data-theme="dark"] .project-hero,
-[data-theme="dark"] .board-column {
+[data-theme="dark"] .project-hero {
   background: var(--surface) !important;
+  border-color: var(--line) !important;
+}
+
+[data-theme="dark"] .board-column {
+  background: var(--surface-soft) !important;
   border-color: var(--line) !important;
 }
 
@@ -435,19 +439,88 @@
   border-color: var(--line);
 }
 
-/* --- Board --- */
+/* --- Board & DnD --- */
 [data-theme="dark"] .board-count {
-  background: var(--surface-soft);
+  background: var(--surface);
+  color: var(--ink-soft);
 }
 [data-theme="dark"] .board-column.drag-over {
-  background: rgba(20, 184, 166, 0.06) !important;
-  border: 2px dashed var(--teal) !important;
-  box-shadow: inset 0 0 20px rgba(20, 184, 166, 0.08);
+  background: rgba(20, 184, 166, 0.08) !important;
+  outline: 2px dashed var(--teal) !important;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 20px rgba(20, 184, 166, 0.1);
+}
+[data-theme="dark"] .drag-placeholder {
+  border-color: var(--teal) !important;
+  background: rgba(74, 199, 209, 0.14) !important;
+  color: var(--teal-strong) !important;
+  box-shadow: inset 0 0 16px rgba(74, 199, 209, 0.18) !important;
+}
+[data-theme="dark"] #active-drag-ghost {
+  background: var(--surface) !important;
+  border-color: var(--teal) !important;
+  box-shadow: 0 20px 44px -8px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(74, 199, 209, 0.25) !important;
+}
+[data-theme="dark"] .dock-column-pill {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+[data-theme="dark"] .dock-pill-count {
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: var(--ink) !important;
+}
+[data-theme="dark"] .calendar-day {
+  background: var(--surface);
+}
+[data-theme="dark"] .calendar-day.is-today {
+  background: rgba(21, 62, 57, 0.65) !important;
+  border-color: var(--teal) !important;
+}
+[data-theme="dark"] .calendar-task-pill {
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: var(--ink) !important;
+  border-color: var(--line) !important;
+}
+[data-theme="dark"] .calendar-task-pill.status-done,
+[data-theme="dark"] .calendar-task-pill.status-completed {
+  background: rgba(16, 185, 129, 0.18) !important;
+  color: #6ee7b7 !important;
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+[data-theme="dark"] .calendar-task-pill.status-in_progress,
+[data-theme="dark"] .calendar-task-pill.status-progress {
+  background: rgba(59, 130, 246, 0.18) !important;
+  color: #93c5fd !important;
+  border-color: rgba(59, 130, 246, 0.35) !important;
+}
+[data-theme="dark"] .calendar-task-pill.status-review,
+[data-theme="dark"] .calendar-task-pill.status-approval {
+  background: rgba(139, 92, 246, 0.18) !important;
+  color: #c4b5fd !important;
+  border-color: rgba(139, 92, 246, 0.35) !important;
+}
+[data-theme="dark"] .calendar-task-pill.status-blocked {
+  background: rgba(239, 68, 68, 0.2) !important;
+  color: #fca5a5 !important;
+  border-color: rgba(239, 68, 68, 0.38) !important;
+}
+[data-theme="dark"] .calendar-task-pill.status-canceled {
+  background: rgba(148, 163, 184, 0.14) !important;
+  color: var(--muted) !important;
+  text-decoration: line-through;
+}
+[data-theme="dark"] .task-comment-bubble.is-me {
+  background: #0d6269;
+  color: #ffffff;
+}
+[data-theme="dark"] .task-comment-bubble.is-other .comment-mention {
+  color: var(--blue);
 }
 
 /* --- Task card sub-elements --- */
 [data-theme="dark"] .task-card:hover {
-  border-color: var(--line);
+  border-color: var(--teal);
 }
 [data-theme="dark"] .task-card-foot {
   border-top-color: var(--line);

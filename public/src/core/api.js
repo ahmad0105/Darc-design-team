@@ -239,7 +239,11 @@ export async function api(path, options = {}) {
       }
     }
 
-    if (mutatedId && typeof window !== 'undefined' && typeof window.recordRecentLocalMutation === 'function') {
+    if (path === '/api/tasks/reorder' && Array.isArray(parsedBody?.items) && typeof window !== 'undefined' && typeof window.recordRecentLocalMutation === 'function') {
+      parsedBody.items.forEach(it => {
+        if (it?.id) window.recordRecentLocalMutation(it.id);
+      });
+    } else if (mutatedId && typeof window !== 'undefined' && typeof window.recordRecentLocalMutation === 'function') {
       window.recordRecentLocalMutation(mutatedId);
     }
     if (clientMutationId && typeof window !== 'undefined' && typeof window.recordRecentLocalMutation === 'function') {
@@ -258,18 +262,24 @@ export async function api(path, options = {}) {
           deltaPayload = { table: 'comments', action: options.method === 'POST' ? 'INSERT' : 'UPDATE', record: result.comment };
         } else if (result.document) {
           deltaPayload = { table: 'documents', action: options.method === 'POST' ? 'INSERT' : 'UPDATE', record: result.document };
-        } else if (path === '/api/tasks/reorder' && (Array.isArray(result.items) || (parsedBody && Array.isArray(parsedBody.items)))) {
-          deltaPayload = { table: 'tasks', action: 'BATCH_REORDER', record: { items: result.items || parsedBody.items } };
+        } else if (path === '/api/tasks/reorder' && !options.skipCrossTabBroadcast) {
+          const batchList = Array.isArray(result.appliedItems) ? result.appliedItems : (Array.isArray(result.items) ? result.items : parsedBody?.items);
+          if (Array.isArray(batchList)) {
+            deltaPayload = { table: 'tasks', action: 'BATCH_REORDER', record: { items: batchList } };
+          }
         }
       }
       if (!deltaPayload && options.method === 'DELETE' && mutatedId) {
-        if (path.startsWith('/api/tasks/')) deltaPayload = { table: 'tasks', action: 'DELETE', record: { id: mutatedId } };
+        const parts = path.split('/');
+        if (path.startsWith('/api/tasks/') && parts[4] === 'comments' && parts[5]) {
+          deltaPayload = { table: 'comments', action: 'DELETE', record: { id: parts[5], taskId: parts[3] } };
+        } else if (path.startsWith('/api/tasks/')) deltaPayload = { table: 'tasks', action: 'DELETE', record: { id: mutatedId } };
         else if (path.startsWith('/api/projects/')) deltaPayload = { table: 'projects', action: 'DELETE', record: { id: mutatedId } };
         else if (path.startsWith('/api/documents/')) deltaPayload = { table: 'documents', action: 'DELETE', record: { id: mutatedId } };
         else if (path.startsWith('/api/comments/')) deltaPayload = { table: 'comments', action: 'DELETE', record: { id: mutatedId } };
       }
 
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && !options.skipCrossTabBroadcast) {
         if (typeof window.notifyStateMutation === 'function') {
           window.notifyStateMutation(deltaPayload);
         } else if (window._darcBroadcastChannel) {

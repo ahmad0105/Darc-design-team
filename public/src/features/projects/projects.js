@@ -583,6 +583,12 @@ export function renderProjectDetail() {
             ${can('create_tasks') ? `<button class="btn btn-soft btn-sm" data-action="new-task" data-project-id="${esc(project.id)}" title="${choose('اضغط N للإضافة السريعة', 'Press N to add quickly')}">${icon('plus', 14)} ${t('addTask')} <kbd class="shortcut-kbd" style="margin-inline-start:4px;">N</kbd></button>` : ''}
           </div>
         </div>
+        ${(!tasks.length && activeMemberFilter) ? `
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:10px 14px;margin-bottom:14px;background:var(--surface-soft);border:1px dashed var(--border);border-radius:10px;">
+            <span style="font-size:12px;color:var(--ink-soft);">${choose('لا توجد مهام مسندة لهذا العضو حالياً.', 'No tasks assigned to this member.')}</span>
+            <button class="btn btn-soft btn-sm" data-action="clear-member-filter" style="font-size:11px;">${icon('close', 12)} ${choose('إلغاء الفلترة', 'Clear filter')}</button>
+          </div>
+        ` : ''}
         ${renderBoard(tasks, taskSort)}
       </div>
     `;
@@ -590,13 +596,13 @@ export function renderProjectDetail() {
     const { renderTimelinePanel } = window.__timelineExports || {};
     body = renderTimelinePanel ? renderTimelinePanel(tasks, project) : `<div class="panel"><div class="panel-head"><div><h2 class="panel-title">${choose('المخطط الزمني والتقويم', 'Timeline & Calendar')}</h2></div></div>${renderTimeline(tasks)}</div>`;
   } else if (tab === 'drawings') {
-    const projectDocs = (state.data?.documents || []).filter(d => d.projectId === project.id && !d.deletedAt);
+    const projectDocs = (state.data?.documents || []).filter(d => (d.projectId === project.id || d.project_id === project.id) && !d.deletedAt && !d.deleted_at);
     const drawingTasks = allTasks.filter((task) => task.typeAr === 'مخطط' || task.typeEn === 'Drawing' || task.templateId);
     const docTaskFilter = state.docTaskFilter || 'all';
 
     const filteredDocs = docTaskFilter === 'all'
       ? projectDocs
-      : projectDocs.filter(d => d.taskId === docTaskFilter);
+      : projectDocs.filter(d => (d.taskId || d.task_id) === docTaskFilter);
 
     body = `
       <div class="panel">
@@ -641,7 +647,7 @@ export function renderProjectDetail() {
               </thead>
               <tbody>
                 ${filteredDocs.length > 0 ? filteredDocs.map((doc) => {
-      const task = allTasks.find(t => t.id === doc.taskId);
+      const task = allTasks.find(t => t.id === (doc.taskId || doc.task_id));
       const sizeMB = doc.size > 1024 * 1024
         ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB'
         : Math.round((doc.size || 0) / 1024) + ' KB';
@@ -718,7 +724,9 @@ export function renderProjectDetail() {
                 </tr>
               </thead>
               <tbody>
-                ${drawingTasks.map((task) => `
+                ${drawingTasks.map((task) => {
+                  const taskProgress = Math.max(0, Math.min(100, Number(task.progress) || 0));
+                  return `
                   <tr data-action="open-task" data-task-id="${esc(task.id)}" style="cursor:pointer;" title="${choose('انقر لعرض وتعديل المهمة ورفع المخططات', 'Click to open task and manage files')}">
                     <td><span class="table-title">${esc(choose(task.titleAr, task.titleEn))}</span><span class="table-sub">${esc(task.templateId || 'CUSTOM')}</span></td>
                     <td><span class="mini-badge badge-blue" style="font-size:10px;padding:3px 8px;">${esc(choose(task.typeAr, task.typeEn) || choose('مخطط', 'Drawing'))}</span></td>
@@ -726,14 +734,14 @@ export function renderProjectDetail() {
                     <td>
                       <div style="display:flex;align-items:center;gap:6px;">
                         <div style="flex:1;height:5px;background:var(--line);border-radius:3px;overflow:hidden;min-width:40px;">
-                          <div style="height:100%;background:${task.status === 'done' ? 'var(--green)' : 'var(--blue)'};width:${task.progress || 0}%;"></div>
+                          <div style="height:100%;background:${task.status === 'done' ? 'var(--green)' : 'var(--blue)'};width:${taskProgress}%;"></div>
                         </div>
-                        <span style="font-size:11px;font-weight:600;">${task.progress || 0}%</span>
+                        <span style="font-size:11px;font-weight:600;">${taskProgress}%</span>
                       </div>
                     </td>
                     <td>${task.assignee ? esc(choose(task.assignee.name, task.assignee.nameEn || task.assignee.name)) : '—'}</td>
                   </tr>
-                `).join('') || `<tr><td colspan="5"><div class="empty">${t('noTasks')}</div></td></tr>`}
+                `; }).join('') || `<tr><td colspan="5"><div class="empty">${t('noTasks')}</div></td></tr>`}
               </tbody>
             </table>
           </div>
@@ -804,12 +812,12 @@ export function renderProjectDetail() {
     </div>
 
     <!-- Sub Navigation Tabs: 'تفاصيل' instead of 'overview' -->
-    <div class="detail-tabs">
-      <button class="detail-tab ${tab === 'tasks' ? 'active' : ''}" data-action="project-tab" data-tab="tasks">${t('tasks')}</button>
-      <button class="detail-tab ${tab === 'overview' ? 'active' : ''}" data-action="project-tab" data-tab="overview">${choose('تفاصيل', 'Details')}</button>
-      <button class="detail-tab ${tab === 'timeline' ? 'active' : ''}" data-action="project-tab" data-tab="timeline">${choose('المخطط الزمني والتقويم', 'Timeline & Calendar')}</button>
-      <button class="detail-tab ${tab === 'drawings' ? 'active' : ''}" data-action="project-tab" data-tab="drawings">${t('drawings')}</button>
-      <button class="detail-tab ${tab === 'activity' ? 'active' : ''}" data-action="project-tab" data-tab="activity">${t('activity')}</button>
+    <div class="detail-tabs" role="tablist">
+      <button class="detail-tab ${tab === 'tasks' ? 'active' : ''}" data-action="project-tab" data-tab="tasks" role="tab" aria-selected="${tab === 'tasks' ? 'true' : 'false'}">${t('tasks')}</button>
+      <button class="detail-tab ${tab === 'overview' ? 'active' : ''}" data-action="project-tab" data-tab="overview" role="tab" aria-selected="${tab === 'overview' ? 'true' : 'false'}">${choose('تفاصيل', 'Details')}</button>
+      <button class="detail-tab ${tab === 'timeline' ? 'active' : ''}" data-action="project-tab" data-tab="timeline" role="tab" aria-selected="${tab === 'timeline' ? 'true' : 'false'}">${choose('المخطط الزمني والتقويم', 'Timeline & Calendar')}</button>
+      <button class="detail-tab ${tab === 'drawings' ? 'active' : ''}" data-action="project-tab" data-tab="drawings" role="tab" aria-selected="${tab === 'drawings' ? 'true' : 'false'}">${t('drawings')}</button>
+      <button class="detail-tab ${tab === 'activity' ? 'active' : ''}" data-action="project-tab" data-tab="activity" role="tab" aria-selected="${tab === 'activity' ? 'true' : 'false'}">${t('activity')}</button>
     </div>
     
     ${body}

@@ -261,7 +261,7 @@ html, body {
   }
   
   /* Kanban smooth touch scroll snap on tablet & phone */
-  .tasks-board, .board-columns {
+  .board, .tasks-board, .board-columns {
     display: flex;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
@@ -1305,6 +1305,10 @@ html, body {
   .task-card {
     touch-action: pan-y pan-x;
   }
+  .task-drag-handle {
+    min-width: 44px;
+    min-height: 44px;
+  }
 
   /* Refined iOS tap indicator */
   * {
@@ -1559,6 +1563,9 @@ html, body {
 
 /* Tablets (<= 880px) */
 @media (max-width: 880px) {
+  .shortcut-kbd {
+    display: none !important;
+  }
   .analytics-panel {
     padding: 16px 14px;
     border-radius: 12px;
@@ -1570,6 +1577,21 @@ html, body {
 
 /* Mobile Screens (<= 640px) */
 @media (max-width: 640px) {
+  .panel:has(> .board) {
+    padding: 12px;
+  }
+  .segmented-control {
+    -webkit-mask-image: linear-gradient(to right, #000 90%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 90%, transparent 100%);
+  }
+  [dir="rtl"] .segmented-control {
+    -webkit-mask-image: linear-gradient(to left, #000 90%, transparent 100%);
+    mask-image: linear-gradient(to left, #000 90%, transparent 100%);
+  }
+  .timeline-left-column {
+    width: 135px;
+    min-width: 120px;
+  }
   .analytics-banner {
     flex-direction: column;
     align-items: flex-start;

@@ -10,16 +10,19 @@ export function renderTaskAssignees(task) {
   const users = state.data?.users || [];
   const userMap = state._userMap || new Map(users.map(u => [u.id, u]));
   const primaryUser = task.assignee || userMap.get(task.assigneeId);
-  const additionalIds = task.customFields?.additionalAssignees || task.customFields?.additional_assignees || [];
+  const rawAdditional = task.customFields?.additionalAssignees || task.customFields?.additional_assignees || [];
+  const additionalIds = Array.isArray(rawAdditional) ? rawAdditional : [];
   const additionalUsers = additionalIds.map(id => userMap.get(id)).filter(Boolean);
-  const externalNames = task.customFields?.externalAssignees || task.customFields?.external_assignees || [];
+  const rawExternal = task.customFields?.externalAssignees || task.customFields?.external_assignees || [];
+  const externalNames = Array.isArray(rawExternal) ? rawExternal : [];
+  const primaryName = primaryUser ? choose(primaryUser.name, primaryUser.nameEn || primaryUser.name) : '';
 
-  let html = '<div class="task-assignees-wrap" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">';
+  let html = `<div class="task-assignees-wrap task-assignee" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;flex:1;"${primaryName ? ` title="${esc(primaryName)}"` : ''}>`;
 
   if (primaryUser || additionalUsers.length) {
-    html += '<div class="avatar-stack" style="display:flex;align-items:center;">';
+    html += '<div class="avatar-stack" style="display:flex;align-items:center;flex-shrink:0;">';
     if (primaryUser) {
-      html += `<span title="${esc(choose(primaryUser.name, primaryUser.nameEn || primaryUser.name))}">${avatar(primaryUser, 'mini-avatar')}</span>`;
+      html += `<span title="${esc(primaryName)}">${avatar(primaryUser, 'mini-avatar')}</span>`;
     }
     additionalUsers.slice(0, 2).forEach(u => {
       html += `<span title="${esc(choose(u.name, u.nameEn || u.name))}" style="margin-inline-start:-8px;">${avatar(u, 'mini-avatar')}</span>`;
@@ -29,7 +32,7 @@ export function renderTaskAssignees(task) {
     }
     html += '</div>';
     if (primaryUser) {
-      html += `<span class="task-primary-name" style="font-size:11px;color:var(--ink-soft);">${esc(choose(primaryUser.name, primaryUser.nameEn || primaryUser.name))}</span>`;
+      html += `<span class="task-primary-name" title="${esc(primaryName)}">${esc(primaryName)}</span>`;
     }
   } else if (!externalNames.length) {
     html += `<span class="task-unassigned" style="font-size:11px;color:var(--muted);">—</span>`;
@@ -37,10 +40,10 @@ export function renderTaskAssignees(task) {
 
   if (externalNames.length) {
     externalNames.slice(0, 2).forEach(name => {
-      html += `<span class="external-assignee-badge" style="font-size:10px;padding:2px 6px;border-radius:6px;background:var(--amber-soft);color:var(--amber);border:1px solid rgba(199,131,52,0.25);display:inline-flex;align-items:center;gap:3px;" title="${esc(name)}">${icon('globe', 11)} ${esc(name)} <small style="opacity:0.8">(${choose('خارجي', 'Ext')})</small></span>`;
+      html += `<span class="external-assignee-badge" title="${esc(name)}">${icon('globe', 11)} <span class="ext-assignee-label">${esc(name)}</span> <small style="opacity:0.8;flex-shrink:0;">(${choose('خارجي', 'Ext')})</small></span>`;
     });
     if (externalNames.length > 2) {
-      html += `<span style="font-size:10px;color:var(--amber);" title="${externalNames.slice(2).map(esc).join('، ')}">+${externalNames.length - 2}</span>`;
+      html += `<span style="font-size:10px;color:var(--amber);flex-shrink:0;" title="${externalNames.slice(2).map(esc).join('، ')}">+${externalNames.length - 2}</span>`;
     }
   }
 
@@ -78,13 +81,13 @@ export function canUserUploadToTask(task) {
   return false;
 }
 
-export function renderTaskMetaRow(task) {
+export function renderTaskMetaRow(task, canEditTask = true) {
   const isPending = !!task._isOfflinePending;
   const tplCode = esc(task.templateId ? task.templateId.replace('tpl-', '#') : '#CUSTOM');
   return `
     <div class="task-card-meta-line">
       <div class="task-card-code-wrap">
-        <span class="task-drag-handle" title="${choose('اسحب لتحريك المهمة', 'Drag to reorder')}" aria-label="${choose('مقبض السحب', 'Drag handle')}" role="button" tabindex="0"><span class="drag-handle-dots" aria-hidden="true">⋮⋮</span></span>
+        ${canEditTask ? `<span class="task-drag-handle" title="${choose('اسحب لتحريك المهمة', 'Drag to reorder')}" aria-hidden="true"><span class="drag-handle-dots">⋮⋮</span></span>` : ''}
         <span class="task-code">${tplCode}</span>
       </div>
       ${isPending ? `<span class="badge badge-amber badge-offline-pending" style="font-size:9px;padding:1px 5px;display:inline-flex;align-items:center;gap:3px;border-radius:4px;white-space:nowrap;line-height:1.2;" title="${choose('بانتظار المزامنة مع السيرفر', 'Pending cloud sync')}">${icon('hourglass', 10)} <span>${choose('معلقة', 'Pending')}</span></span>` : ''}
@@ -140,8 +143,8 @@ export function taskCard(task) {
           ? '#0284c7'
           : 'var(--muted)';
 
-  const commentCount = state._commentCounts ? (state._commentCounts[task.id] || 0) : (state.data?.comments || []).filter(c => (c.taskId === task.id || c.task_id === task.id)).length;
-  const docCount = state._docCounts ? (state._docCounts[task.id] || 0) : (state.data?.documents || []).filter(d => (d.taskId === task.id || d.task_id === task.id)).length;
+  const commentCount = state._commentCounts ? (state._commentCounts[task.id] || 0) : (state.data?.comments || []).filter(c => (c.taskId === task.id || c.task_id === task.id) && !c.deletedAt && !c.deleted_at).length;
+  const docCount = state._docCounts ? (state._docCounts[task.id] || 0) : (state.data?.documents || []).filter(d => (d.taskId === task.id || d.task_id === task.id) && !d.deletedAt && !d.deleted_at).length;
 
   const progress = Math.max(0, Math.min(100, Number(task.progress) || 0));
   const barColor = progress === 100
@@ -155,25 +158,25 @@ export function taskCard(task) {
   const canEditTask = canUserMoveTask(task);
   const taskTitle = choose(task.titleAr, task.titleEn);
 
-  return `<article class="task-card ${dueClass} ${!canEditTask ? 'not-draggable' : ''}" draggable="false" tabindex="0" role="button" aria-roledescription="sortable task card" aria-label="${esc(taskTitle)}" data-action="open-task" data-task-id="${esc(task.id)}">
+  return `<article class="task-card ${dueClass} ${!canEditTask ? 'not-draggable' : ''}" draggable="false" tabindex="0" role="button"${canEditTask ? ' aria-roledescription="sortable task card"' : ''} aria-label="${esc(taskTitle)}" data-action="open-task" data-task-id="${esc(task.id)}">
     <header class="task-card-header">
-      ${renderTaskMetaRow(task)}
+      ${renderTaskMetaRow(task, canEditTask)}
       ${renderTaskBadgesRow(task, commentCount, docCount, dueBadge)}
     </header>
-    <h4>${esc(choose(task.titleAr, task.titleEn))}</h4>
+    <h4 class="task-card-title">${esc(taskTitle)}</h4>
     ${(() => {
-      const rawDesc = String(choose(task.descriptionAr || task.description, task.descriptionEn || task.description) || '').trim();
+      const rawDesc = String(choose(task.descriptionAr || task.description, task.descriptionEn || task.description) || '').replace(/\s+/g, ' ').trim();
       if (!rawDesc) return '';
-      const snippet = rawDesc.length > 50 ? rawDesc.substring(0, 50).trim() + '...' : rawDesc;
+      const snippet = rawDesc.length > 120 ? rawDesc.substring(0, 120).trim() + '...' : rawDesc;
       return `<p class="task-card-desc" style="margin:3px 0 8px;font-size:11px;color:var(--ink-soft);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;" title="${esc(rawDesc)}">${esc(snippet)}</p>`;
     })()}
-    <div class="task-meta-row" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:10px;color:var(--ink-soft);">
-      <span class="task-category">${esc(choose(task.categoryAr, task.categoryEn) || '')}</span>
-      ${task.dueDate ? `<span class="task-due-date" style="display:inline-flex;align-items:center;gap:3px;color:${dueDateColor};font-weight:${overdue || dueTier ? '700' : '500'};">${icon('calendar', 11)} ${dateLabel(task.dueDate)}</span>` : ''}
+    <div class="task-meta-row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:10px;color:var(--ink-soft);min-width:0;">
+      <span class="task-category" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(choose(task.categoryAr, task.categoryEn) || '')}</span>
+      ${task.dueDate ? `<span class="task-due-date" style="display:inline-flex;align-items:center;gap:3px;flex-shrink:0;white-space:nowrap;color:${dueDateColor};font-weight:${overdue || dueTier ? '700' : '500'};">${icon('calendar', 11)} ${dateLabel(task.dueDate)}</span>` : ''}
     </div>
     <div class="task-card-foot">
       ${renderTaskAssignees(task)}
-      <span class="task-progress" style="font-size:11px;font-weight:700;color:${progress === 100 ? 'var(--mint-strong)' : 'var(--teal)'};">${progress}%</span>
+      <span class="task-progress" style="font-size:11px;font-weight:700;flex-shrink:0;color:${progress === 100 ? 'var(--mint-strong)' : 'var(--teal)'};">${progress}%</span>
     </div>
     <!-- Mini progress bar -->
     <div class="task-card-mini-bar" style="height:3px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:8px;">
@@ -184,27 +187,56 @@ export function taskCard(task) {
 
 export function getTaskSortOrder(task) {
   if (!task) return 999999;
-  if (typeof task.sortOrder === 'number') return task.sortOrder;
-  if (typeof task.sort_order === 'number') return task.sort_order;
-  if (task.customFields) {
-    if (typeof task.customFields.sortOrder === 'number') return task.customFields.sortOrder;
-    if (typeof task.customFields.sort_order === 'number') return task.customFields.sort_order;
-  }
-  if (task.custom_fields) {
-    if (typeof task.custom_fields.sortOrder === 'number') return task.custom_fields.sortOrder;
-    if (typeof task.custom_fields.sort_order === 'number') return task.custom_fields.sort_order;
+  const candidates = [
+    task.sortOrder,
+    task.sort_order,
+    task.customFields?.sortOrder,
+    task.customFields?.sort_order,
+    task.custom_fields?.sortOrder,
+    task.custom_fields?.sort_order
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
   }
   return 999999;
 }
 
-export function sortTasksByImportance(tasks = []) {
-  const priorityRank = {
-    urgent: 4,
-    high: 3,
-    medium: 2,
-    low: 1
-  };
+const PRIORITY_RANK = { urgent: 4, high: 3, medium: 2, low: 1 };
 
+function parseTaskDueTimestamp(dueDate) {
+  if (!dueDate) return null;
+  const raw = String(dueDate).trim();
+  if (!raw) return null;
+  const datePart = raw.split('T')[0];
+  const m = datePart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const ms = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999).getTime()
+    : new Date(raw).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function compareLocalizedTitles(a, b) {
+  const locale = state.lang === 'ar' ? 'ar' : 'en';
+  const aTitle = choose(a?.titleAr, a?.titleEn) || '';
+  const bTitle = choose(b?.titleAr, b?.titleEn) || '';
+  const cmp = aTitle.localeCompare(bTitle, locale);
+  if (cmp !== 0) return cmp;
+  return String(a?.id || '').localeCompare(String(b?.id || ''));
+}
+
+function compareTaskTieBreakers(a, b, includeOrder = true) {
+  if (includeOrder) {
+    const aOrder = getTaskSortOrder(a);
+    const bOrder = getTaskSortOrder(b);
+    if (aOrder !== bOrder) return aOrder - bOrder;
+  }
+  const aPrio = PRIORITY_RANK[a?.priority] || 2;
+  const bPrio = PRIORITY_RANK[b?.priority] || 2;
+  if (aPrio !== bPrio) return bPrio - aPrio;
+  return compareLocalizedTitles(a, b);
+}
+
+export function sortTasksByImportance(tasks = []) {
   const now = Date.now();
 
   return [...tasks].sort((a, b) => {
@@ -213,33 +245,35 @@ export function sortTasksByImportance(tasks = []) {
     const bBlocked = b.status === 'blocked' ? 1 : 0;
     if (aBlocked !== bBlocked) return bBlocked - aBlocked;
 
-    // 2. Overdue tasks (due date past and not done) - highest urgency
-    const aDueTime = a.dueDate ? new Date(`${a.dueDate.split('T')[0]}T23:59:59`).getTime() : null;
-    const bDueTime = b.dueDate ? new Date(`${b.dueDate.split('T')[0]}T23:59:59`).getTime() : null;
+    // 2. Overdue tasks (due date past and not done/canceled) - highest urgency
+    const aDueTime = parseTaskDueTimestamp(a.dueDate);
+    const bDueTime = parseTaskDueTimestamp(b.dueDate);
+    const aClosed = ['done', 'completed', 'canceled'].includes(a.status);
+    const bClosed = ['done', 'completed', 'canceled'].includes(b.status);
 
-    const aOverdue = aDueTime && aDueTime < now && a.status !== 'done' ? 1 : 0;
-    const bOverdue = bDueTime && bDueTime < now && b.status !== 'done' ? 1 : 0;
+    const aOverdue = aDueTime !== null && aDueTime < now && !aClosed ? 1 : 0;
+    const bOverdue = bDueTime !== null && bDueTime < now && !bClosed ? 1 : 0;
     if (aOverdue !== bOverdue) return bOverdue - aOverdue;
 
     // 3. Priority ranking (urgent > high > medium > low)
-    const aPrio = priorityRank[a.priority] || 2;
-    const bPrio = priorityRank[b.priority] || 2;
+    const aPrio = PRIORITY_RANK[a.priority] || 2;
+    const bPrio = PRIORITY_RANK[b.priority] || 2;
     if (aPrio !== bPrio) return bPrio - aPrio;
 
     // 4. Proximity of due date (earliest deadline first)
-    if (aDueTime && bDueTime) {
+    if (aDueTime !== null && bDueTime !== null) {
       if (aDueTime !== bDueTime) return aDueTime - bDueTime;
-    } else if (aDueTime && !bDueTime) {
-      return -1; // scheduled tasks precede unscheduled tasks
-    } else if (!aDueTime && bDueTime) {
+    } else if (aDueTime !== null && bDueTime === null) {
+      return -1;
+    } else if (aDueTime === null && bDueTime !== null) {
       return 1;
     }
 
-    // 5. Tie breaker: custom sort order then alphabetical
+    // 5. Deterministic tie-breakers: custom sort order -> localized title -> id
     const aOrder = getTaskSortOrder(a);
     const bOrder = getTaskSortOrder(b);
     if (aOrder !== bOrder) return aOrder - bOrder;
-    return (a.titleAr || '').localeCompare(b.titleAr || '', 'ar');
+    return compareLocalizedTitles(a, b);
   });
 }
 
@@ -271,26 +305,39 @@ export function renderTaskSortSelect(currentSort, actionName = 'sort-project-tas
 export function sortTasks(tasks = [], mode = getSavedTaskSort()) {
   if (mode === 'deadline') {
     return [...tasks].sort((a, b) => {
-      const aTime = a.dueDate ? new Date(`${a.dueDate.split('T')[0]}T23:59:59`).getTime() : Infinity;
-      const bTime = b.dueDate ? new Date(`${b.dueDate.split('T')[0]}T23:59:59`).getTime() : Infinity;
-      return aTime - bTime;
+      const aTime = parseTaskDueTimestamp(a.dueDate);
+      const bTime = parseTaskDueTimestamp(b.dueDate);
+      if (aTime !== null && bTime !== null) {
+        if (aTime !== bTime) return aTime - bTime;
+      } else if (aTime !== null && bTime === null) {
+        return -1;
+      } else if (aTime === null && bTime !== null) {
+        return 1;
+      }
+      return compareTaskTieBreakers(a, b, true);
     });
   }
   if (mode === 'custom') {
-    return [...tasks].sort((a, b) => getTaskSortOrder(a) - getTaskSortOrder(b));
+    return [...tasks].sort((a, b) => {
+      const diff = getTaskSortOrder(a) - getTaskSortOrder(b);
+      if (diff !== 0) return diff;
+      return compareTaskTieBreakers(a, b, false);
+    });
   }
   if (mode === 'alpha') {
-    return [...tasks].sort((a, b) => (a.titleAr || '').localeCompare(b.titleAr || '', 'ar'));
+    return [...tasks].sort((a, b) => compareLocalizedTitles(a, b));
   }
   return sortTasksByImportance(tasks);
 }
 
 export function renderBoard(tasks, sortMode = getSavedTaskSort()) {
+  const safeTasks = Array.isArray(tasks) ? tasks : [];
   // Pre-index users, comment counts, and document counts for fast O(1) card rendering
   const users = state.data?.users || [];
   state._userMap = new Map(users.map(u => [u.id, u]));
   const commentCounts = {};
   for (const c of (state.data?.comments || [])) {
+    if (c.deletedAt || c.deleted_at) continue;
     const tid = c.taskId || c.task_id;
     if (tid) commentCounts[tid] = (commentCounts[tid] || 0) + 1;
   }
@@ -309,15 +356,19 @@ export function renderBoard(tasks, sortMode = getSavedTaskSort()) {
     { key: 'review', dot: 'amber', label: choose('مراجعة / اعتماد', 'Review / approval'), statuses: ['review', 'approval', 'blocked'] },
     { key: 'done', dot: 'green', label: t('done') }
   ];
+  const hasCanceled = safeTasks.some(task => task.status === 'canceled') || state.taskFilter === 'canceled';
+  if (hasCanceled) {
+    columns.push({ key: 'canceled', dot: 'muted', label: t('canceled') });
+  }
   if (typeof requestAnimationFrame === 'function') {
     requestAnimationFrame(() => {
       verifyBoardSymmetry();
     });
   }
   return `<div class="board">${columns.map((column) => {
-    const rawMatches = tasks.filter((task) => (column.statuses || [column.key]).includes(task.status));
+    const rawMatches = safeTasks.filter((task) => (column.statuses || [column.key]).includes(task.status));
     const sortedMatches = sortTasks(rawMatches, sortMode);
-    return `<section class="board-column" data-status="${column.key}"><div class="board-column-head"><div class="board-column-title"><span class="column-dot ${column.dot}"></span>${column.label}</div><span class="board-count">${sortedMatches.length}</span></div><div class="board-cards">${sortedMatches.length ? sortedMatches.map(taskCard).join('') : `<div class="empty" style="min-height:150px;pointer-events:none;">${t('noTasks')}</div>`}</div></section>`;
+    return `<section class="board-column" data-status="${column.key}"><div class="board-column-head"><div class="board-column-title"><span class="column-dot ${column.dot}"></span>${column.label}</div><span class="board-count">${sortedMatches.length}</span></div><div class="board-cards">${sortedMatches.map(taskCard).join('')}<div class="empty" style="min-height:150px;pointer-events:none;${sortedMatches.length ? 'display:none;' : ''}">${t('noTasks')}</div></div></section>`;
   }).join('')}</div>`;
 }
 
@@ -362,14 +413,41 @@ if (typeof window !== 'undefined') {
   window.verifyBoardSymmetry = verifyBoardSymmetry;
 }
 
+function parseCalendarDayKey(dateStr) {
+  if (!dateStr) return null;
+  const part = String(dateStr).trim().split('T')[0];
+  const m = part.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return null;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function parseLocalNoonDate(dateStr) {
+  const key = parseCalendarDayKey(dateStr);
+  if (!key) return null;
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d, 12, 0, 0, 0);
+}
+
 export function renderCalendar(tasks, project) {
   const currentDate = state.calendarDate ? new Date(state.calendarDate) : new Date();
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth();
+  const calSystem = getActiveCalendarSystem();
 
   const monthNamesAr = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
   const monthNamesEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  const monthLabel = `${state.lang === 'ar' ? monthNamesAr[month] : monthNamesEn[month]} ${year}`;
+  const gregLabel = `${state.lang === 'ar' ? monthNamesAr[month] : monthNamesEn[month]} ${year}`;
+  let monthLabel = gregLabel;
+  if (calSystem === 'hijri') {
+    try {
+      const midMonth = new Date(year, month, 15, 12, 0, 0);
+      const hijriLocale = state.lang === 'ar' ? 'ar-SA-u-ca-islamic-umalqura' : 'en-u-ca-islamic-umalqura';
+      const hijriMonth = new Intl.DateTimeFormat(hijriLocale, { month: 'long', year: 'numeric' }).format(midMonth);
+      monthLabel = `${hijriMonth} <span style="font-size:11px;color:var(--muted);font-weight:500;">(${gregLabel})</span>`;
+    } catch (_) {}
+  }
 
   const weekdaysAr = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
   const weekdaysEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -385,28 +463,42 @@ export function renderCalendar(tasks, project) {
     daysHtml += `<div class="calendar-day empty" style="min-height:85px;background:var(--surface-soft);opacity:0.25;border:1px solid var(--line);border-radius:6px;"></div>`;
   }
 
+  const activeTasks = sortTasks((tasks || []).filter(t => !t.deletedAt && !t.deleted_at));
+
   for (let day = 1; day <= daysInMonth; day++) {
     const isToday = isCurrentMonth && today.getDate() === day;
     const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    let hijriDayBadge = '';
+    if (calSystem === 'hijri') {
+      try {
+        const dObj = new Date(year, month, day, 12, 0, 0);
+        const hLoc = state.lang === 'ar' ? 'ar-SA-u-ca-islamic-umalqura' : 'en-u-ca-islamic-umalqura';
+        hijriDayBadge = `<span style="font-size:9px;color:var(--teal);font-weight:600;">${new Intl.DateTimeFormat(hLoc, { day: 'numeric', month: 'short' }).format(dObj)}</span>`;
+      } catch (_) {}
+    }
 
-    const dayTasks = tasks.filter(t => {
-      if (!t.dueDate && !t.startDate) return false;
-      const due = t.dueDate ? t.dueDate.split('T')[0] : null;
-      const start = t.startDate ? t.startDate.split('T')[0] : null;
+    const dayTasks = activeTasks.filter(t => {
+      const start = parseCalendarDayKey(t.startDate);
+      const due = parseCalendarDayKey(t.dueDate);
+      if (!start && !due) return false;
+      if (start && due && start <= due) {
+        return dateStr >= start && dateStr <= due;
+      }
       return due === dateStr || start === dateStr;
     });
 
     daysHtml += `
-      <div class="calendar-day ${isToday ? 'is-today' : ''}" style="min-height:95px;min-width:0;overflow:hidden;background:${isToday ? 'var(--mint)' : 'var(--surface)'};border:1px solid ${isToday ? 'var(--teal)' : 'var(--line)'};border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px;position:relative;">
-        <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:${isToday ? 'bold' : '600'};color:${isToday ? 'var(--teal)' : 'var(--ink)'};">
+      <div class="calendar-day ${isToday ? 'is-today' : ''}" style="min-height:95px;min-width:0;overflow:hidden;border:1px solid ${isToday ? 'var(--teal)' : 'var(--line)'};border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px;position:relative;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px;font-weight:${isToday ? 'bold' : '600'};color:${isToday ? 'var(--teal)' : 'var(--ink)'};">
           <span>${day}</span>
+          ${hijriDayBadge}
           ${isToday ? `<span style="font-size:9px;background:var(--teal);color:#fff;border-radius:4px;padding:1px 4px;">${choose('اليوم', 'Today')}</span>` : ''}
         </div>
         <div style="display:flex;flex-direction:column;gap:3px;overflow-y:auto;max-height:85px;">
           ${dayTasks.map(t => {
       const style = getTaskStatusStyle(t);
       return `
-              <div data-action="open-task" data-task-id="${esc(t.id)}" style="background:${style.bgColor};border:1px solid ${style.borderColor};border-inline-start:3px solid ${style.color};border-radius:4px;padding:3px 5px;font-size:10px;color:${style.textColor};cursor:pointer;line-height:1.25;max-height:36px;overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;" title="${esc(choose(t.titleAr, t.titleEn))} — ${style.label}">
+              <div class="calendar-task-pill status-${esc(t.status || 'not_started')}" data-action="open-task" data-task-id="${esc(t.id)}" style="--pill-bg:${style.bgColor};--pill-border:${style.borderColor};--pill-accent:${style.color};--pill-ink:${style.textColor};" title="${esc(choose(t.titleAr, t.titleEn))} — ${esc(style.label)}">
                 <span style="font-weight:700;">${esc(choose(t.titleAr, t.titleEn))}</span>
               </div>
             `;
@@ -417,25 +509,26 @@ export function renderCalendar(tasks, project) {
   }
 
   return `
-    <div class="calendar-wrapper" style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;overflow-x:auto;-webkit-overflow-scrolling:touch;">
-      <div style="min-width:540px;">
-        <div class="calendar-header" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
-          <h3 style="margin:0;font-size:15px;color:var(--ink);display:flex;align-items:center;gap:8px;">
-            ${icon('calendar', 16)} ${monthLabel}
-          </h3>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <button class="btn btn-ghost btn-sm" data-action="prev-calendar-month" style="font-size:11px;">${icon(state.lang === 'ar' ? 'arrow' : 'arrowLeft', 12)} ${choose('السابق', 'Prev')}</button>
-            <button class="btn btn-soft btn-sm" data-action="today-calendar-month" style="font-size:11px;">${choose('اليوم', 'Today')}</button>
-            <button class="btn btn-ghost btn-sm" data-action="next-calendar-month" style="font-size:11px;">${choose('التالي', 'Next')} ${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrow', 12)}</button>
+    <div class="calendar-outer" style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;">
+      <div class="calendar-header" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+        <h3 style="margin:0;font-size:15px;color:var(--ink);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${icon('calendar', 16)} <span>${monthLabel}</span>
+        </h3>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="btn btn-ghost btn-sm" data-action="prev-calendar-month" style="font-size:11px;">${icon(state.lang === 'ar' ? 'arrow' : 'arrowLeft', 12)} ${choose('السابق', 'Prev')}</button>
+          <button class="btn btn-soft btn-sm" data-action="today-calendar-month" style="font-size:11px;">${choose('اليوم', 'Today')}</button>
+          <button class="btn btn-ghost btn-sm" data-action="next-calendar-month" style="font-size:11px;">${choose('التالي', 'Next')} ${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrow', 12)}</button>
+        </div>
+      </div>
+      <div class="calendar-wrapper" style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
+        <div style="min-width:540px;">
+          <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:6px;text-align:center;margin-bottom:6px;font-size:11px;font-weight:700;color:var(--ink-soft);">
+            ${weekdays.map(d => `<div style="padding:6px 0;background:var(--surface-soft);border-radius:6px;border:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${d}</div>`).join('')}
           </div>
-        </div>
 
-        <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:6px;text-align:center;margin-bottom:6px;font-size:11px;font-weight:700;color:var(--ink-soft);">
-          ${weekdays.map(d => `<div style="padding:6px 0;background:var(--surface-soft);border-radius:6px;border:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${d}</div>`).join('')}
-        </div>
-
-        <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:6px;">
-          ${daysHtml}
+          <div style="display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:6px;">
+            ${daysHtml}
+          </div>
         </div>
       </div>
     </div>
@@ -443,23 +536,34 @@ export function renderCalendar(tasks, project) {
 }
 
 export function renderTimeline(tasks) {
-  const scheduledTasks = tasks.filter(t => t.startDate && t.dueDate && !isNaN(new Date(t.startDate).getTime()) && !isNaN(new Date(t.dueDate).getTime())).sort((a, b) => new Date(a.startDate) - new Date(b.startDate));
+  const scheduledTasks = (tasks || [])
+    .filter(t => !t.deletedAt && !t.deleted_at)
+    .map(t => ({ task: t, startObj: parseLocalNoonDate(t.startDate), dueObj: parseLocalNoonDate(t.dueDate) }))
+    .filter(item => item.startObj && item.dueObj)
+    .sort((a, b) => {
+      const diff = a.startObj.getTime() - b.startObj.getTime();
+      if (diff !== 0) return diff;
+      return compareTaskTieBreakers(a.task, b.task, true);
+    });
   if (!scheduledTasks.length) return `<div class="empty" style="min-height:300px">${icon('calendar', 24)}<span>${choose('لا توجد مهام مجدولة زمنياً في هذا المشروع.', 'No scheduled tasks in this project.')}</span></div>`;
 
-  let minTime = Math.min(...scheduledTasks.map(t => new Date(t.startDate).getTime()));
-  let maxTime = Math.max(...scheduledTasks.map(t => new Date(t.dueDate).getTime()));
+  let minTime = Math.min(...scheduledTasks.map(item => item.startObj.getTime()));
+  let maxTime = Math.max(...scheduledTasks.map(item => item.dueObj.getTime()));
 
   const totalRawDays = Math.max(7, Math.ceil((maxTime - minTime) / 86400000));
   const scale = state.timelineScale || (totalRawDays > 45 ? 'month' : (totalRawDays > 14 ? 'week' : 'day'));
+  const calSystem = getActiveCalendarSystem();
+  const calLocale = calSystem === 'hijri'
+    ? (state.lang === 'ar' ? 'ar-SA-u-ca-islamic-umalqura' : 'en-u-ca-islamic-umalqura')
+    : (state.lang === 'ar' ? 'ar-u-ca-gregory' : 'en-GB-u-ca-gregory');
 
   let headerHtml = '';
   let gridColumnsCss = '';
   let minGridWidth = 600;
-  let getTaskStartCol = (startDate) => 1;
-  let getTaskDurationCols = (startDate, dueDate) => 1;
+  let getTaskStartCol = () => 1;
+  let getTaskDurationCols = () => 1;
 
   if (scale === 'month') {
-    // Month-level Granularity: Groups timeline into calendar months
     const startD = new Date(minTime);
     startD.setDate(1);
     const endD = new Date(maxTime);
@@ -476,105 +580,92 @@ export function renderTimeline(tasks) {
     gridColumnsCss = `repeat(${totalMonths}, minmax(90px, 1fr))`;
     minGridWidth = totalMonths * 90;
 
-    const calSystem = getActiveCalendarSystem();
-    headerHtml = months.map(m => {
-      const monthLocale = calSystem === 'hijri'
-        ? (state.lang === 'ar' ? 'ar-SA-u-ca-islamic-umalqura' : 'en-u-ca-islamic-umalqura')
-        : (state.lang === 'ar' ? 'ar-u-ca-gregory' : 'en-GB-u-ca-gregory');
-      const label = new Intl.DateTimeFormat(monthLocale, { month: 'short', year: 'numeric' }).format(m);
-      return `<div style="padding:10px 6px;text-align:center;font-size:11px;font-weight:700;color:var(--ink-soft);border-right:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--surface-soft);">${esc(label)}</div>`;
+    headerHtml = months.map((m, colIdx) => {
+      const label = new Intl.DateTimeFormat(calLocale, { month: 'short', year: 'numeric' }).format(m);
+      return `<div class="timeline-col-head" style="grid-row:1;grid-column:${colIdx + 1};">${esc(label)}</div>`;
     }).join('');
 
-    getTaskStartCol = (startDate) => {
-      const d = new Date(startDate);
-      const mDiff = (d.getFullYear() - startD.getFullYear()) * 12 + (d.getMonth() - startD.getMonth());
+    getTaskStartCol = (startObj) => {
+      const mDiff = (startObj.getFullYear() - startD.getFullYear()) * 12 + (startObj.getMonth() - startD.getMonth());
       return Math.max(1, mDiff + 1);
     };
-    getTaskDurationCols = (startDate, dueDate) => {
-      const d1 = new Date(startDate);
-      const d2 = new Date(dueDate);
-      const mDiff = (d2.getFullYear() - d1.getFullYear()) * 12 + (d2.getMonth() - d1.getMonth());
+    getTaskDurationCols = (startObj, dueObj) => {
+      const mDiff = (dueObj.getFullYear() - startObj.getFullYear()) * 12 + (dueObj.getMonth() - startObj.getMonth());
       return Math.max(1, mDiff + 1);
     };
   } else if (scale === 'week') {
-    // Week-level Granularity
     const padding = 7 * 86400000;
     minTime -= padding;
     maxTime += padding;
     const totalWeeks = Math.max(4, Math.ceil((maxTime - minTime) / (7 * 86400000)));
-    gridColumnsCss = `repeat(${totalWeeks}, minmax(65px, 1fr))`;
-    minGridWidth = totalWeeks * 65;
+    gridColumnsCss = `repeat(${totalWeeks}, minmax(70px, 1fr))`;
+    minGridWidth = totalWeeks * 70;
 
     for (let i = 0; i < totalWeeks; i++) {
       const d = new Date(minTime + i * 7 * 86400000);
-      const monthShort = new Intl.DateTimeFormat(state.lang === 'ar' ? 'ar-SA' : 'en-GB', { month: 'short', day: 'numeric' }).format(d);
-      headerHtml += `<div style="padding:10px 4px;text-align:center;font-size:10px;font-weight:600;color:var(--ink-soft);border-right:1px solid var(--line);border-bottom:1px solid var(--line);">${choose('أسبوع', 'W')} ${i + 1}<br><span style="font-size:9px;color:var(--muted);">${monthShort}</span></div>`;
+      const monthShort = new Intl.DateTimeFormat(calLocale, { month: 'short', day: 'numeric' }).format(d);
+      headerHtml += `<div class="timeline-col-head" style="grid-row:1;grid-column:${i + 1};"><span>${choose('أسبوع', 'W')} ${i + 1}</span><span style="font-size:9px;color:var(--muted);">${esc(monthShort)}</span></div>`;
     }
 
-    getTaskStartCol = (startDate) => Math.max(1, Math.floor((new Date(startDate).getTime() - minTime) / (7 * 86400000)) + 1);
-    getTaskDurationCols = (startDate, dueDate) => Math.max(1, Math.ceil((new Date(dueDate).getTime() - new Date(startDate).getTime()) / (7 * 86400000)) + 1);
+    getTaskStartCol = (startObj) => Math.max(1, Math.floor((startObj.getTime() - minTime) / (7 * 86400000)) + 1);
+    getTaskDurationCols = (startObj, dueObj) => Math.max(1, Math.ceil((Math.max(0, dueObj.getTime() - startObj.getTime()) + 86400000) / (7 * 86400000)));
   } else {
-    // Day-level Granularity
     const padding = 3 * 86400000;
     minTime -= padding;
     maxTime += padding;
     const totalDays = Math.max(7, Math.ceil((maxTime - minTime) / 86400000));
-    gridColumnsCss = `repeat(${totalDays}, minmax(40px, 1fr))`;
-    minGridWidth = totalDays * 40;
+    gridColumnsCss = `repeat(${totalDays}, minmax(44px, 1fr))`;
+    minGridWidth = totalDays * 44;
 
     for (let i = 0; i < totalDays; i++) {
       const d = new Date(minTime + i * 86400000);
       const isWeekend = d.getDay() === 5 || d.getDay() === 6;
-      const calSystem = getActiveCalendarSystem();
-      const monthLocale = calSystem === 'hijri'
-        ? (state.lang === 'ar' ? 'ar-SA-u-ca-islamic-umalqura' : 'en-u-ca-islamic-umalqura')
-        : (state.lang === 'ar' ? 'ar-u-ca-gregory' : 'en-GB-u-ca-gregory');
-      const monthShort = new Intl.DateTimeFormat(monthLocale, { month: 'short' }).format(d);
-      headerHtml += `<div style="padding:10px 5px;text-align:center;font-size:10px;color:var(--ink-soft);border-right:1px solid var(--line);background:${isWeekend ? 'var(--surface-soft)' : 'transparent'};border-bottom:1px solid var(--line)">${d.getDate()}<br>${monthShort}</div>`;
+      const dayNum = new Intl.DateTimeFormat(calLocale, { day: 'numeric' }).format(d);
+      const monthShort = new Intl.DateTimeFormat(calLocale, { month: 'short' }).format(d);
+      headerHtml += `<div class="timeline-col-head" style="grid-row:1;grid-column:${i + 1};background:${isWeekend ? 'var(--surface-soft)' : 'transparent'};"><span>${esc(dayNum)}</span><span style="font-size:9px;color:var(--muted);">${esc(monthShort)}</span></div>`;
     }
 
-    getTaskStartCol = (startDate) => Math.max(1, Math.floor((new Date(startDate).getTime() - minTime) / 86400000) + 1);
-    getTaskDurationCols = (startDate, dueDate) => Math.max(1, Math.ceil((new Date(dueDate).getTime() - new Date(startDate).getTime()) / 86400000) + 1);
+    getTaskStartCol = (startObj) => Math.max(1, Math.floor((startObj.getTime() - minTime) / 86400000) + 1);
+    getTaskDurationCols = (startObj, dueObj) => Math.max(1, Math.round(Math.max(0, dueObj.getTime() - startObj.getTime()) / 86400000) + 1);
   }
 
-  // Sticky Left Tree Task Hierarchy Items (Asana & Monday.com standard)
-  const leftItemsHtml = scheduledTasks.map((task, index) => {
+  const leftItemsHtml = scheduledTasks.map(({ task }) => {
     const style = getTaskStatusStyle(task);
     return `
-      <div class="timeline-task-cell" data-action="open-task" data-task-id="${esc(task.id)}" style="height:48px;padding:6px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;cursor:pointer;background:var(--surface);" title="${esc(choose(task.titleAr, task.titleEn))}">
+      <div class="timeline-task-cell" data-action="open-task" data-task-id="${esc(task.id)}" style="height:48px;padding:6px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;cursor:pointer;background:var(--surface);box-sizing:border-box;" title="${esc(choose(task.titleAr, task.titleEn))}">
         <span style="width:8px;height:8px;border-radius:50%;background:${style.color};flex-shrink:0;"></span>
         <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:1px;">
           <div style="display:flex;align-items:center;gap:4px;">
-            <span style="font-size:10px;font-weight:700;color:var(--ink-soft);">${esc(task.templateId ? task.templateId.replace('tpl-', '#') : '#')}</span>
+            <span style="font-size:10px;font-weight:700;color:var(--ink-soft);flex-shrink:0;">${esc(task.templateId ? task.templateId.replace('tpl-', '#') : '#')}</span>
             <span style="font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);">${esc(choose(task.titleAr, task.titleEn))}</span>
           </div>
-          <span style="font-size:9px;color:var(--muted);">${style.label}</span>
+          <span style="font-size:9px;color:var(--muted);">${esc(style.label)}</span>
         </div>
       </div>
     `;
   }).join('');
 
-  // Timeline Gantt Bars
-  const rowsHtml = scheduledTasks.map((task, index) => {
-    const startCol = getTaskStartCol(task.startDate);
-    const duration = getTaskDurationCols(task.startDate, task.dueDate);
+  // Explicit grid-row prevents CSS Grid auto-placement from splitting row divider & bar onto separate 48px tracks
+  const rowsHtml = scheduledTasks.map(({ task, startObj, dueObj }, index) => {
+    const startCol = getTaskStartCol(startObj);
+    const duration = getTaskDurationCols(startObj, dueObj);
     const endCol = startCol + duration;
+    const gridRow = index + 2;
     const style = getTaskStatusStyle(task);
 
     return `<div style="display:contents" class="timeline-row" data-task-id="${esc(task.id)}" data-row="${index}">
-      <div style="grid-column: 1 / -1; height:48px; border-bottom: 1px solid var(--line); pointer-events:none;"></div>
-      <div class="timeline-bar" data-action="open-task" data-task-id="${esc(task.id)}" style="grid-column: ${startCol} / ${endCol}; margin: 8px 4px; height:32px; display:flex; align-items:center; background: ${style.color}; border: 1px solid ${style.borderColor}; border-radius: 6px; padding: 4px 10px; color: #fff; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.12); position:relative; z-index: 2; transition: transform 0.2s, opacity 0.2s" title="${esc(choose(task.titleAr, task.titleEn))} — ${style.label}">
+      <div style="grid-row:${gridRow};grid-column:1 / -1;height:48px;border-bottom:1px solid var(--line);pointer-events:none;box-sizing:border-box;"></div>
+      <div class="timeline-bar" data-action="open-task" data-task-id="${esc(task.id)}" style="grid-row:${gridRow};grid-column:${startCol} / ${endCol};align-self:center;margin:0 4px;height:32px;display:flex;align-items:center;background:${style.color};border:1px solid ${style.borderColor};border-radius:6px;padding:4px 10px;color:#fff;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;box-shadow:0 2px 4px rgba(0,0,0,0.12);position:relative;z-index:2;transition:transform 0.2s, opacity 0.2s;box-sizing:border-box;" title="${esc(choose(task.titleAr, task.titleEn))} — ${esc(style.label)}">
         <span style="font-weight:700;opacity:0.95;margin-inline-end:4px;">${esc(task.templateId ? task.templateId.replace('tpl-', '#') : '#')}</span> ${esc(choose(task.titleAr, task.titleEn))}
-        ${task.dependencies && task.dependencies.length ? `<span style="margin-inline-start:auto;opacity:0.85">${icon('link', 10)}</span>` : ''}
+        ${(task.dependencies || task.customFields?.dependencies || []).length ? `<span style="margin-inline-start:auto;opacity:0.85">${icon('link', 10)}</span>` : ''}
       </div>
     </div>`;
   }).join('');
 
   return `
-    <div class="timeline-split-wrapper" style="display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface);">
-      <!-- Left Sticky Task Hierarchy Column -->
-      <div class="timeline-left-column" style="width:230px;min-width:180px;flex-shrink:0;border-inline-end:1px solid var(--line);background:var(--surface);z-index:5;">
-        <div style="height:41px;padding:10px 12px;font-size:11px;font-weight:700;color:var(--ink-soft);background:var(--surface-soft);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;">
+    <div class="timeline-split-wrapper">
+      <div class="timeline-left-column">
+        <div class="timeline-left-head">
           <span>${choose('المهام والجدول', 'Tasks & Timeline')}</span>
           <span class="badge badge-sm" style="font-size:10px;">${scheduledTasks.length}</span>
         </div>
@@ -583,12 +674,11 @@ export function renderTimeline(tasks) {
         </div>
       </div>
 
-      <!-- Right Scrollable Gantt Flow -->
       <div class="timeline-container" style="flex:1;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;position:relative;">
-        <div style="display:grid; grid-template-columns: ${gridColumnsCss}; min-width: ${minGridWidth}px; position: relative;">
+        <div style="display:grid;grid-template-columns:${gridColumnsCss};grid-auto-rows:48px;min-width:${minGridWidth}px;position:relative;">
           ${headerHtml}
           ${rowsHtml}
-          <svg class="timeline-svg" style="position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1"></svg>
+          <svg class="timeline-svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1"></svg>
         </div>
       </div>
     </div>
@@ -645,17 +735,31 @@ export function filterTasks(tasks) {
   const query = normalizeArabic(state.searches?.tasks || '');
   return tasks.filter((task) => {
     const matchesQuery = !query || normalizeArabic(`${task.titleAr || ''} ${task.titleEn || ''} ${task.categoryAr || ''} ${task.categoryEn || ''}`).includes(query);
-    const matchesFilter = state.taskFilter === 'all' || (state.taskFilter === 'mine' && isTaskAssignedToUser(task, state.data?.user?.id)) || (state.taskFilter === 'due_soon' && isDueSoon(task)) || (state.taskFilter === 'overdue' && isOverdue(task)) || (state.taskFilter === 'blocked' && task.status === 'blocked');
-    const matchesProject = state.taskProjectFilter === 'all' || task.projectId === state.taskProjectFilter;
+    const matchesFilter = state.taskFilter === 'all' || (state.taskFilter === 'mine' && isTaskAssignedToUser(task, state.data?.user?.id)) || (state.taskFilter === 'due_soon' && isDueSoon(task)) || (state.taskFilter === 'overdue' && isOverdue(task)) || (state.taskFilter === 'blocked' && task.status === 'blocked') || (state.taskFilter === 'canceled' && task.status === 'canceled');
+    const matchesProject = !state.taskProjectFilter || state.taskProjectFilter === 'all' || task.projectId === state.taskProjectFilter;
     const matchesPriority = !state.taskPriorityFilter || state.taskPriorityFilter === 'all' || task.priority === state.taskPriorityFilter;
     return matchesQuery && matchesFilter && matchesProject && matchesPriority;
   });
 }
 
 export function renderTasks() {
-  const tasks = filterTasks((state.data?.tasks || []).filter(t => !t.deletedAt && !t.deleted_at));
-  const tabs = [['all', t('all')], ['mine', choose('مسندة لي', 'Assigned to me')], ['due_soon', choose('تستحق قريباً', 'Due soon')], ['overdue', t('overdue')], ['blocked', t('blocked')]];
+  const allActiveTasks = (state.data?.tasks || []).filter(t => !t.deletedAt && !t.deleted_at);
+  const tasks = filterTasks(allActiveTasks);
+  const tabs = [
+    ['all', t('all')],
+    ['mine', choose('مسندة لي', 'Assigned to me')],
+    ['due_soon', choose('تستحق قريباً', 'Due soon')],
+    ['overdue', t('overdue')],
+    ['blocked', t('blocked')],
+    ['canceled', t('canceled')]
+  ];
   const currentSort = state.myTaskSort || getSavedTaskSort();
+  const hasActiveFilter = Boolean(
+    (state.searches?.tasks && state.searches.tasks.trim()) ||
+    (state.taskFilter && state.taskFilter !== 'all') ||
+    (state.taskProjectFilter && state.taskProjectFilter !== 'all') ||
+    (state.taskPriorityFilter && state.taskPriorityFilter !== 'all')
+  );
   return `
     <div class="page-head">
       <div>
@@ -672,7 +776,7 @@ export function renderTasks() {
       <div class="tasks-toolbar-row tasks-toolbar-row-top">
         <div class="segmented-control" role="tablist">
           ${tabs.map(([key, label]) => `
-            <button class="segmented-tab ${state.taskFilter === key ? 'active' : ''}" data-action="task-filter" data-filter="${key}" role="tab">
+            <button class="segmented-tab ${state.taskFilter === key ? 'active' : ''}" data-action="task-filter" data-filter="${key}" role="tab" aria-selected="${state.taskFilter === key ? 'true' : 'false'}">
               ${label}
             </button>
           `).join('')}
@@ -702,7 +806,13 @@ export function renderTasks() {
       </div>
     </div>
 
-    ${tasks.length ? renderBoard(tasks, currentSort) : `<section class="panel"><div class="empty">${icon('checklist', 18)}<span>${t('noTasks')}</span></div></section>`}
+    ${(!tasks.length && hasActiveFilter) ? `
+      <div class="tasks-empty-filter-banner" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 16px;margin-bottom:14px;background:var(--surface-soft);border:1px dashed var(--border);border-radius:12px;">
+        <span style="font-size:12px;color:var(--ink-soft);display:inline-flex;align-items:center;gap:6px;">${icon('checklist', 15)} ${choose('لا توجد مهام تطابق الفلاتر المحددة حالياً.', 'No tasks match the active filters.')}</span>
+        <button type="button" class="btn btn-soft btn-sm" data-action="clear-task-filters">${icon('close', 12)} ${choose('مسح الفلاتر', 'Clear filters')}</button>
+      </div>
+    ` : ''}
+    ${renderBoard(tasks, currentSort)}
   `;
 }
 
@@ -710,7 +820,7 @@ export function formatRemindAtDate(isoStr) {
   return formatDateTime(isoStr, { includeSeconds: false }).full;
 }
 
-export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals = []) {
+export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals = [], canEdit = true) {
   const users = state.data?.users || [];
   let html = '';
 
@@ -720,7 +830,7 @@ export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals =
       <span class="chip-item" style="display:inline-flex;align-items:center;gap:5px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding-block:2px;padding-inline:6px 8px;font-size:11px;color:var(--ink);">
         ${avatar(u, 'mini-avatar')}
         <span style="font-weight:500;">${esc(choose(u.name, u.nameEn || u.name))}</span>
-        <button type="button" class="btn-remove-chip-user" data-uid="${esc(uid)}" style="border:none;background:none;cursor:pointer;color:var(--muted);padding:0 2px;font-size:13px;line-height:1;" title="${choose('إزالة', 'Remove')}">×</button>
+        ${canEdit ? `<button type="button" class="btn-remove-chip-user" data-uid="${esc(uid)}" style="border:none;background:none;cursor:pointer;color:var(--muted);padding:0 2px;font-size:13px;line-height:1;" title="${choose('إزالة', 'Remove')}">×</button>` : ''}
       </span>
     `;
   });
@@ -731,7 +841,7 @@ export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals =
         <span style="display:inline-flex;align-items:center;">${icon('globe', 11)}</span>
         <span style="font-weight:600;">${esc(ext)}</span>
         <span style="font-size:9px;background:var(--teal);color:#fff;border-radius:8px;padding:1px 4px;">${choose('خارجي', 'Ext')}</span>
-        <button type="button" class="btn-remove-chip-ext" data-ext="${esc(ext)}" style="border:none;background:none;cursor:pointer;color:var(--teal);padding:0 2px;font-size:13px;line-height:1;" title="${choose('إزالة', 'Remove')}">×</button>
+        ${canEdit ? `<button type="button" class="btn-remove-chip-ext" data-ext="${esc(ext)}" style="border:none;background:none;cursor:pointer;color:var(--teal);padding:0 2px;font-size:13px;line-height:1;" title="${choose('إزالة', 'Remove')}">×</button>` : ''}
       </span>
     `;
   });
@@ -739,7 +849,7 @@ export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals =
   return html;
 }
 
-export function buildRemindersListHtml(activeReminders = []) {
+export function buildRemindersListHtml(activeReminders = [], canEdit = true) {
   if (!activeReminders.length) {
     return `<div style="font-size:11px;color:var(--muted);padding:6px;text-align:center;">${choose('لا توجد مواعيد تذكير مجدولة لهذه المهمة', 'No scheduled reminders for this task')}</div>`;
   }
@@ -750,16 +860,23 @@ export function buildRemindersListHtml(activeReminders = []) {
         <strong style="color:var(--ink);">${esc(formatRemindAtDate(r.remindAt))}</strong>
         ${r.noteAr ? `<span style="color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(r.noteAr)}">(${esc(r.noteAr)})</span>` : ''}
       </div>
-      <button type="button" class="btn-delete-reminder" data-idx="${idx}" data-rem-id="${esc(r.id || '')}" style="border:none;background:none;cursor:pointer;color:var(--red);padding:2px 6px;border-radius:4px;display:flex;align-items:center;transition:opacity 0.15s;" title="${choose('حذف التذكير', 'Delete reminder')}">
-        ${icon('trash', 13)}
-      </button>
+      ${canEdit ? `
+        <button type="button" class="btn-delete-reminder" data-idx="${idx}" data-rem-id="${esc(r.id || '')}" style="border:none;background:none;cursor:pointer;color:var(--red);padding:2px 6px;border-radius:4px;display:flex;align-items:center;transition:opacity 0.15s;" title="${choose('حذف التذكير', 'Delete reminder')}">
+          ${icon('trash', 13)}
+        </button>
+      ` : ''}
     </div>
   `).join('');
 }
 
 export function openTaskModal(task = null, presetTemplateId = null, presetProjectId = null) {
   const template = state.data?.templates?.find((item) => item.id === (presetTemplateId || task?.templateId));
-  const projectId = task?.projectId || presetProjectId || state.activeProjectId || state.data?.projects?.[0]?.id || '';
+  const activeProjects = (state.data?.projects || []).filter(p => !p.deletedAt && !p.deleted_at);
+  const projectId = task?.projectId || presetProjectId || state.activeProjectId || activeProjects[0]?.id || '';
+  const canEditTask = !task || canUserMoveTask(task);
+  const canManageAssignees = !task || isAdmin() || can('edit_tasks');
+  const readOnlyAttr = canEditTask ? '' : 'disabled';
+  const currentUserId = state.data?.user?.id;
 
   const additionalAssigneeIds = Array.isArray(task?.customFields?.additionalAssignees)
     ? task.customFields.additionalAssignees
@@ -769,27 +886,46 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
     ? task.customFields.externalAssignees
     : (Array.isArray(task?.customFields?.external_assignees) ? task.customFields.external_assignees : []);
 
-  let taskReminders = [];
+  const reminderMap = new Map();
+  if (task?.id && Array.isArray(state.data?.reminders)) {
+    for (const r of state.data.reminders) {
+      if ((r.taskId === task.id || r.task_id === task.id) && r.id) {
+        reminderMap.set(r.id, r);
+      }
+    }
+  }
   if (Array.isArray(task?.customFields?.reminders)) {
-    taskReminders = task.customFields.reminders;
-  } else if (task?.remindAt) {
+    for (const r of task.customFields.reminders) {
+      if (r && r.remindAt && (!r.id || !reminderMap.has(r.id))) {
+        const key = r.id || `cf_${r.remindAt}_${r.noteAr || ''}`;
+        if (!reminderMap.has(key)) reminderMap.set(key, r);
+      }
+    }
+  }
+  let taskReminders = Array.from(reminderMap.values());
+  if (!taskReminders.length && task?.remindAt) {
     taskReminders = [{ id: 'rem_' + Math.random().toString(36).substring(2, 11), remindAt: task.remindAt, noteAr: '' }];
-  } else if (Array.isArray(state.data?.reminders) && task?.id) {
-    taskReminders = (state.data?.reminders || []).filter(r => r.taskId === task.id);
   }
 
   const currentProgress = task?.progress !== undefined ? task.progress : (task?.status === 'done' ? 100 : (task?.status === 'review' || task?.status === 'approval' ? 80 : (task?.status === 'in_progress' ? 50 : 0)));
 
   const hasChips = additionalAssigneeIds.length > 0 || externalAssigneesList.length > 0;
-  const initialChipsHtml = hasChips ? buildAssigneeChipsHtml(additionalAssigneeIds, externalAssigneesList) : '';
-  const initialRemindersHtml = buildRemindersListHtml(taskReminders);
+  const initialChipsHtml = hasChips ? buildAssigneeChipsHtml(additionalAssigneeIds, externalAssigneesList, canEditTask) : '';
+  const initialRemindersHtml = buildRemindersListHtml(taskReminders, canEditTask);
 
-  const taskForm = `<form id="task-form" data-task-id="${esc(task?.id || '')}">
+  const taskForm = `<form id="task-form" data-task-id="${esc(task?.id || '')}" data-initial-progress="${esc(String(currentProgress))}" data-readonly="${canEditTask ? 'false' : 'true'}"${presetTemplateId ? ' data-template-selected="true"' : ''}>
     <input type="hidden" name="typeAr" id="task-type-ar" value="${esc(task?.typeAr || template?.typeAr || (template ? 'مخطط' : ''))}" />
     <input type="hidden" name="typeEn" id="task-type-en" value="${esc(task?.typeEn || template?.typeEn || (template ? 'Drawing' : ''))}" />
     <input type="hidden" name="additionalAssignees" id="task-additional-assignees-input" value="${esc(JSON.stringify(additionalAssigneeIds))}" />
     <input type="hidden" name="externalAssignees" id="task-external-assignees-input" value="${esc(JSON.stringify(externalAssigneesList))}" />
     <input type="hidden" name="remindersJson" id="task-reminders-input" value="${esc(JSON.stringify(taskReminders))}" />
+    <input type="hidden" name="deletedReminderIdsJson" id="task-deleted-reminders-input" value="[]" />
+
+    ${!canEditTask ? `
+      <div style="padding:10px 12px;margin-bottom:12px;background:var(--surface-soft);border:1px solid var(--line);border-radius:10px;font-size:11px;color:var(--ink-soft);display:flex;align-items:center;gap:8px;">
+        ${icon('lock', 14)} <span>${choose('عرض للقراءة فقط — تعديل بيانات هذه المهمة متاح للمسؤولين والمديرين فقط.', 'Read-only view — editing this task is restricted to assignees and managers.')}</span>
+      </div>
+    ` : ''}
 
     <div class="form-grid">
       <!-- Section 1: Basic Details & Standard Library -->
@@ -799,22 +935,22 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
 
       <div class="field full">
         <label>${choose('المشروع التابع له', 'Project')} *</label>
-        <select name="projectId" id="task-project-select" required>
-          ${(state.data?.projects || []).filter(p => !p.deletedAt && !p.deleted_at).map((p) => `<option value="${esc(p.id)}" ${(p.id === projectId) ? 'selected' : ''}>${esc(choose(p.nameAr, p.nameEn))} (${esc(p.code)})</option>`).join('')}
+        <select name="projectId" id="task-project-select" required ${readOnlyAttr}>
+          ${activeProjects.map((p) => `<option value="${esc(p.id)}" ${(p.id === projectId) ? 'selected' : ''}>${esc(choose(p.nameAr, p.nameEn))} (${esc(p.code)})</option>`).join('')}
         </select>
       </div>
 
       <div class="field full">
         <label>${t('taskTitle')} *</label>
-        <input name="titleAr" id="task-title-ar" value="${esc(task?.titleAr || template?.nameAr || '')}" placeholder="${choose('اسم المخرج أو المهمة', 'Deliverable or task name')}" required />
+        <input name="titleAr" id="task-title-ar" value="${esc(task?.titleAr || template?.nameAr || '')}" placeholder="${choose('اسم المخرج أو المهمة', 'Deliverable or task name')}" required ${readOnlyAttr} />
       </div>
       <div class="field">
         <label>${t('nameEn')}</label>
-        <input name="titleEn" id="task-title-en" value="${esc(task?.titleEn || template?.nameEn || '')}" placeholder="${choose('Task / Deliverable Name (EN)', 'Task / Deliverable Name (EN)')}" />
+        <input name="titleEn" id="task-title-en" value="${esc(task?.titleEn || template?.nameEn || '')}" placeholder="${choose('Task / Deliverable Name (EN)', 'Task / Deliverable Name (EN)')}" ${readOnlyAttr} />
       </div>
       <div class="field">
         <label>${t('addFromLibrary')}</label>
-        <select name="templateId" id="task-template-select">
+        <select name="templateId" id="task-template-select" ${readOnlyAttr}>
           <option value="">${choose('مهمة مخصصة', 'Custom task')}</option>
           ${(state.data?.templates || []).map((item) => `<option value="${esc(item.id)}" ${(task?.templateId || presetTemplateId) === item.id ? 'selected' : ''}>${esc(item.code)} — ${esc(choose(item.nameAr, item.nameEn))}</option>`).join('')}
         </select>
@@ -827,9 +963,9 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
 
       <div class="field full">
         <label>${choose('المسؤول الرئيسي', 'Primary Assignee')}</label>
-        <select name="assigneeId" id="task-primary-assignee">
+        <select name="assigneeId" id="task-primary-assignee" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
           <option value="">${choose('— بدون تحديد —', '— Unassigned —')}</option>
-          ${(state.data?.users || []).map((user) => `<option value="${esc(user.id)}" ${(task ? task.assigneeId === user.id : state.data?.user?.id === user.id) ? 'selected' : ''}>${esc(choose(user.name, user.nameEn || user.name))}</option>`).join('')}
+          ${(state.data?.users || []).filter(user => user.status !== 'inactive' || (task && task.assigneeId === user.id)).map((user) => `<option value="${esc(user.id)}" ${(task ? task.assigneeId === user.id : currentUserId === user.id) ? 'selected' : ''}>${esc(choose(user.name, user.nameEn || user.name))}${user.status === 'inactive' ? ` (${t('inactiveAccount')})` : ''}</option>`).join('')}
         </select>
       </div>
 
@@ -845,6 +981,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
           ${initialChipsHtml}
         </div>
 
+        ${canEditTask ? `
         <!-- حقل البحث والإضافة السريعة -->
         <div style="position:relative;display:flex;gap:6px;">
           <input type="text" id="assignee-combobox-search" placeholder="${choose('ابحث عن عضو بالفريق أو اكتب اسماً خارجياً...', 'Search team member or type external name...')}" autocomplete="off" style="flex:1;padding:8px 12px;font-size:12px;" />
@@ -856,6 +993,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
         <!-- القائمة المنسدلة للبحث والاختيار -->
         <div id="assignee-combobox-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:220px;overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.14);z-index:100;margin-top:4px;padding:4px;">
         </div>
+        ` : ''}
       </div>
 
       <!-- Section 3: Status, Scheduling & Reminders -->
@@ -868,19 +1006,28 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
           <span>${t('status')}</span>
           <span id="task-auto-progress-badge" style="font-size:11px;font-weight:600;color:var(--teal);">(${currentProgress}%)</span>
         </label>
-        <select name="status" id="task-status-select">${STATUS_OPTIONS().map(([key, label]) => `<option value="${key}" ${task?.status === key ? 'selected' : ''}>${label}</option>`).join('')}</select>
+        <select name="status" id="task-status-select" ${readOnlyAttr}>${STATUS_OPTIONS().map(([key, label]) => {
+          const canSelect = (() => {
+            if (task?.status === key) return true;
+            if (key === 'review') return can('review_tasks') || can('edit_tasks') || isAdmin() || !task?.reviewerId || task?.reviewerId === currentUserId;
+            if (key === 'approval') return can('approve_tasks') || can('edit_tasks') || isAdmin() || !task?.approverId || task?.approverId === currentUserId;
+            if (key === 'done') return can('approve_tasks') || can('edit_tasks') || isAdmin() || !task?.approverId || task?.approverId === currentUserId;
+            return true;
+          })();
+          return `<option value="${key}" ${task?.status === key ? 'selected' : ''}${canSelect ? '' : ' disabled'}>${label}</option>`;
+        }).join('')}</select>
       </div>
       <div class="field">
         <label>${t('priority')}</label>
-        <select name="priority">${['low', 'medium', 'high', 'urgent'].map((key) => `<option value="${key}" ${(task?.priority || 'medium') === key ? 'selected' : ''}>${priorityText(key)}</option>`).join('')}</select>
+        <select name="priority" ${readOnlyAttr}>${['low', 'medium', 'high', 'urgent'].map((key) => `<option value="${key}" ${(task?.priority || 'medium') === key ? 'selected' : ''}>${priorityText(key)}</option>`).join('')}</select>
       </div>
       <div class="field">
         <label>${t('startDate')}</label>
-        <input type="date" name="startDate" id="task-start-date" value="${esc((task?.startDate || '').split('T')[0])}" onchange="const due = document.getElementById('task-due-date'); if (due && due.value && this.value > due.value) due.value = this.value; if (due) due.min = this.value;" />
+        <input type="date" name="startDate" id="task-start-date" value="${esc((task?.startDate || '').split('T')[0])}" ${readOnlyAttr} />
       </div>
       <div class="field">
         <label>${t('dueDate')}</label>
-        <input type="date" name="dueDate" id="task-due-date" value="${esc((task?.dueDate || '').split('T')[0])}" min="${esc((task?.startDate || '').split('T')[0])}" onchange="const st = document.getElementById('task-start-date'); if (st && st.value && this.value < st.value) this.value = st.value;" />
+        <input type="date" name="dueDate" id="task-due-date" value="${esc((task?.dueDate || '').split('T')[0])}" min="${esc((task?.startDate || '').split('T')[0])}" ${readOnlyAttr} />
       </div>
 
       <!-- أداة التذكيرات المتعددة التفاعلية -->
@@ -897,14 +1044,16 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
           ${initialRemindersHtml}
         </div>
 
+        ${canEditTask ? `
         <!-- صف إضافة تذكير جديد -->
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <input type="datetime-local" id="new-reminder-datetime" style="flex:1;min-width:180px;font-size:12px;padding:6px 10px;" />
-          <input type="text" id="new-reminder-note" placeholder="${choose('ملاحظة التذكير (اختياري)...', 'Reminder note (optional)...')}" style="flex:1;min-width:150px;font-size:12px;padding:6px 10px;" />
-          <button type="button" id="btn-add-reminder" class="btn btn-soft btn-sm" style="white-space:nowrap;padding:7px 12px;font-weight:600;display:inline-flex;align-items:center;gap:4px;">
+        <div class="task-reminder-add-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <input type="datetime-local" id="new-reminder-datetime" class="input" style="flex:1;min-width:170px;font-size:12px;" />
+          <input type="text" id="new-reminder-note" class="input" placeholder="${choose('ملاحظة التذكير (اختياري)...', 'Reminder note (optional)...')}" style="flex:1;min-width:140px;font-size:12px;" />
+          <button type="button" id="btn-add-reminder" class="btn btn-soft btn-sm" style="white-space:nowrap;font-weight:600;display:inline-flex;align-items:center;gap:4px;">
             ${icon('plus', 11)} <span>${choose('إضافة تذكير', 'Add Reminder')}</span>
           </button>
         </div>
+        ` : ''}
       </div>
 
       <!-- Section 4: Details & Deliverables -->
@@ -914,7 +1063,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
 
       <div class="field full">
         <label>${t('description')}</label>
-        <textarea name="descriptionAr" placeholder="${choose('ما المطلوب؟ وما معيار الإغلاق؟', 'What is required and what defines completion?')}">${esc(task?.descriptionAr || '')}</textarea>
+        <textarea name="descriptionAr" placeholder="${choose('ما المطلوب؟ وما معيار الإغلاق؟', 'What is required and what defines completion?')}" ${readOnlyAttr}>${esc(task?.descriptionAr || '')}</textarea>
       </div>
     </div>
     <div class="modal-actions" style="display:flex;align-items:center;justify-content:space-between;width:100%;flex-wrap:wrap;gap:10px;">
@@ -926,8 +1075,8 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
         ` : ''}
       </div>
       <div style="display:flex;align-items:center;gap:8px;">
-        <button type="button" class="btn btn-ghost" data-action="close-modal">${t('cancel')}</button>
-        <button type="submit" class="btn btn-primary">${icon('check', 14)} ${task ? t('save') : t('create')}</button>
+        <button type="button" class="btn btn-ghost" data-action="close-modal">${canEditTask ? t('cancel') : t('close')}</button>
+        ${canEditTask ? `<button type="submit" class="btn btn-primary">${icon('check', 14)} ${task ? t('save') : t('create')}</button>` : ''}
       </div>
     </div>
   </form>`;
@@ -1001,34 +1150,22 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
 export function initTaskModalWidgets(task) {
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
+  const taskFormEl = modalRoot.querySelector('#task-form');
+  const canEditTask = taskFormEl?.dataset?.readonly !== 'true';
 
-  // 1. مزامنة الحالة مع نسبة الإنجاز التلقائية
-  const statusSelect = modalRoot.querySelector('#task-status-select');
-  const progressBadge = modalRoot.querySelector('#task-auto-progress-badge');
-  if (statusSelect && progressBadge) {
-    statusSelect.addEventListener('change', () => {
-      const val = statusSelect.value;
-      const progressMap = { not_started: 0, in_progress: 50, review: 80, approval: 80, done: 100 };
-      const autoP = progressMap[val] ?? 0;
-      progressBadge.textContent = `(${autoP}%)`;
+  // Sync start/due date constraints cleanly without inline HTML attributes
+  const startDateInput = modalRoot.querySelector('#task-start-date');
+  const dueDateInput = modalRoot.querySelector('#task-due-date');
+  if (startDateInput && dueDateInput) {
+    startDateInput.addEventListener('change', () => {
+      dueDateInput.min = startDateInput.value || '';
+      if (dueDateInput.value && startDateInput.value && startDateInput.value > dueDateInput.value) {
+        dueDateInput.value = startDateInput.value;
+      }
     });
-  }
-
-  // 2. مزامنة اختيار القالب من المكتبة لملء الحقول آلياً
-  const templateSelect = modalRoot.querySelector('#task-template-select');
-  if (templateSelect) {
-    templateSelect.addEventListener('change', () => {
-      const tplId = templateSelect.value;
-      const tpl = (state.data?.templates || []).find(t => t.id === tplId);
-      if (tpl) {
-        const titleAr = modalRoot.querySelector('#task-title-ar');
-        const titleEn = modalRoot.querySelector('#task-title-en');
-        const typeAr = modalRoot.querySelector('#task-type-ar');
-        const typeEn = modalRoot.querySelector('#task-type-en');
-        if (titleAr && !titleAr.value) titleAr.value = tpl.nameAr || '';
-        if (titleEn && !titleEn.value) titleEn.value = tpl.nameEn || '';
-        if (typeAr) typeAr.value = tpl.typeAr || 'مخطط';
-        if (typeEn) typeEn.value = tpl.typeEn || 'Drawing';
+    dueDateInput.addEventListener('change', () => {
+      if (startDateInput.value && dueDateInput.value && dueDateInput.value < startDateInput.value) {
+        dueDateInput.value = startDateInput.value;
       }
     });
   }
@@ -1068,14 +1205,14 @@ export function initTaskModalWidgets(task) {
       return;
     }
     chipsContainer.style.display = 'flex';
-    chipsContainer.innerHTML = buildAssigneeChipsHtml(selectedUserIds, selectedExternals);
+    chipsContainer.innerHTML = buildAssigneeChipsHtml(selectedUserIds, selectedExternals, canEditTask);
     syncAssigneeInputs();
   }
 
   function renderDropdown(searchTerm = '') {
-    if (!dropdown) return;
+    if (!dropdown || !canEditTask) return;
     const term = searchTerm.trim().toLowerCase();
-    const users = state.data?.users || [];
+    const users = (state.data?.users || []).filter(u => u.status !== 'inactive');
     const primaryAssigneeId = modalRoot.querySelector('#task-primary-assignee')?.value;
 
     const filteredUsers = users.filter(u => {
@@ -1225,6 +1362,7 @@ export function initTaskModalWidgets(task) {
 
   // 4. أداة التذكيرات المتعددة التفاعلية
   const remindersInput = modalRoot.querySelector('#task-reminders-input');
+  const deletedRemindersInput = modalRoot.querySelector('#task-deleted-reminders-input');
   const remindersListEl = modalRoot.querySelector('#task-reminders-list');
   const newReminderDatetime = modalRoot.querySelector('#new-reminder-datetime');
   const newReminderNote = modalRoot.querySelector('#new-reminder-note');
@@ -1237,14 +1375,16 @@ export function initTaskModalWidgets(task) {
     activeReminders = [];
   }
   if (!Array.isArray(activeReminders)) activeReminders = [];
+  const deletedReminderIds = [];
 
   function renderReminders() {
     if (!remindersListEl) return;
     if (remindersInput) remindersInput.value = JSON.stringify(activeReminders);
-    remindersListEl.innerHTML = buildRemindersListHtml(activeReminders);
+    if (deletedRemindersInput) deletedRemindersInput.value = JSON.stringify(deletedReminderIds);
+    remindersListEl.innerHTML = buildRemindersListHtml(activeReminders, canEditTask);
   }
 
-  if (btnAddReminder) {
+  if (btnAddReminder && canEditTask) {
     btnAddReminder.addEventListener('click', () => {
       const dtVal = newReminderDatetime?.value;
       if (!dtVal) {
@@ -1270,33 +1410,36 @@ export function initTaskModalWidgets(task) {
     });
   }
 
-  if (remindersListEl) {
-    remindersListEl.addEventListener('click', async (e) => {
+  if (remindersListEl && canEditTask) {
+    remindersListEl.addEventListener('click', (e) => {
       const delBtn = e.target.closest('.btn-delete-reminder');
       if (delBtn) {
         const idx = Number(delBtn.dataset.idx);
         const remId = delBtn.dataset.remId;
         if (!isNaN(idx) && idx >= 0 && idx < activeReminders.length) {
           activeReminders.splice(idx, 1);
-          renderReminders();
-          if (remId && !remId.startsWith('rem_temp_')) {
-            api(`/api/reminders/${remId}`, { method: 'DELETE' }).catch(() => { });
+          if (remId && !remId.startsWith('rem_temp_') && !deletedReminderIds.includes(remId)) {
+            deletedReminderIds.push(remId);
           }
-          showToast(choose('تم حذف موعد التذكير.', 'Reminder deleted.'));
+          renderReminders();
+          showToast(choose('سيتم حذف التذكير عند حفظ التغييرات.', 'Reminder marked for deletion on save.'));
         }
       }
     });
   }
 
-  modalRoot.addEventListener('mousedown', (e) => {
-    if (
-      dropdown?.contains(e.target) ||
-      searchInput?.contains(e.target) ||
-      addExternalBtn?.contains(e.target)
-    ) return;
-    if (dropdown) dropdown.style.display = 'none';
-    if (addExternalBtn) addExternalBtn.style.display = 'none';
-  });
+  // Attach click-outside handler to the ephemeral form node (never leaks onto persistent #modal-root)
+  if (taskFormEl) {
+    taskFormEl.addEventListener('mousedown', (e) => {
+      if (
+        dropdown?.contains(e.target) ||
+        searchInput?.contains(e.target) ||
+        addExternalBtn?.contains(e.target)
+      ) return;
+      if (dropdown) dropdown.style.display = 'none';
+      if (addExternalBtn) addExternalBtn.style.display = 'none';
+    });
+  }
 
   // 6. Intelligent Background Lazy Loading: Fetch full thread for this specific task on demand
   if (task && task.id && !task.id.startsWith('demo_')) {
@@ -1320,20 +1463,23 @@ export function initTaskModalWidgets(task) {
 
 export function renderTaskComments(task) {
   if (!task) return '';
-  const comments = (state.data?.comments || []).filter(c => c.taskId === task.id).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+  const comments = (state.data?.comments || [])
+    .filter(c => (c.taskId === task.id || c.task_id === task.id) && !c.deletedAt && !c.deleted_at)
+    .sort((a, b) => (new Date(a.createdAt).getTime() || 0) - (new Date(b.createdAt).getTime() || 0));
   if (!comments.length) return `<div class="empty" style="padding:40px 10px;min-height:auto;">${icon('chat', 18)}<span style="font-size:12px;">${choose('لا توجد تعليقات', 'No comments yet')}</span></div>`;
   return `<div style="display:flex;flex-direction:column;gap:12px;">${comments.map(c => {
     const user = c.user || (state.data?.users || []).find(u => u.id === c.userId) || state.data?.user || { name: 'DARC Member', id: '' };
     const isMe = Boolean(user.id && state.data?.user?.id && user.id === state.data?.user?.id);
     const canManage = isMe || (typeof isAdmin === 'function' && isAdmin());
-    const content = esc(c.content).replace(/@([\p{L}\p{N}_.\-]+)/gu, '<strong style="color:var(--blue)">@$1</strong>');
+    const content = esc(c.content).replace(/@([\p{L}\p{N}_.\-]+)/gu, '<strong class="comment-mention">@$1</strong>');
+    const createdStr = formatDateTime(c.createdAt, { includeSeconds: false }).full || dateLabel(c.createdAt, true);
     return `
-      <div class="task-comment-item" data-comment-id="${esc(c.id)}" style="display:flex;gap:10px;flex-direction:${isMe ? 'row-reverse' : 'row'};">
+      <div class="task-comment-item ${isMe ? 'is-me' : 'is-other'}" data-comment-id="${esc(c.id)}" style="display:flex;gap:10px;flex-direction:${isMe ? 'row-reverse' : 'row'};">
         ${avatar(user)}
         <div style="display:flex;flex-direction:column;align-items:${isMe ? 'flex-end' : 'flex-start'};max-width:85%;">
-          <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+          <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;flex-wrap:wrap;">
             <strong style="font-size:12px;color:var(--ink);">${esc(choose(user.name, user.nameEn || user.name))}</strong>
-            <span style="font-size:10px;color:var(--muted);">${dateLabel(c.createdAt, true)}</span>
+            <span style="font-size:10px;color:var(--muted);">${esc(createdStr)}</span>
             ${canManage ? `
               <div class="comment-item-actions" style="display:inline-flex;align-items:center;gap:3px;margin-inline-start:6px;">
                 <button type="button" class="btn-comment-action" data-action="edit-task-comment" data-comment-id="${esc(c.id)}" data-task-id="${esc(task.id)}" title="${choose('تعديل التعليق', 'Edit comment')}" style="background:transparent;border:none;cursor:pointer;padding:2px;color:var(--muted);border-radius:4px;display:flex;align-items:center;transition:color 0.15s;" onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--muted)'">
@@ -1345,7 +1491,7 @@ export function renderTaskComments(task) {
               </div>
             ` : ''}
           </div>
-          <div id="comment-bubble-${esc(c.id)}" style="background:${isMe ? 'var(--blue)' : 'var(--surface)'};color:${isMe ? '#fff' : 'var(--ink)'};padding:8px 12px;border-radius:12px;font-size:13px;border:${isMe ? 'none' : '1px solid var(--border)'};border-top-${isMe ? 'right' : 'left'}-radius:0;word-break:break-word;white-space:pre-wrap;line-height:1.4;">${content}</div>
+          <div id="comment-bubble-${esc(c.id)}" class="task-comment-bubble ${isMe ? 'is-me' : 'is-other'}">${content}</div>
         </div>
       </div>
     `;
@@ -1354,31 +1500,34 @@ export function renderTaskComments(task) {
 
 export function renderTaskDocuments(task) {
   if (!task) return '';
-  const docs = (state.data?.documents || []).filter(d => d.taskId === task.id && !d.deletedAt).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const docs = (state.data?.documents || [])
+    .filter(d => (d.taskId === task.id || d.task_id === task.id) && !d.deletedAt && !d.deleted_at)
+    .sort((a, b) => (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0));
   if (!docs.length) return `<div class="empty" style="padding:20px 10px;min-height:auto;">${icon('document', 18)}<span style="font-size:12px;">${choose('لا توجد ملفات مرفوعة', 'No documents uploaded')}</span></div>`;
+  const canManageDocs = canUserUploadToTask(task);
   return `<div class="doc-list" style="display:flex;flex-direction:column;gap:8px;">${docs.map(doc => `
     <div class="doc-item" style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;background:var(--surface-soft);border:1px solid var(--line);border-radius:10px;transition:background 0.15s ease;flex-wrap:wrap;gap:8px;">
-      <div style="display:flex;align-items:center;gap:10px;overflow:hidden;flex:1;min-width:200px;cursor:pointer;" data-action="preview-doc" data-doc-id="${esc(doc.id)}">
+      <div style="display:flex;align-items:center;gap:10px;overflow:hidden;flex:1;min-width:160px;cursor:pointer;" data-action="preview-doc" data-doc-id="${esc(doc.id)}">
         <span style="color:var(--brand-teal);background:var(--teal-soft);padding:6px;border-radius:6px;display:flex;flex-shrink:0;">${icon('document', 14)}</span>
         <div style="display:flex;flex-direction:column;overflow:hidden;flex:1;min-width:0;">
           <strong style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;color:var(--ink);" title="${esc(doc.originalName)}">${esc(doc.originalName)}</strong>
           <span style="font-size:11px;color:var(--muted);">${dateLabel(doc.createdAt, true)} · ${esc(doc.user ? choose(doc.user.name, doc.user.nameEn || doc.user.name) : 'Team Member')} · ${(doc.size || 0) > 1024 * 1024 ? ((doc.size || 0) / (1024 * 1024)).toFixed(1) + 'MB' : Math.round((doc.size || 0) / 1024) + 'KB'}</span>
         </div>
       </div>
-      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-        <button type="button" class="btn btn-ghost btn-sm" data-action="copy-doc-link" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:32px;min-height:32px;color:var(--brand-teal);display:inline-flex;align-items:center;justify-content:center;" title="${choose('نسخ رابط Google Drive', 'Copy Drive link')}">${icon('link', 14)}</button>
-        <button type="button" class="btn btn-ghost btn-sm" data-action="preview-doc" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:32px;min-height:32px;color:var(--brand-teal);display:inline-flex;align-items:center;justify-content:center;" title="${choose('معاينة المخطط في نافذة منبثقة', 'Preview in popup modal')}">${icon('eye', 14)}</button>
-        <button type="button" class="btn btn-ghost btn-sm" data-action="download-doc" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:32px;min-height:32px;color:var(--blue);display:inline-flex;align-items:center;justify-content:center;" title="${choose('تحميل المخطط', 'Download')}">${icon('download', 14)}</button>
-        ${(can('review_tasks') || can('approve_tasks') || can('upload_documents') || isAdmin()) ? `
-          <select class="doc-status-select" data-doc-id="${esc(doc.id)}" style="font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;min-height:30px;">
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;">
+        <button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="copy-doc-link" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:34px;min-height:34px;color:var(--brand-teal);display:inline-flex;align-items:center;justify-content:center;" title="${choose('نسخ رابط Google Drive', 'Copy Drive link')}">${icon('link', 14)}</button>
+        <button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="preview-doc" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:34px;min-height:34px;color:var(--brand-teal);display:inline-flex;align-items:center;justify-content:center;" title="${choose('معاينة المخطط في نافذة منبثقة', 'Preview in popup modal')}">${icon('eye', 14)}</button>
+        <button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="download-doc" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:34px;min-height:34px;color:var(--blue);display:inline-flex;align-items:center;justify-content:center;" title="${choose('تحميل المخطط', 'Download')}">${icon('download', 14)}</button>
+        ${(canManageDocs && (can('review_tasks') || can('approve_tasks') || can('upload_documents') || isAdmin())) ? `
+          <select class="doc-status-select select-compact" data-doc-id="${esc(doc.id)}" style="font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;min-height:32px;">
             <option value="draft" ${doc.status === 'draft' ? 'selected' : ''}>${choose('مسودة', 'Draft')}</option>
             ${(can('review_tasks') || isAdmin()) ? `<option value="review" ${doc.status === 'review' ? 'selected' : ''}>${choose('مراجعة', 'Review')}</option>` : ''}
             ${(can('approve_tasks') || isAdmin()) ? `<option value="approved" ${doc.status === 'approved' ? 'selected' : ''}>${choose('معتمد', 'Approved')}</option>` : ''}
             <option value="superseded" ${doc.status === 'superseded' ? 'selected' : ''}>${choose('ملغى', 'Superseded')}</option>
           </select>
         ` : ''}
-        ${(can('upload_documents') || isAdmin()) ? `<button class="btn btn-ghost btn-sm" data-action="rename-doc" data-doc-id="${esc(doc.id)}" style="padding:4px;min-width:0;height:auto;" title="${choose('إعادة تسمية', 'Rename')}">${icon('edit', 14)}</button>` : ''}
-        ${(can('delete_documents') || isAdmin()) ? `<button class="btn btn-ghost btn-sm" data-action="delete-doc" data-doc-id="${esc(doc.id)}" style="padding:4px;min-width:0;height:auto;color:var(--red);" title="${choose('حذف', 'Delete')}">${icon('trash', 14)}</button>` : ''}
+        ${(canManageDocs && (can('upload_documents') || isAdmin())) ? `<button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="rename-doc" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:34px;min-height:34px;" title="${choose('إعادة تسمية', 'Rename')}">${icon('edit', 14)}</button>` : ''}
+        ${(canManageDocs && (can('delete_documents') || isAdmin())) ? `<button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="delete-doc" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:34px;min-height:34px;color:var(--red);" title="${choose('حذف', 'Delete')}">${icon('trash', 14)}</button>` : ''}
       </div>
     </div>
   `).join('')}</div>`;
@@ -1396,7 +1545,14 @@ export function drawTimelineArrows() {
 
   const bars = Array.from(document.querySelectorAll('.timeline-bar'));
   const containerRect = container.getBoundingClientRect();
-  const fingerprint = `${Math.round(containerRect.width)}_${bars.length}_${state.lang}_${(state.data?.tasks || []).length}`;
+  const taskMap = new Map((state.data?.tasks || []).map(t => [t.id, t]));
+  const barSig = bars.map(b => {
+    const id = b.dataset.taskId;
+    const t = taskMap.get(id);
+    const deps = (t?.dependencies || t?.customFields?.dependencies || []).join(',');
+    return `${id}:${t?.startDate || ''}:${t?.dueDate || ''}:${deps}`;
+  }).join('|');
+  const fingerprint = `${Math.round(containerRect.width)}_${state.lang}_${barSig}`;
   if (fingerprint === _lastArrowsFingerprint && svg.hasChildNodes()) {
     return;
   }

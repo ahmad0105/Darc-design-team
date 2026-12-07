@@ -268,9 +268,16 @@ export function getTimeBasedGreeting() {
 export function getTaskStatusStyle(task) {
   const status = task?.status;
   const overdue = isOverdue(task);
+  const isDark = state.theme === 'dark' || (typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark');
 
   if (status === 'done' || status === 'completed') {
-    return {
+    return isDark ? {
+      color: '#34d399',
+      bgColor: 'rgba(16, 185, 129, 0.16)',
+      borderColor: 'rgba(52, 211, 153, 0.45)',
+      textColor: '#6ee7b7',
+      label: choose('مكتملة', 'Completed')
+    } : {
       color: '#10b981',
       bgColor: '#ecfdf5',
       borderColor: '#059669',
@@ -278,8 +285,29 @@ export function getTaskStatusStyle(task) {
       label: choose('مكتملة', 'Completed')
     };
   }
+  if (status === 'canceled') {
+    return isDark ? {
+      color: '#94a3b8',
+      bgColor: 'rgba(148, 163, 184, 0.14)',
+      borderColor: 'rgba(148, 163, 184, 0.35)',
+      textColor: '#cbd5e1',
+      label: choose('ملغاة', 'Canceled')
+    } : {
+      color: '#64748b',
+      bgColor: '#f1f5f9',
+      borderColor: '#cbd5e1',
+      textColor: '#475569',
+      label: choose('ملغاة', 'Canceled')
+    };
+  }
   if (status === 'review' || status === 'approval') {
-    return {
+    return isDark ? {
+      color: '#a78bfa',
+      bgColor: 'rgba(139, 92, 246, 0.18)',
+      borderColor: 'rgba(167, 139, 250, 0.45)',
+      textColor: '#ddd6fe',
+      label: choose('للمراجعة والاعتماد', 'In Review')
+    } : {
       color: '#8b5cf6',
       bgColor: '#f5f3ff',
       borderColor: '#7c3aed',
@@ -288,7 +316,13 @@ export function getTaskStatusStyle(task) {
     };
   }
   if (status === 'blocked' || overdue) {
-    return {
+    return isDark ? {
+      color: '#f87171',
+      bgColor: 'rgba(239, 68, 68, 0.18)',
+      borderColor: 'rgba(248, 113, 113, 0.45)',
+      textColor: '#fecaca',
+      label: overdue ? choose('متأخرة', 'Overdue') : choose('متوقفة', 'Blocked')
+    } : {
       color: '#ef4444',
       bgColor: '#fef2f2',
       borderColor: '#dc2626',
@@ -297,7 +331,13 @@ export function getTaskStatusStyle(task) {
     };
   }
   if (status === 'in_progress' || status === 'progress') {
-    return {
+    return isDark ? {
+      color: '#60a5fa',
+      bgColor: 'rgba(37, 99, 235, 0.18)',
+      borderColor: 'rgba(96, 165, 250, 0.45)',
+      textColor: '#bfdbfe',
+      label: choose('قيد التنفيذ', 'In Progress')
+    } : {
       color: '#2563eb',
       bgColor: '#eff6ff',
       borderColor: '#3b82f6',
@@ -306,7 +346,13 @@ export function getTaskStatusStyle(task) {
     };
   }
   // not_started / draft / default
-  return {
+  return isDark ? {
+    color: '#94a3b8',
+    bgColor: 'rgba(100, 116, 139, 0.18)',
+    borderColor: 'rgba(148, 163, 184, 0.35)',
+    textColor: '#e2e8f0',
+    label: choose('غير مبدوءة', 'Not Started')
+  } : {
     color: '#64748b',
     bgColor: '#f8fafc',
     borderColor: '#94a3b8',
@@ -645,8 +691,12 @@ export function getTaskDueTier(task) {
 }
 
 export function isDueSoon(task, withinDays = 3) {
-  const tier = getTaskDueTier(task);
-  return tier === 'due_24h' || tier === 'due_48h' || tier === 'due_72h';
+  if (!task?.dueDate || ['done', 'completed', 'canceled'].includes(task.status)) return false;
+  const due = parseEndOfDay(task.dueDate);
+  if (!due) return false;
+  const days = Number.isFinite(Number(withinDays)) ? Math.max(0, Number(withinDays)) : 3;
+  const diffHours = (due.getTime() - Date.now()) / (1000 * 60 * 60);
+  return diffHours >= 0 && diffHours <= days * 24;
 }
 
 export function statusText(key) {
@@ -943,28 +993,51 @@ export function exportXLS(filename, htmlTable) {
   URL.revokeObjectURL(url);
 }
 
+export function getTaskSortOrder(task) {
+  if (!task || typeof task !== 'object') return 999999;
+  const cf = task.customFields || task.custom_fields || {};
+  const candidates = [task.sortOrder, task.sort_order, cf.sortOrder, cf.sort_order];
+  for (const val of candidates) {
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && val.trim() !== '') {
+      const parsed = Number(val);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return 999999;
+}
+
+export function hasFiniteTaskSortOrder(task) {
+  if (!task || typeof task !== 'object') return false;
+  const cf = task.customFields || task.custom_fields || {};
+  return [task.sortOrder, task.sort_order, cf.sortOrder, cf.sort_order].some(
+    val => (typeof val === 'number' && Number.isFinite(val)) || (typeof val === 'string' && val.trim() !== '' && Number.isFinite(Number(val)))
+  );
+}
+
 export function canUserMoveTask(task) {
   if (!task) return false;
   if (isAdmin()) return true;
   if (state.data?.isDemo || state.data?.user?.id === 'usr_demo' || (typeof localStorage !== 'undefined' && localStorage.getItem('darc_user_id') === 'usr_demo')) {
     return true; // Full exploration in showcase sandbox
   }
-  if (!can('edit_tasks')) return false;
   const userId = state.data?.user?.id;
   if (!userId) return false;
   const userRole = state.data?.user?.roleId || state.data?.user?.role_id;
-  if (userRole === 'discipline_lead' || userRole === 'admin') return true;
+  if (['admin', 'owner', 'superadmin', 'account_permissions_manager'].includes(userRole) || userId === 'usr_ahmad') {
+    return true;
+  }
+  if (userRole === 'portfolio_manager' || can('manage_projects') || can('edit_projects')) {
+    return true;
+  }
 
   const assignee = task.assigneeId || task.assignee_id;
   if (assignee === userId) return true;
-  const creator = task.creatorId || task.createdById || task.created_by_id || task.created_by;
-  if (creator === userId) return true;
-  const reviewer = task.reviewerId || task.reviewer_id;
-  const approver = task.approverId || task.approver_id;
-  if (reviewer === userId || approver === userId) return true;
-
   const additional = task.customFields?.additionalAssignees || task.customFields?.additional_assignees || task.custom_fields?.additionalAssignees || task.custom_fields?.additional_assignees;
   if (Array.isArray(additional) && additional.includes(userId)) return true;
+
+  if (!can('edit_tasks')) return false;
+  if (userRole === 'discipline_lead') return true;
 
   const projectId = task.projectId || task.project_id;
   if (projectId && state.data?.projects) {
@@ -973,7 +1046,20 @@ export function canUserMoveTask(task) {
       const pm = proj.managerId || proj.manager_id;
       const owner = proj.ownerId || proj.owner_id || proj.leadId || proj.lead_id || proj.createdById || proj.created_by;
       if (pm === userId || owner === userId) return true;
-      if (Array.isArray(proj.members) && proj.members.some(m => (m.userId || m.id || m.user_id || m) === userId)) return true;
+      if (Array.isArray(proj.members)) {
+        const entry = proj.members.find(m => (m.userId || m.id || m.user_id || m) === userId);
+        if (entry) {
+          const memberRoleId = typeof entry === 'object' ? (entry.roleId || entry.role_id) : null;
+          if (memberRoleId && Array.isArray(state.data?.roles)) {
+            const mRole = state.data.roles.find(r => r.id === memberRoleId);
+            if (mRole && Array.isArray(mRole.permissions)) {
+              const perms = mRole.permissions;
+              return perms.includes('*') || ['manage_tasks', 'edit_tasks', 'edit_task'].some(p => perms.includes(p));
+            }
+          }
+          return true;
+        }
+      }
       if (Array.isArray(proj.memberIds) && proj.memberIds.includes(userId)) return true;
     }
   }
@@ -987,6 +1073,40 @@ export function setSavedTaskSort(mode) {
   state.taskSortPref = mode;
   state.projectTaskSort = mode;
   state.myTaskSort = mode;
+}
+
+/**
+ * Canonical task predicate matching quick-filter tabs, live search, project filter, and priority filter.
+ */
+export function matchesTaskFilters(task) {
+  if (!task || task.deletedAt || task.deleted_at) return false;
+  if (state.view === 'project-detail' && state.activeProjectId && task.projectId !== state.activeProjectId) {
+    return false;
+  }
+  const query = normalizeArabic(state.searches?.tasks || '').trim();
+  if (query) {
+    const users = state.data?.users || [];
+    const assignee = task.assignee || users.find(u => u.id === task.assigneeId);
+    const haystack = normalizeArabic(
+      `${task.titleAr || ''} ${task.titleEn || ''} ${task.categoryAr || ''} ${task.categoryEn || ''} ${task.code || ''} ${assignee?.name || ''} ${assignee?.nameEn || ''}`
+    );
+    if (!haystack.includes(query)) return false;
+  }
+  const activeFilter = state.taskFilter || 'all';
+  const currentUid = state.data?.user?.id;
+  if (activeFilter === 'mine' && !isTaskAssignedToUser(task, currentUid)) return false;
+  if (activeFilter === 'due_soon' && !isDueSoon(task)) return false;
+  if (activeFilter === 'overdue' && !isOverdue(task)) return false;
+  if (activeFilter === 'blocked' && task.status !== 'blocked') return false;
+  if (activeFilter === 'canceled' && task.status !== 'canceled') return false;
+
+  if (state.view !== 'project-detail' && state.taskProjectFilter && state.taskProjectFilter !== 'all' && task.projectId !== state.taskProjectFilter) {
+    return false;
+  }
+  if (state.taskPriorityFilter && state.taskPriorityFilter !== 'all' && task.priority !== state.taskPriorityFilter) {
+    return false;
+  }
+  return true;
 }
 
 // Enterprise Bounded LRU Document Blob Cache (OWASP Client Memory Exhaustion Guard)

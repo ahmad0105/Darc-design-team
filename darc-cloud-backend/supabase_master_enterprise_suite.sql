@@ -183,6 +183,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     priority VARCHAR(20) DEFAULT 'medium' CHECK (priority IN ('low', 'medium', 'high', 'urgent')),
     duration_days INTEGER DEFAULT 1,
     progress INTEGER DEFAULT 0,
+    sort_order DOUBLE PRECISION DEFAULT 0,
     status VARCHAR(50) DEFAULT 'not_started' CHECK (status IN ('not_started', 'in_progress', 'review', 'approval', 'done', 'blocked', 'canceled')),
     assignee_id VARCHAR(50) REFERENCES users(id),
     reviewer_id VARCHAR(50) REFERENCES users(id),
@@ -198,6 +199,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     deleted_at TIMESTAMP WITH TIME ZONE
 );
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS parent_task_id VARCHAR(50) REFERENCES tasks(id) ON DELETE CASCADE;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS sort_order DOUBLE PRECISION DEFAULT 0;
 
 -- 3.8 Documents, Blueprints & CAD/BIM File Deliverables
 CREATE TABLE IF NOT EXISTS documents (
@@ -360,8 +362,11 @@ CREATE OR REPLACE FUNCTION fn_recalculate_project_progress()
 RETURNS TRIGGER AS $$
 DECLARE
   v_proj_id TEXT;
+  v_mode TEXT;
   v_total_weight NUMERIC := 0;
   v_weighted_progress NUMERIC := 0;
+  v_task_count INTEGER := 0;
+  v_done_count INTEGER := 0;
   v_final_pct INTEGER := 0;
 BEGIN
   v_proj_id := COALESCE(NEW.project_id, OLD.project_id);
@@ -369,22 +374,35 @@ BEGIN
     RETURN COALESCE(NEW, OLD);
   END IF;
 
+  SELECT progress_mode INTO v_mode FROM projects WHERE id = v_proj_id;
+  IF v_mode = 'manual' THEN
+    RETURN COALESCE(NEW, OLD);
+  END IF;
+
   SELECT 
-    COALESCE(SUM(weight), 0),
-    COALESCE(SUM(weight * (progress::NUMERIC / 100.0)), 0)
-  INTO v_total_weight, v_weighted_progress
+    COALESCE(SUM(GREATEST(COALESCE(weight, 1), 1)), 0),
+    COALESCE(SUM(GREATEST(COALESCE(weight, 1), 1) * (COALESCE(progress, 0)::NUMERIC / 100.0)), 0),
+    COUNT(*),
+    COUNT(*) FILTER (WHERE status = 'done')
+  INTO v_total_weight, v_weighted_progress, v_task_count, v_done_count
   FROM tasks
   WHERE project_id = v_proj_id
-    AND deleted_at IS NULL;
+    AND deleted_at IS NULL
+    AND status <> 'canceled';
 
   IF v_total_weight > 0 THEN
-    v_final_pct := ROUND((v_weighted_progress / v_total_weight) * 100);
+    v_final_pct := LEAST(100, GREATEST(0, ROUND((v_weighted_progress / v_total_weight) * 100)::INTEGER));
   ELSE
     v_final_pct := 0;
   END IF;
 
   UPDATE projects 
   SET progress = v_final_pct,
+      lifecycle = CASE
+        WHEN v_task_count > 0 AND v_done_count = v_task_count AND v_final_pct = 100 THEN 'completed'
+        WHEN lifecycle = 'completed' AND (v_task_count = 0 OR v_done_count < v_task_count OR v_final_pct < 100) THEN 'active'
+        ELSE lifecycle
+      END,
       updated_at = NOW()
   WHERE id = v_proj_id;
 
@@ -395,7 +413,7 @@ SET search_path = public, pg_temp;
 
 DROP TRIGGER IF EXISTS trg_recalculate_project_progress ON tasks;
 CREATE TRIGGER trg_recalculate_project_progress
-AFTER INSERT OR UPDATE OF progress, weight, deleted_at OR DELETE ON tasks
+AFTER INSERT OR UPDATE OF progress, weight, status, deleted_at OR DELETE ON tasks
 FOR EACH ROW
 EXECUTE FUNCTION fn_recalculate_project_progress();
 
@@ -445,10 +463,12 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs(user_id);
 
 -- High-Performance Composite & Partial Indexes
 CREATE INDEX IF NOT EXISTS idx_active_tasks_proj_status ON tasks(project_id, status) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_tasks_active_proj_status_sort ON tasks(project_id, status, sort_order) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_active_tasks_due_date ON tasks(due_date) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_active_docs_proj_status ON documents(project_id, status) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_active_projects_lifecycle ON projects(lifecycle) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_active_reminders ON reminders(remind_at) WHERE sent_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_reminders_pending_due ON reminders(remind_at) WHERE is_sent = FALSE;
 
 -- JSONB & Sorting Accelerators
 CREATE INDEX IF NOT EXISTS idx_tasks_custom_fields_gin ON tasks USING gin (custom_fields);
