@@ -154,9 +154,8 @@ export function formatWhatsAppMessage(type, data) {
   }
 }
 
-let _whatsappQueuePromise = Promise.resolve();
 const _recentWhatsAppAlerts = new Map(); // hash -> timestamp
-let _isDrainingQueue = false;
+let _drainingQueueUntil = 0; // Bounded 60s lease (prevents isolate deadlock if request is cancelled)
 
 // Anti-Ban: Daily message counter (resets at midnight AST)
 const _dailySendLog = new Map(); // 'YYYY-MM-DD' -> count
@@ -260,9 +259,9 @@ export async function enqueueWhatsAppAlert(supabase, item) {
 export async function processWhatsAppQueue(supabase) {
   if (!supabase) return { processed: 0 };
   if (!isSafeHour()) return { processed: 0, reason: 'Outside safe hours' };
-  if (_isDrainingQueue) return { processed: 0, reason: 'Already draining' };
+  if (Date.now() < _drainingQueueUntil) return { processed: 0, reason: 'Already draining' };
 
-  _isDrainingQueue = true;
+  _drainingQueueUntil = Date.now() + 60000;
   try {
     let tableName = 'company';
     let comp = null;
@@ -324,7 +323,7 @@ export async function processWhatsAppQueue(supabase) {
     console.warn('[WhatsApp Queue] process error:', err.message);
     return { processed: 0, error: err.message };
   } finally {
-    _isDrainingQueue = false;
+    _drainingQueueUntil = 0;
   }
 }
 
@@ -390,7 +389,9 @@ export async function sendWhatsAppAlert(config, type, payload, supabase = null, 
   }
 
   // Anti-Ban Serial Queue: Chain onto promise queue to enforce strict serial transmission
-  const task = _whatsappQueuePromise.then(async () => {
+  // Per-request execution: chaining onto a promise from another request is forbidden
+  // in Workers (handle_cross_request_promise_resolution) and would hang forever.
+  const task = Promise.resolve().then(async () => {
     try {
       // Anti-Ban Hygiene: Random Human-like Delay (2000ms - 5000ms) only for normal alerts (bypass for instant manual test)
       if (!options.isTest) {
@@ -454,7 +455,6 @@ export async function sendWhatsAppAlert(config, type, payload, supabase = null, 
     }
   });
 
-  _whatsappQueuePromise = task.catch(() => {});
   return task;
 }
 

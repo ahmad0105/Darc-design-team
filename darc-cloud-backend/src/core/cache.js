@@ -108,27 +108,15 @@ export function invalidateBootstrapCache(specificKey = null) {
   }
 }
 
-// --- STAMPEDE / THUNDERING HERD GUARD (SingleFlight Request Coalescing) ---
-const _inFlightPromises = new Map();
-
-/**
- * SingleFlight / Request Coalescing Engine.
- * If multiple concurrent requests arrive for the exact same database query,
- * only ONE request executes against Supabase; all others wait and share the exact result.
- */
-export async function singleFlight(key, fetcher) {
-  if (_inFlightPromises.has(key)) {
-    return _inFlightPromises.get(key);
-  }
-  const promise = (async () => {
-    try {
-      return await fetcher();
-    } finally {
-      _inFlightPromises.delete(key);
-    }
-  })();
-  _inFlightPromises.set(key, promise);
-  return promise;
+// --- REQUEST EXECUTION WRAPPER (Cloudflare Workers Safe) ---
+// NOTE: Cloudflare Workers enforce request isolation (handle_cross_request_promise_resolution):
+// a Promise created by Request A cannot settle in Request B once Request A ends, and if
+// Request A is aborted/cancelled its `finally` block may never run — leaving a poisoned
+// promise in any module-level Map for the lifetime of the isolate.
+// Therefore `singleFlight` intentionally executes `fetcher()` per-request without storing
+// cross-request Promises. Resolved VALUES are still shared safely via the TTL caches below.
+export async function singleFlight(_key, fetcher) {
+  return fetcher();
 }
 
 export async function fetchBootstrapWithCoalescing(key, fetcher) {
