@@ -13,7 +13,7 @@ import {
 } from '../../core/gdrive.js';
 import { hasPermission, isProjectVisible } from '../../utils/permissions.js';
 import { toCamelCase } from '../../utils/transformers.js';
-import { generateSecureId, validateSafeExternalUrl, runInBackground } from '../../core/security.js';
+import { generateSecureId, validateSafeExternalUrl, runInBackground, isAllowedOrigin } from '../../core/security.js';
 import { invalidateBootstrapCache, getCachedRoles } from '../../core/cache.js';
 import { inspectFileBuffer } from '../../core/antivirus.js';
 import { addDemoDocument, updateDemoDocumentStrict, deleteDemoDocument } from '../demo/demo.service.js';
@@ -238,6 +238,130 @@ function buildContentDisposition(isDownload, filename) {
   const asciiFallback = clean.replace(/["\\/;]/g, '_').replace(/[^\x20-\x7E]/g, '_') || 'document';
   const type = isDownload ? 'attachment' : 'inline';
   return `${type}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(clean)}`;
+}
+
+const UPLOAD_TOKEN_TTL_SECONDS = 2 * 60 * 60;
+
+function toBase64Url(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(str) {
+  const normalized = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function sha256Base64Url(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(value || '')));
+  return toBase64Url(new Uint8Array(digest));
+}
+
+async function importUploadHmacKey(secret, usages) {
+  return crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    usages
+  );
+}
+
+/**
+ * Mints a short-lived HMAC-SHA256 upload-session token bound to caller, project/task, and Drive session URL.
+ */
+async function signUploadSessionToken(secret, { userId, projectId, taskId, sessionUrl, ttlSeconds = UPLOAD_TOKEN_TTL_SECONDS }) {
+  if (!secret || !userId || !sessionUrl) return null;
+  const sessionUrlHash = await sha256Base64Url(sessionUrl);
+  const payload = {
+    userId,
+    projectId: projectId || null,
+    taskId: taskId || null,
+    sessionUrlHash,
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds
+  };
+  const payloadPart = toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await importUploadHmacKey(secret, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payloadPart));
+  return `${payloadPart}.${toBase64Url(new Uint8Array(sig))}`;
+}
+
+/**
+ * Verifies an HMAC-SHA256 upload-session token locally without touching the database.
+ */
+async function verifyUploadSessionToken(secret, token, { userId, sessionUrl, projectId, taskId }) {
+  if (!secret || typeof token !== 'string') {
+    return { ok: false, status: 403, error: 'رمز جلسة الرفع غير صالح' };
+  }
+  const parts = token.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { ok: false, status: 403, error: 'رمز جلسة الرفع غير صالح' };
+  }
+  const [payloadPart, sigPart] = parts;
+  try {
+    const key = await importUploadHmacKey(secret, ['verify']);
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      fromBase64Url(sigPart),
+      new TextEncoder().encode(payloadPart)
+    );
+    if (!valid) {
+      return { ok: false, status: 403, error: 'رمز جلسة الرفع غير صالح' };
+    }
+    const payload = JSON.parse(new TextDecoder().decode(fromBase64Url(payloadPart)));
+    if (!payload || !Number.isFinite(payload.exp)) {
+      return { ok: false, status: 403, error: 'رمز جلسة الرفع غير صالح' };
+    }
+    if (payload.exp <= Math.floor(Date.now() / 1000)) {
+      return { ok: false, status: 401, error: 'انتهت صلاحية جلسة الرفع، يرجى إعادة المحاولة.' };
+    }
+    if (!payload.userId || payload.userId !== userId) {
+      return { ok: false, status: 403, error: 'رمز جلسة الرفع غير مصرح به لهذا المستخدم' };
+    }
+    const expectedHash = await sha256Base64Url(sessionUrl);
+    if (payload.sessionUrlHash !== expectedHash) {
+      return { ok: false, status: 403, error: 'رمز جلسة الرفع لا يطابق رابط الجلسة' };
+    }
+    const tokenProjectId = payload.projectId || null;
+    const tokenTaskId = payload.taskId || null;
+    if ((projectId && tokenProjectId !== projectId) || ((taskId || null) !== tokenTaskId)) {
+      return { ok: false, status: 403, error: 'بيانات جلسة الرفع لا تتطابق مع المستند' };
+    }
+    return { ok: true, projectId: tokenProjectId, taskId: tokenTaskId };
+  } catch {
+    return { ok: false, status: 403, error: 'رمز جلسة الرفع غير صالح' };
+  }
+}
+
+/**
+ * Runs active project/task validation and upload authorization concurrently when projectId is known.
+ */
+async function authorizeAndVerifyUploadTarget(supabase, userId, roleId, projectId, taskId) {
+  if (projectId || !taskId) {
+    const [check, allowed] = await Promise.all([
+      verifyActiveProjectAndTask(supabase, projectId, taskId),
+      canUserUpload(supabase, userId, roleId, projectId)
+    ]);
+    if (check.error) return { error: check.error, status: check.status };
+    if (!allowed) return { error: 'غير مصرح لك برفع مستندات لهذا المشروع', status: 403 };
+    return { error: null, projectId: check.projectId };
+  }
+
+  const check = await verifyActiveProjectAndTask(supabase, null, taskId);
+  if (check.error) return { error: check.error, status: check.status };
+  const allowed = await canUserUpload(supabase, userId, roleId, check.projectId);
+  if (!allowed) return { error: 'غير مصرح لك برفع مستندات لهذا المشروع', status: 403 };
+  return { error: null, projectId: check.projectId };
 }
 
 async function verifyActiveProjectAndTask(supabase, projectId, taskId) {
@@ -932,28 +1056,17 @@ app.post('/session', uploadRateLimiter(), async (c) => {
 
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  const check = await verifyActiveProjectAndTask(supabase, projectId, taskId);
-  if (check.error) return c.json({ error: check.error }, check.status);
-
-  if (!(await canUserUpload(supabase, userId, roleId, check.projectId))) {
-    return c.json({ error: 'غير مصرح لك برفع مستندات لهذا المشروع' }, 403);
-  }
+  const authTarget = await authorizeAndVerifyUploadTarget(supabase, userId, roleId, projectId, taskId);
+  if (authTarget.error) return c.json({ error: authTarget.error }, authTarget.status);
+  const resolvedProjectId = authTarget.projectId;
 
   const rawOrigin = c.req.header('origin');
-  let safeOrigin = 'https://api.darc-design.bond';
-  if (rawOrigin && (
-    rawOrigin.startsWith('http://localhost:') ||
-    rawOrigin.startsWith('http://127.0.0.1:') ||
-    rawOrigin === 'https://darc-design.bond' ||
-    rawOrigin.endsWith('.darc-design.bond') ||
-    rawOrigin === 'https://darc-design-team.netlify.app' ||
-    rawOrigin === 'https://darc-design-team.ahmad-hashmi-c.workers.dev'
-  )) {
-    safeOrigin = rawOrigin;
-  }
+  const safeOrigin = (rawOrigin && isAllowedOrigin(rawOrigin))
+    ? rawOrigin
+    : 'https://api.darc-design.bond';
 
   try {
-    const targetFolderId = await resolveTargetFolder(c.env, supabase, { projectId: check.projectId, taskId });
+    const targetFolderId = await resolveTargetFolder(c.env, supabase, { projectId: resolvedProjectId, taskId });
 
     const sessionUrl = await createResumableSession(
       c.env,
@@ -963,7 +1076,17 @@ app.post('/session', uploadRateLimiter(), async (c) => {
       size,
       targetFolderId
     );
-    return c.json({ sessionUrl, folderId: targetFolderId });
+    const uploadToken = await signUploadSessionToken(c.env?.JWT_SECRET, {
+      userId,
+      projectId: resolvedProjectId,
+      taskId,
+      sessionUrl
+    });
+    return c.json({
+      sessionUrl,
+      folderId: targetFolderId,
+      ...(uploadToken ? { uploadToken } : {})
+    });
   } catch (error) {
     console.error('[Session Create Error]', error.message);
     return c.json({ error: 'فشل بدء جلسة الرفع، يرجى إعادة المحاولة لاحقاً.' }, 500);
@@ -1014,13 +1137,9 @@ app.post('/finalize', async (c) => {
     return c.json({ error: 'معرف ملف Google Drive غير صالح' }, 400);
   }
 
-  const check = await verifyActiveProjectAndTask(supabase, projectId, taskId);
-  if (check.error) return c.json({ error: check.error }, check.status);
-  const resolvedProjectId = check.projectId;
-
-  if (!(await canUserUpload(supabase, userId, roleId, resolvedProjectId))) {
-    return c.json({ error: 'غير مصرح لك برفع مستندات لهذا المشروع' }, 403);
-  }
+  const authTarget = await authorizeAndVerifyUploadTarget(supabase, userId, roleId, projectId, taskId);
+  if (authTarget.error) return c.json({ error: authTarget.error }, authTarget.status);
+  const resolvedProjectId = authTarget.projectId;
 
   // Idempotent drive_file_id deduplication (prevents double inserts when /chunk + /finalize both run)
   let existingByDrive = null;
@@ -1047,14 +1166,13 @@ app.post('/finalize', async (c) => {
 
   try {
     let finalStatus = ['draft', 'review', 'approved'].includes(body.status) ? body.status : 'draft';
-    if (finalStatus === 'approved') {
-      const authorized = await canUserApprove(supabase, userId, roleId, resolvedProjectId);
-      if (!authorized) {
-        finalStatus = 'review';
-      }
+    const [authorizedApprove, driveResult] = await Promise.all([
+      finalStatus === 'approved' ? canUserApprove(supabase, userId, roleId, resolvedProjectId) : Promise.resolve(true),
+      finalizeGoogleDrivePermissions(c.env, driveFileId)
+    ]);
+    if (finalStatus === 'approved' && !authorizedApprove) {
+      finalStatus = 'review';
     }
-
-    const driveResult = await finalizeGoogleDrivePermissions(c.env, driveFileId);
     const docId = generateSecureId('doc_');
     const verifiedSize = driveResult.size || size || 0;
     const cleanName = sanitizeString(String(compiledName || 'document')).slice(0, 255) || 'document';
@@ -1213,42 +1331,100 @@ app.put('/chunk', async (c) => {
     return c.json({ error: 'معرف المهمة غير صالح' }, 400);
   }
 
-  const check = await verifyActiveProjectAndTask(supabase, projectId, taskId);
-  if (check.error) return c.json({ error: check.error }, check.status);
-  const resolvedProjectId = check.projectId;
-
-  if (!(await canUserUpload(supabase, userId, roleId, resolvedProjectId))) {
-    return c.json({ error: 'غير مصرح لك برفع مستندات لهذا المشروع' }, 403);
-  }
   if ((docMeta.compiledName && isDangerousFile(docMeta.compiledName, docMeta.mimeType)) ||
       (docMeta.originalName && isDangerousFile(docMeta.originalName, docMeta.mimeType))) {
     return c.json({ error: 'صيغة الملف غير مسموح برفعها لأسباب أمنية.' }, 400);
   }
 
+  let resolvedProjectId = null;
+  const uploadTokenHeader = c.req.header('x-upload-token');
+  if (uploadTokenHeader) {
+    const tokenCheck = await verifyUploadSessionToken(c.env?.JWT_SECRET, uploadTokenHeader, {
+      userId,
+      sessionUrl,
+      projectId,
+      taskId
+    });
+    if (!tokenCheck.ok) {
+      return c.json({ error: tokenCheck.error }, tokenCheck.status);
+    }
+    resolvedProjectId = tokenCheck.projectId;
+  } else {
+    const authTarget = await authorizeAndVerifyUploadTarget(supabase, userId, roleId, projectId, taskId);
+    if (authTarget.error) return c.json({ error: authTarget.error }, authTarget.status);
+    resolvedProjectId = authTarget.projectId;
+  }
+
   const MAX_CHUNK_BYTES = 32 * 1024 * 1024;
-  const contentLen = parseInt(c.req.header('content-length') || '0', 10);
-  if (contentLen > MAX_CHUNK_BYTES) {
+  const rawContentLen = c.req.header('content-length');
+  const parsedContentLen = rawContentLen !== undefined ? parseInt(rawContentLen, 10) : NaN;
+  if (Number.isFinite(parsedContentLen) && parsedContentLen > MAX_CHUNK_BYTES) {
     return c.json({ error: 'حجم الجزء يتجاوز الحد الأقصى المسموح به (32MB).' }, 413);
   }
-
-  const chunk = await c.req.arrayBuffer();
-  if (chunk.byteLength > MAX_CHUNK_BYTES) {
-    return c.json({ error: 'حجم الجزء يتجاوز الحد الأقصى المسموح به (32MB).' }, 413);
+  if (Number.isFinite(parsedContentLen) && parsedContentLen < 0) {
+    return c.json({ error: 'قيمة Content-Length غير صالحة.' }, 400);
   }
 
-  const avScan = inspectFileBuffer(chunk);
-  if (avScan.isMalware) {
-    return c.json({ error: avScan.reason, code: 'MALWARE_DETECTED' }, 400);
+  let rangeBytes = null;
+  if (contentRange) {
+    const rangeMatch = contentRange.match(/^bytes\s+([0-9]+)-([0-9]+)\/(?:[0-9]+|\*)$/i);
+    if (rangeMatch) {
+      const startByte = Number(rangeMatch[1]);
+      const endByte = Number(rangeMatch[2]);
+      if (endByte < startByte) {
+        return c.json({ error: 'صيغة Content-Range غير صالحة' }, 400);
+      }
+      rangeBytes = endByte - startByte + 1;
+      if (rangeBytes > MAX_CHUNK_BYTES) {
+        return c.json({ error: 'حجم الجزء يتجاوز الحد الأقصى المسموح به (32MB).' }, 413);
+      }
+    }
   }
 
-  const res = await fetch(sessionUrl, {
-    method: 'PUT',
-    headers: {
-      'Content-Length': chunk.byteLength.toString(),
-      ...(contentRange ? { 'Content-Range': contentRange } : {})
-    },
-    body: chunk
-  });
+  // Buffer chunk 0 (bytes 0-... or unranged upload) for AV scan; stream intermediate chunks straight to Drive.
+  const isIntermediateStream = Boolean(
+    contentRange &&
+    /^bytes\s+[1-9][0-9]*-/i.test(contentRange) &&
+    c.req.raw?.body
+  );
+
+  let driveFetchInit;
+  if (isIntermediateStream) {
+    const streamLen = (Number.isFinite(parsedContentLen) && parsedContentLen >= 0)
+      ? parsedContentLen
+      : rangeBytes;
+    const headers = { 'Content-Range': contentRange };
+    if (Number.isFinite(streamLen) && streamLen >= 0) {
+      headers['Content-Length'] = String(streamLen);
+    }
+    driveFetchInit = {
+      method: 'PUT',
+      headers,
+      body: c.req.raw.body,
+      duplex: 'half'
+    };
+  } else {
+    const chunk = await c.req.arrayBuffer();
+    if (chunk.byteLength > MAX_CHUNK_BYTES) {
+      return c.json({ error: 'حجم الجزء يتجاوز الحد الأقصى المسموح به (32MB).' }, 413);
+    }
+
+    const avScan = inspectFileBuffer(chunk);
+    if (avScan.isMalware) {
+      return c.json({ error: avScan.reason, code: 'MALWARE_DETECTED' }, 400);
+    }
+
+    driveFetchInit = {
+      method: 'PUT',
+      headers: {
+        'Content-Length': chunk.byteLength.toString(),
+        ...(contentRange ? { 'Content-Range': contentRange } : {})
+      },
+      body: chunk
+    };
+  }
+
+  const res = await fetch(sessionUrl, driveFetchInit);
 
   if (res.status === 308) {
     const rangeHeader = res.headers.get('Range');
@@ -1275,7 +1451,15 @@ app.put('/chunk', async (c) => {
         }
       }
 
-      const driveResult = await finalizeGoogleDrivePermissions(c.env, driveData.id);
+      const driveResult = (driveData?.id && driveData?.webViewLink)
+        ? {
+            id: driveData.id,
+            webViewLink: driveData.webViewLink,
+            webContentLink: driveData.webContentLink || null,
+            size: driveData.size ? Number(driveData.size) : null,
+            md5Checksum: driveData.md5Checksum || null
+          }
+        : await finalizeGoogleDrivePermissions(c.env, driveData.id);
       const docId = generateSecureId('doc_');
       const verifiedSize = driveResult.size || docMeta.size || driveData.size || 0;
       const webLink = driveResult.webViewLink || `https://drive.google.com/file/d/${driveData.id}/view`;
@@ -1399,30 +1583,27 @@ app.post('/', uploadRateLimiter(), async (c) => {
 
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  const check = await verifyActiveProjectAndTask(supabase, projectId, taskId);
-  if (check.error) return c.json({ error: check.error }, check.status);
-  const resolvedProjectId = check.projectId;
-
-  if (!(await canUserUpload(supabase, userId, roleId, resolvedProjectId))) {
-    return c.json({ error: 'غير مصرح لك برفع مستندات لهذا المشروع' }, 403);
-  }
+  const authTarget = await authorizeAndVerifyUploadTarget(supabase, userId, roleId, projectId, taskId);
+  if (authTarget.error) return c.json({ error: authTarget.error }, authTarget.status);
+  const resolvedProjectId = authTarget.projectId;
 
   let createdDriveId = null;
   try {
-    let finalStatus = ['draft', 'review', 'approved'].includes(body.status) ? body.status : 'draft';
-    if (finalStatus === 'approved') {
-      const authorized = await canUserApprove(supabase, userId, roleId, resolvedProjectId);
-      if (!authorized) {
-        finalStatus = 'review';
-      }
-    }
-
     const arrayBuffer = await file.arrayBuffer();
     const avScan = inspectFileBuffer(arrayBuffer);
     if (avScan.isMalware) {
       return c.json({ error: avScan.reason, code: 'MALWARE_DETECTED' }, 400);
     }
-    const targetFolderId = await resolveTargetFolder(c.env, supabase, { projectId: resolvedProjectId, taskId });
+
+    let finalStatus = ['draft', 'review', 'approved'].includes(body.status) ? body.status : 'draft';
+    const [authorizedApprove, targetFolderId] = await Promise.all([
+      finalStatus === 'approved' ? canUserApprove(supabase, userId, roleId, resolvedProjectId) : Promise.resolve(true),
+      resolveTargetFolder(c.env, supabase, { projectId: resolvedProjectId, taskId })
+    ]);
+    if (finalStatus === 'approved' && !authorizedApprove) {
+      finalStatus = 'review';
+    }
+
     const driveResult = await uploadToGoogleDrive(c.env, arrayBuffer, compiledName, file.type, targetFolderId);
     createdDriveId = driveResult.id || null;
 

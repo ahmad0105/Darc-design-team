@@ -215,7 +215,8 @@ export function correlationIdMiddleware() {
  * Protects against memory exhaustion and oversized payloads (default 2.5MB).
  */
 export function payloadLimitMiddleware(maxBytes = 2.5 * 1024 * 1024) {
-  const UPLOAD_MAX_BYTES = 32 * 1024 * 1024;
+  const DIRECT_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+  const CHUNK_UPLOAD_MAX_BYTES = 32 * 1024 * 1024;
   return async (c, next) => {
     const method = c.req.method;
     if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
@@ -223,22 +224,17 @@ export function payloadLimitMiddleware(maxBytes = 2.5 * 1024 * 1024) {
     }
     const path = c.req.path;
     const contentRange = c.req.header('content-range');
-    // Streaming legacy upload endpoint bypasses static cap
-    if (path.includes('/documents/upload')) {
-      return next();
-    }
-    // Allow direct multipart uploads (POST /api/documents) and proxy chunk uploads (PUT /api/documents/chunk)
-    // up to route-enforced limits (32MB) even when Content-Range is omitted (e.g. single-chunk uploads)
-    const isDocumentBinaryUpload =
-      (method === 'POST' && (path === '/api/documents' || path === '/api/documents/')) ||
-      (method === 'PUT' && path === '/api/documents/chunk') ||
-      Boolean(contentRange);
-    const effectiveMaxBytes = isDocumentBinaryUpload ? Math.max(maxBytes, UPLOAD_MAX_BYTES) : maxBytes;
+    const isDirectDocumentPost = method === 'POST' && (path === '/api/documents' || path === '/api/documents/');
+    const isChunkUpload = (method === 'PUT' && path === '/api/documents/chunk') || Boolean(contentRange);
+
+    const effectiveMaxBytes = isChunkUpload
+      ? Math.max(maxBytes, CHUNK_UPLOAD_MAX_BYTES)
+      : (isDirectDocumentPost ? Math.max(maxBytes, DIRECT_UPLOAD_MAX_BYTES) : maxBytes);
 
     const len = c.req.header('content-length');
     const parsedLen = len ? parseInt(len, 10) : 0;
     if (Number.isFinite(parsedLen) && parsedLen > effectiveMaxBytes) {
-      const limitLabel = isDocumentBinaryUpload ? '32MB' : '2.5MB';
+      const limitLabel = isChunkUpload ? '32MB' : (isDirectDocumentPost ? '25MB' : '2.5MB');
       return c.json({
         error: `حجم البيانات المرسلة كبير جداً ويتجاوز الحد الأقصى المسموح به (${limitLabel}).`,
         code: 'PAYLOAD_TOO_LARGE'

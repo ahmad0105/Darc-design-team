@@ -16,9 +16,10 @@ import {
   extractDrawingVersion, 
   detectDocumentDiscipline, 
   getDisciplineInfo,
-  normalizeArabic 
+  normalizeArabic,
+  isDangerousClientFile
 } from '../../core/utils.js';
-import { modalShell, closeModal } from '../../shared/ui.js';
+import { modalShell, closeModal, showToast } from '../../shared/ui.js';
 import { isDemoSession } from '../../core/realtime.js';
 import { buildApiDocumentUrl, getRealAssetUrl, getDocumentShareableLink } from './doc-viewer.js';
 
@@ -721,6 +722,9 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
   const filteredTasks = state.data?.tasks?.filter(t => t.projectId === selectedProjId && !t.deletedAt && !t.deleted_at) || [];
   const canApproveUpload = isAdmin() || can('approve_tasks');
   const canReviewUpload = canApproveUpload || can('review_tasks');
+  const isDemoUpload = isDemoSession();
+  const maxFileBytes = isDemoUpload ? 10 * 1024 * 1024 : 10 * 1024 * 1024 * 1024;
+  const maxSizeLabel = isDemoUpload ? '10MB' : '10GB';
 
   const formBody = `
     <form id="upload-drawing-form" style="padding:16px 20px 20px;display:grid;gap:16px;">
@@ -777,9 +781,10 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
         <div id="drawing-dropzone" style="border:2px dashed var(--line);border-radius:12px;padding:24px 16px;text-align:center;background:var(--surface);cursor:pointer;transition:border-color 0.2s;">
           <div style="color:var(--teal);margin-bottom:8px;">${icon('upload', 28)}</div>
           <p style="margin:0 0 4px;font-size:13px;font-weight:700;color:var(--ink);">${choose('اسحب وأفلت المخططات هنا أو انقر للاختيار', 'Drag & drop drawings here or click to browse')}</p>
-          <p style="margin:0;font-size:11px;color:var(--muted);">${choose('يدعم ملفات هندسية عملاقة: DWG, DXF, RVT, IFC, SKP, PDF, ZIP (حتى 100GB برفع مستأنف فائق السرعة)', 'Supports massive engineering files: DWG, DXF, RVT, IFC, SKP, PDF, ZIP (Up to 100GB with resumable chunks)')}</p>
+          <p style="margin:0;font-size:11px;color:var(--muted);">${choose(`يدعم ملفات هندسية: DWG, DXF, RVT, IFC, SKP, PDF, ZIP (الحد الأقصى ${maxSizeLabel} لكل ملف)`, `Supports engineering files: DWG, DXF, RVT, IFC, SKP, PDF, ZIP (Up to ${maxSizeLabel} per file)`)}</p>
           <input type="file" multiple id="drawing-file-input" style="display:none;" />
         </div>
+        <div id="drawing-upload-validation-error" style="display:none;margin-top:8px;padding:8px 12px;border-radius:8px;background:rgba(220,38,38,0.08);border:1px solid rgba(220,38,38,0.28);color:var(--red, #dc2626);font-size:12px;font-weight:600;line-height:1.5;"></div>
         <div id="drawing-selected-files-list" style="margin-top:10px;display:grid;gap:6px;max-width:100%;"></div>
       </div>
 
@@ -818,9 +823,42 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
     const dropzone = document.getElementById('drawing-dropzone');
     const fileInput = document.getElementById('drawing-file-input');
     const listContainer = document.getElementById('drawing-selected-files-list');
+    const errorBox = document.getElementById('drawing-upload-validation-error');
     const submitBtn = document.getElementById('start-drawing-upload-btn');
 
     let _selectedFiles = [];
+    const _previewUrls = new Map();
+    const LOCAL_PREVIEW_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
+    const getFileKey = (f) => `${f.name}|${f.size}|${f.lastModified}`;
+
+    const revokeFilePreview = (file) => {
+      const key = getFileKey(file);
+      const url = _previewUrls.get(key);
+      if (url) {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+        _previewUrls.delete(key);
+      }
+    };
+
+    const revokeAllModalPreviews = () => {
+      for (const url of _previewUrls.values()) {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+      }
+      _previewUrls.clear();
+    };
+
+    // Revoke any object URLs if modal closes via backdrop, Escape, close-modal button, or route change
+    let modalCleanupObserver = null;
+    if (typeof MutationObserver !== 'undefined') {
+      modalCleanupObserver = new MutationObserver(() => {
+        if (!document.getElementById('upload-drawing-form')) {
+          revokeAllModalPreviews();
+          modalCleanupObserver.disconnect();
+        }
+      });
+      modalCleanupObserver.observe(modalRoot, { childList: true });
+    }
+    modalRoot.querySelector('[data-action="close-modal"]')?.addEventListener('click', revokeAllModalPreviews);
 
     const renderSelectedFiles = () => {
       if (!_selectedFiles.length) {
@@ -831,11 +869,22 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
       submitBtn.disabled = !projects.length || !projSelect?.value;
       listContainer.innerHTML = _selectedFiles.map((file, i) => {
         const fmt = getFileFormatInfo(file.name, file.type);
+        const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
         const sz = file.size > 1024 * 1024 ? (file.size / (1024 * 1024)).toFixed(1) + ' MB' : Math.round(file.size / 1024) + ' KB';
+        let previewMediaHtml = `<span class="file-format-badge" style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;flex-shrink:0;">${esc(fmt.ext)}</span>`;
+        if (LOCAL_PREVIEW_EXTS.has(ext) && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          const key = getFileKey(file);
+          let objUrl = _previewUrls.get(key);
+          if (!objUrl) {
+            objUrl = URL.createObjectURL(file);
+            _previewUrls.set(key, objUrl);
+          }
+          previewMediaHtml = `<img src="${esc(objUrl)}" alt="" style="width:32px;height:32px;border-radius:6px;object-fit:cover;border:1px solid var(--line);flex-shrink:0;" />`;
+        }
         return `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:var(--surface);border:1px solid var(--line);border-radius:8px;font-size:12px;max-width:100%;min-width:0;box-sizing:border-box;">
             <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
-              <span class="file-format-badge" style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;flex-shrink:0;">${fmt.ext}</span>
+              ${previewMediaHtml}
               <span style="font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">${esc(file.name)}</span>
               <span style="color:var(--muted);font-size:11px;flex-shrink:0;">(${sz})</span>
             </div>
@@ -847,19 +896,64 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
       listContainer.querySelectorAll('[data-file-remove]').forEach(btn => {
         btn.addEventListener('click', () => {
           const idx = parseInt(btn.dataset.fileRemove, 10);
-          _selectedFiles.splice(idx, 1);
+          const [removed] = _selectedFiles.splice(idx, 1);
+          if (removed) revokeFilePreview(removed);
           if (fileInput) fileInput.value = '';
+          if (errorBox && !_selectedFiles.length) {
+            errorBox.style.display = 'none';
+            errorBox.innerHTML = '';
+          }
           renderSelectedFiles();
         });
       });
+    };
+
+    const addFilesToQueue = (incomingFiles) => {
+      const existingKeys = new Set(_selectedFiles.map(getFileKey));
+      const errors = [];
+      let addedCount = 0;
+
+      for (const file of Array.from(incomingFiles || [])) {
+        if (!file) continue;
+        if (file.size <= 0) {
+          errors.push(`${esc(file.name)}: ${choose('الملف فارغ (0 بايت).', 'File is empty (0 bytes).')}`);
+          continue;
+        }
+        if (file.size > maxFileBytes) {
+          errors.push(`${esc(file.name)}: ${choose(`يتجاوز الحد الأقصى (${maxSizeLabel}).`, `Exceeds ${maxSizeLabel} limit.`)}`);
+          continue;
+        }
+        if (isDangerousClientFile(file, file.type)) {
+          errors.push(`${esc(file.name)}: ${choose('نوع الملف محظور لأسباب أمنية.', 'File type blocked for security.')}`);
+          continue;
+        }
+        const key = getFileKey(file);
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        _selectedFiles.push(file);
+        addedCount++;
+      }
+
+      if (errorBox) {
+        if (errors.length) {
+          errorBox.innerHTML = errors.join('<br>');
+          errorBox.style.display = 'block';
+          showToast(choose(`تم استبعاد ${errors.length} ملف غير صالح.`, `Rejected ${errors.length} invalid file(s).`), true);
+        } else if (addedCount > 0) {
+          errorBox.style.display = 'none';
+          errorBox.innerHTML = '';
+        }
+      }
+
+      renderSelectedFiles();
     };
 
     if (dropzone && fileInput) {
       dropzone.addEventListener('click', () => fileInput.click());
       fileInput.addEventListener('change', () => {
         if (fileInput.files?.length) {
-          _selectedFiles = Array.from(fileInput.files);
-          renderSelectedFiles();
+          addFilesToQueue(fileInput.files);
+          fileInput.value = '';
         }
       });
 
@@ -874,8 +968,7 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
         e.preventDefault();
         dropzone.style.borderColor = 'var(--line)';
         if (e.dataTransfer?.files?.length) {
-          _selectedFiles = Array.from(e.dataTransfer.files);
-          renderSelectedFiles();
+          addFilesToQueue(e.dataTransfer.files);
         }
       });
     }
@@ -893,12 +986,16 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
         const discipline = document.getElementById('drawing-upload-discipline')?.value || 'architectural';
         const status = document.getElementById('drawing-upload-status')?.value || 'draft';
 
+        const filesToUpload = [..._selectedFiles];
+        revokeAllModalPreviews();
+        modalCleanupObserver?.disconnect();
+
         // Close modal and launch direct upload
         closeModal();
 
         if (typeof window.uploadDirectFiles === 'function') {
           window.uploadDirectFiles({
-            files: _selectedFiles,
+            files: filesToUpload,
             projectId,
             taskId,
             discipline,

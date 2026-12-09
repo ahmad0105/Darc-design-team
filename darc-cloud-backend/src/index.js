@@ -83,7 +83,7 @@ app.use('*', cors({
   },
   credentials: true,
   allowMethods: ['GET', 'HEAD', 'PUT', 'POST', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowHeaders: ['Content-Type', 'Authorization', 'Cookie', 'Cache-Control', 'Pragma', 'If-None-Match', 'X-Silent', 'x-session-url', 'content-range', 'x-doc-meta', 'X-File-Name', 'X-Request-Id', 'X-Offline-Replay', 'X-Offline-Id', 'X-Idempotency-Key', 'X-Mutation-ID', 'x-mutation-id', 'Range', 'x-darc-trace-id', 'X-Darc-Trace-Id'],
+  allowHeaders: ['Content-Type', 'Authorization', 'Cookie', 'Cache-Control', 'Pragma', 'If-None-Match', 'X-Silent', 'x-session-url', 'x-upload-token', 'content-range', 'x-doc-meta', 'X-File-Name', 'X-Request-Id', 'X-Offline-Replay', 'X-Offline-Id', 'X-Idempotency-Key', 'X-Mutation-ID', 'x-mutation-id', 'Range', 'x-darc-trace-id', 'X-Darc-Trace-Id'],
   exposeHeaders: ['Set-Cookie', 'ETag', 'X-Request-Id', 'Range', 'Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Disposition', 'Content-Type', 'x-darc-trace-id', 'X-Darc-Trace-Id'],
   maxAge: 86400
 }));
@@ -93,9 +93,6 @@ app.use('/api/*', payloadLimitMiddleware());
 
 // 5. CSRF & Origin Guard for state-changing mutations
 app.use('/api/*', csrfGuardMiddleware());
-
-// 6. Mutation rate limiter to protect against spam / DoS
-app.use('/api/*', mutationRateLimiter());
 
 // Centralized Operational Error Handler (OWASP Error Shield)
 app.onError(createErrorHandler());
@@ -441,6 +438,9 @@ app.use('/api/*', async (c, next) => {
 
   await next();
 });
+
+// 6. Mutation rate limiter (mounted AFTER JWT auth so requests key by u:${userId} instead of shared NAT IP)
+app.use('/api/*', mutationRateLimiter());
 
 // Authenticated Demo Sandbox Reset (Rate-limited, Demo/Admin only)
 app.post('/api/demo/reset', async (c) => {

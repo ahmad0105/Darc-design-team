@@ -5,9 +5,10 @@ const AUTH_MAX_ATTEMPTS = 5;
 const AUTH_WINDOW_MS = 60 * 1000; // 1 minute
 
 const MUTATION_MAX_REQUESTS = 120;
+const CHUNK_MUTATION_MAX_REQUESTS = 600;
 const MUTATION_WINDOW_MS = 60 * 1000; // 1 minute
 
-export const UPLOAD_MAX_SESSIONS = 35; // Escalate to 35 for authenticated field engineers
+export const UPLOAD_MAX_SESSIONS = 100; // Allow large CAD/PDF batch uploads for authenticated users
 export const UPLOAD_ANON_MAX_SESSIONS = 5; // Strict cap for unauthenticated requests
 export const UPLOAD_WINDOW_MS = 60 * 1000;
 
@@ -19,6 +20,9 @@ const _authFailures = new Map();
 
 // key -> { count: number, resetAt: number }
 const _mutationTracker = new Map();
+
+// key -> { count: number, resetAt: number }
+const _chunkTracker = new Map();
 
 // key -> { count: number, resetAt: number }
 const _uploadTracker = new Map();
@@ -65,6 +69,9 @@ function maybeCleanup() {
   }
   for (const [key, item] of _mutationTracker.entries()) {
     if (now > item.resetAt) _mutationTracker.delete(key);
+  }
+  for (const [key, item] of _chunkTracker.entries()) {
+    if (now > item.resetAt) _chunkTracker.delete(key);
   }
   for (const [key, item] of _uploadTracker.entries()) {
     if (now > item.resetAt) _uploadTracker.delete(key);
@@ -326,22 +333,26 @@ export function mutationRateLimiter() {
     const key = userId ? `u:${userId}` : `ip:${ip}`;
     const now = Date.now();
 
-    let entry = _mutationTracker.get(key);
+    const isChunkUpload = c.req.method === 'PUT' && c.req.path === '/api/documents/chunk';
+    const tracker = isChunkUpload ? _chunkTracker : _mutationTracker;
+    const limit = isChunkUpload ? CHUNK_MUTATION_MAX_REQUESTS : MUTATION_MAX_REQUESTS;
+
+    let entry = tracker.get(key);
     if (!entry || now >= entry.resetAt) {
       entry = { count: 1, resetAt: now + MUTATION_WINDOW_MS };
-      safeSetMap(_mutationTracker, key, entry);
+      safeSetMap(tracker, key, entry);
     } else {
       entry.count += 1;
     }
 
-    if (entry.count > MUTATION_MAX_REQUESTS) {
+    if (entry.count > limit) {
       const retryAfterSeconds = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
       return c.json(
         { error: 'تم إرسال عدد كبير من الطلبات في وقت قصير. يرجى الانتظار بضع ثوانٍ.', retryAfter: retryAfterSeconds },
         429,
         {
           'Retry-After': String(retryAfterSeconds),
-          'X-RateLimit-Limit': String(MUTATION_MAX_REQUESTS),
+          'X-RateLimit-Limit': String(limit),
           'X-RateLimit-Remaining': '0'
         }
       );

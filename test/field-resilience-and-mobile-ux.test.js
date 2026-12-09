@@ -249,8 +249,8 @@ test('Field Resilience & Mobile UX Master Verification Suite', async (t) => {
   // =========================================================================
   // PILLAR 4: Backend Upload Rate Limiter (Field Inspection Photos)
   // =========================================================================
-  await t.test('5. uploadRateLimiter allows 35 sessions for authenticated field engineers & caps anonymous at 5', async () => {
-    assert.equal(UPLOAD_MAX_SESSIONS, 35, 'UPLOAD_MAX_SESSIONS must be configured to 35');
+  await t.test('5. uploadRateLimiter allows 100 sessions for authenticated field engineers & caps anonymous at 5', async () => {
+    assert.equal(UPLOAD_MAX_SESSIONS, 100, 'UPLOAD_MAX_SESSIONS must be configured to 100');
     assert.equal(UPLOAD_ANON_MAX_SESSIONS, 5, 'UPLOAD_ANON_MAX_SESSIONS must be configured to 5');
 
     const limiter = uploadRateLimiter();
@@ -264,11 +264,11 @@ test('Field Resilience & Mobile UX Master Verification Suite', async (t) => {
       json: (data, status, headers) => ({ data, status, headers })
     });
 
-    // 5.1 Authenticated Field Engineer: Can perform up to 35 uploads without 429
-    const authUserId = 'usr_field_eng_35';
+    // 5.1 Authenticated Field Engineer: Can perform up to 100 uploads without 429
+    const authUserId = 'usr_field_eng_100';
     const authIp = '198.51.100.99';
 
-    for (let i = 1; i <= 35; i++) {
+    for (let i = 1; i <= 100; i++) {
       let nextCalled = false;
       await limiter(mockCtx(authUserId, authIp), async () => {
         nextCalled = true;
@@ -276,15 +276,15 @@ test('Field Resilience & Mobile UX Master Verification Suite', async (t) => {
       assert.equal(nextCalled, true, `Authenticated upload ${i} must be permitted`);
     }
 
-    // 36th upload must be rate-limited (HTTP 429)
-    let nextCalled36 = false;
-    const res36 = await limiter(mockCtx(authUserId, authIp), async () => {
-      nextCalled36 = true;
+    // 101st upload must be rate-limited (HTTP 429)
+    let nextCalled101 = false;
+    const res101 = await limiter(mockCtx(authUserId, authIp), async () => {
+      nextCalled101 = true;
     });
-    assert.equal(nextCalled36, false, '36th authenticated upload must be blocked');
-    assert.equal(res36.status, 429, '36th authenticated upload must return HTTP 429');
-    assert.equal(res36.data.code, 'UPLOAD_RATE_LIMITED');
-    assert.ok(res36.data.error.includes('35 جلسات في الدقيقة'));
+    assert.equal(nextCalled101, false, '101st authenticated upload must be blocked');
+    assert.equal(res101.status, 429, '101st authenticated upload must return HTTP 429');
+    assert.equal(res101.data.code, 'UPLOAD_RATE_LIMITED');
+    assert.ok(res101.data.error.includes('100 جلسات في الدقيقة'));
 
     // 5.2 Anonymous / Unauthenticated User: Capped at 5 uploads
     const anonIp = '203.0.113.88';

@@ -139,6 +139,9 @@ export async function api(path, options = {}) {
       recordBreadcrumb('http.request', `${options.method || 'GET'} ${path} (${response.status} - ${latency}ms)`);
     }
   } catch (networkError) {
+    if (networkError?.name === 'AbortError' || options.signal?.aborted) {
+      throw networkError;
+    }
     if (isMutation && !isAuth && !isReplay) {
       if (isFormData || isDocumentUploadEndpoint) {
         const uploadError = choose(
@@ -231,7 +234,9 @@ export async function api(path, options = {}) {
 
   // On successful mutations, invalidate local ETag and broadcast to other open tabs to trigger immediate sync
   if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(options.method)) {
-    invalidateBootstrapEtag();
+    if (!options.skipBootstrapInvalidation && !String(path).startsWith('/api/documents/session')) {
+      invalidateBootstrapEtag();
+    }
 
     // 1. Identify affected entity ID for echo suppression and cross-tab deduplication
     let mutatedId = parsedBody && typeof parsedBody.id === 'string' ? parsedBody.id : null;

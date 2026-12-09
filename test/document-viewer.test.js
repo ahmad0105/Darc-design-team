@@ -806,4 +806,132 @@ test('--- Universal Document Viewer, Security & Cross-Layer Regression Suite ---
     assert.match(docsRouteSrc, /trashGoogleDriveFile/);
     assert.match(docsRouteSrc, /\/sync-drive/);
   });
+
+  await t.test('11. Upload Optimization Contracts: HMAC Session Token, Zero-DB Intermediate Chunk, Payload Caps & CORS Header', async () => {
+    const driveSessionUrl = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=mock_upload_123';
+    let dbSelectCount = 0;
+    const mockDb = {
+      from(table) {
+        dbSelectCount++;
+        const baseDb = createDocsMockDb({
+          projects: [{ id: 'prj_01', manager_id: 'usr_uploader', deleted_at: null }],
+          projectMembers: [{ project_id: 'prj_01', user_id: 'usr_uploader', role_id: 'team_member' }]
+        });
+        return baseDb.from(table);
+      }
+    };
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      const urlStr = String(url);
+      if (urlStr === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok_opt', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (urlStr.includes('/drive/v3/files?q=')) {
+        return new Response(JSON.stringify({ files: [{ id: 'fld_mock_01' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (init.method === 'POST' && urlStr.includes('/upload/drive/v3/files?uploadType=resumable')) {
+        return new Response('', {
+          status: 200,
+          headers: { Location: driveSessionUrl }
+        });
+      }
+      if (init.method === 'PUT' && urlStr === driveSessionUrl) {
+        return new Response('', { status: 308, headers: { Range: 'bytes=0-1048575' } });
+      }
+      throw new Error(`Unexpected upload fetch: ${init.method || 'GET'} ${urlStr}`);
+    };
+
+    try {
+      const env = {
+        JWT_SECRET: 'test_hmac_upload_secret_123456',
+        GDRIVE_REFRESH_TOKEN: 'rt_opt',
+        GDRIVE_CLIENT_ID: 'cid_opt',
+        GDRIVE_CLIENT_SECRET: 'sec_opt',
+        GDRIVE_ROOT_FOLDER_ID: 'root_fld_opt'
+      };
+      const server = mountDocumentsApp({
+        userId: 'usr_uploader',
+        roleId: 'team_member',
+        supabase: mockDb,
+        env
+      });
+
+      const sessRes = await server.request('http://localhost/api/documents/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://panel.darc-design.bond' },
+        body: JSON.stringify({
+          compiledName: 'ARCH_PLAN_v1.dwg',
+          mimeType: 'application/acad',
+          projectId: 'prj_01',
+          size: 2 * 1024 * 1024
+        })
+      });
+      assert.equal(sessRes.status, 200);
+      const sessJson = await sessRes.json();
+      assert.equal(sessJson.sessionUrl, driveSessionUrl);
+      assert.ok(sessJson.uploadToken && sessJson.uploadToken.includes('.'), 'POST /session must mint signed uploadToken');
+
+      // Intermediate chunk (bytes >= 1) with x-upload-token must trigger ZERO DB calls
+      const beforeChunkDbCalls = dbSelectCount;
+      const meta = encodeURIComponent(JSON.stringify({ projectId: 'prj_01', compiledName: 'ARCH_PLAN_v1.dwg', size: 2 * 1024 * 1024 }));
+      const chunkRes = await server.request('http://localhost/api/documents/chunk', {
+        method: 'PUT',
+        headers: {
+          'x-session-url': driveSessionUrl,
+          'x-upload-token': sessJson.uploadToken,
+          'x-doc-meta': meta,
+          'content-range': 'bytes 1048576-1572863/2097152'
+        },
+        body: new Uint8Array(524288)
+      });
+      assert.equal(chunkRes.status, 308);
+      assert.equal(dbSelectCount, beforeChunkDbCalls, 'Authenticated x-upload-token must skip DB queries on intermediate chunks');
+
+      // Wrong userId using same token must be rejected 403
+      const otherUserServer = mountDocumentsApp({ userId: 'usr_other', roleId: 'team_member', supabase: mockDb, env });
+      const wrongUserRes = await otherUserServer.request('http://localhost/api/documents/chunk', {
+        method: 'PUT',
+        headers: {
+          'x-session-url': driveSessionUrl,
+          'x-upload-token': sessJson.uploadToken,
+          'x-doc-meta': meta,
+          'content-range': 'bytes 1048576-1572863/2097152'
+        },
+        body: new Uint8Array(1024)
+      });
+      assert.equal(wrongUserRes.status, 403);
+
+      // Verify payloadLimitMiddleware caps POST /api/documents at 25MB and PUT /api/documents/chunk at 32MB
+      const capApp = new Hono();
+      capApp.use('*', payloadLimitMiddleware());
+      capApp.post('/api/documents', (c) => c.json({ ok: true }));
+      capApp.put('/api/documents/chunk', (c) => c.json({ ok: true }));
+
+      const over25MB = await capApp.fetch(new Request('http://localhost/api/documents', {
+        method: 'POST',
+        headers: { 'content-length': String(26 * 1024 * 1024) }
+      }));
+      assert.equal(over25MB.status, 413);
+
+      const ok30MBChunk = await capApp.fetch(new Request('http://localhost/api/documents/chunk', {
+        method: 'PUT',
+        headers: { 'content-length': String(30 * 1024 * 1024) }
+      }));
+      assert.equal(ok30MBChunk.status, 200);
+
+      // Verify CORS allowHeaders in index.js permits x-upload-token
+      const indexSrc = fs.readFileSync(path.resolve(process.cwd(), 'darc-cloud-backend/src/index.js'), 'utf-8');
+      assert.ok(indexSrc.includes("'x-upload-token'"), 'index.js CORS allowHeaders must allow x-upload-token');
+    } finally {
+      globalThis.fetch = origFetch;
+      invalidateAccessToken();
+    }
+  });
 });

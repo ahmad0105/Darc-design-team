@@ -2764,10 +2764,91 @@ function fileToDataUrl(file, maxWidth = 300, maxHeight = 300) {
   });
 }
 
-// Helper for performing chunk upload via XMLHttpRequest with byte-level progress tracking
-function uploadChunkXHR({ url, chunk, contentRange, headers = {}, onProgress }) {
+const SMALL_PARALLEL_UPLOAD_LIMIT_BYTES = 25 * 1024 * 1024;
+const DIRECT_MAX_CHUNK_BYTES = 16 * 1024 * 1024;
+const PROXY_MAX_CHUNK_BYTES = 8 * 1024 * 1024;
+const SMALL_FILE_CONCURRENCY = 3;
+
+let _preferProxyUpload = false;
+let _activeUploadAbortController = null;
+
+function createUploadAbortError(message = 'Upload cancelled') {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+function isAbortError(err) {
+  return Boolean(err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'));
+}
+
+function getUploadChunkSize(fileSize, useProxy) {
+  const cap = useProxy ? PROXY_MAX_CHUNK_BYTES : DIRECT_MAX_CHUNK_BYTES;
+  if (fileSize <= PROXY_MAX_CHUNK_BYTES) return fileSize;
+  if (useProxy) return PROXY_MAX_CHUNK_BYTES;
+  if (fileSize <= 100 * 1024 * 1024) return PROXY_MAX_CHUNK_BYTES;
+  return cap;
+}
+
+function abortableSleep(ms, signal) {
+  if (signal?.aborted) return Promise.reject(createUploadAbortError());
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createUploadAbortError());
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+function formatUploadBytes(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n >= 1024 * 1024 * 1024) {
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatUploadEta(etaSeconds, compact = false) {
+  const sec = Math.max(0, Math.round(Number(etaSeconds) || 0));
+  if (sec < 60) {
+    return compact ? `${sec} s` : `${sec} ${choose('ثانية', 's')}`;
+  }
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  if (compact) return `${mins}m`;
+  return `${mins}:${String(rem).padStart(2, '0')} ${choose('دقيقة', 'min')}`;
+}
+
+// Helper for performing chunk upload via XMLHttpRequest with byte-level progress & abort support
+function uploadChunkXHR({ url, chunk, contentRange, headers = {}, onProgress, signal = null }) {
+  if (signal?.aborted) {
+    return Promise.reject(createUploadAbortError());
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    let settled = false;
+    const onAbort = () => {
+      if (!settled) {
+        try { xhr.abort(); } catch (_) {}
+      }
+    };
+    const cleanup = () => {
+      settled = true;
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
     xhr.open('PUT', url, true);
     if (url.includes('/api/')) {
       xhr.withCredentials = true;
@@ -2784,6 +2865,7 @@ function uploadChunkXHR({ url, chunk, contentRange, headers = {}, onProgress }) 
       };
     }
     xhr.onload = () => {
+      cleanup();
       resolve({
         status: xhr.status,
         ok: xhr.status >= 200 && xhr.status < 300,
@@ -2796,21 +2878,32 @@ function uploadChunkXHR({ url, chunk, contentRange, headers = {}, onProgress }) 
         }
       });
     };
-    xhr.onerror = () => reject(new Error('Network connection error'));
-    xhr.ontimeout = () => reject(new Error('Upload chunk timeout'));
+    xhr.onabort = () => {
+      cleanup();
+      reject(createUploadAbortError());
+    };
+    xhr.onerror = () => {
+      cleanup();
+      reject(new Error('Network connection error'));
+    };
+    xhr.ontimeout = () => {
+      cleanup();
+      reject(new Error('Upload chunk timeout'));
+    };
     xhr.timeout = 180000; // 3 minutes per chunk
     xhr.send(chunk);
   });
 }
 
 // Helper to query Google Drive for the current received range on resume
-async function queryGDriveStatus(sessionUrl, fileSize, isProxy = false) {
-  if (isProxy) return null;
+async function queryGDriveStatus(sessionUrl, fileSize, isProxy = false, signal = null) {
+  if (isProxy || signal?.aborted) return null;
   try {
     const res = await uploadChunkXHR({
       url: sessionUrl,
       chunk: new Blob([]),
-      contentRange: `bytes */${fileSize}`
+      contentRange: `bytes */${fileSize}`,
+      signal
     });
     if (res.status === 308) {
       const range = res.headers.get('Range');
@@ -2825,7 +2918,7 @@ async function queryGDriveStatus(sessionUrl, fileSize, isProxy = false) {
       return { completed: true, data };
     }
   } catch (e) {
-    // Ignore query failure
+    if (isAbortError(e)) throw e;
   }
   return null;
 }
@@ -2876,6 +2969,7 @@ export function getOrCreateFloatingUploadWidget({ projectName, taskName, totalFi
           <strong id="fum-header-title" style="font-size:12.5px;color:var(--ink);">${choose('رفع الملفات في الخلفية', 'Background File Upload')}</strong>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
+          <button id="fum-cancel-btn" type="button" style="background:var(--red-soft);border:1px solid var(--red);color:var(--red);cursor:pointer;padding:2px 8px;font-size:11px;font-weight:700;line-height:1.3;border-radius:6px;" title="${choose('إلغاء الرفع', 'Cancel upload')}">${choose('إلغاء', 'Cancel')}</button>
           <button id="fum-minimize-btn" type="button" style="background:transparent;border:none;color:var(--ink-soft);cursor:pointer;padding:2px 6px;font-size:13px;line-height:1;border-radius:4px;" title="${choose('تصغير / توسيع', 'Minimize / Expand')}">—</button>
           <button id="fum-close-btn" type="button" style="background:transparent;border:none;color:var(--ink-soft);cursor:pointer;padding:2px 6px;font-size:13px;line-height:1;border-radius:4px;display:none;" title="${choose('إغلاق', 'Close')}">${icon('close', 13)}</button>
         </div>
@@ -2917,6 +3011,15 @@ export function getOrCreateFloatingUploadWidget({ projectName, taskName, totalFi
       minBtn.textContent = isHidden ? '—' : '+';
     });
 
+    const cancelBtn = widget.querySelector('#fum-cancel-btn');
+    cancelBtn.addEventListener('click', () => {
+      if (_activeUploadAbortController) {
+        cancelBtn.disabled = true;
+        cancelBtn.textContent = choose('جاري الإلغاء...', 'Cancelling...');
+        _activeUploadAbortController.abort();
+      }
+    });
+
     const closeBtn = widget.querySelector('#fum-close-btn');
     closeBtn.addEventListener('click', () => {
       widget.remove();
@@ -2926,8 +3029,29 @@ export function getOrCreateFloatingUploadWidget({ projectName, taskName, totalFi
     widget.style.transform = 'none';
     const projEl = widget.querySelector('#fum-proj-text');
     const taskEl = widget.querySelector('#fum-task-text');
+    const indicator = widget.querySelector('#fum-indicator');
+    const headerTitle = widget.querySelector('#fum-header-title');
+    const cancelBtn = widget.querySelector('#fum-cancel-btn');
+    const closeBtn = widget.querySelector('#fum-close-btn');
+    const fill = widget.querySelector('#fum-progress-fill');
+    const pctText = widget.querySelector('#fum-pct-text');
+    const badge = widget.querySelector('#fum-status-badge');
     if (projEl && projectName) projEl.textContent = projectName;
     if (taskEl && taskName) taskEl.textContent = taskName;
+    if (indicator) {
+      indicator.className = 'toast-icon-badge upload';
+      indicator.innerHTML = icon('upload', 14);
+    }
+    if (headerTitle) headerTitle.textContent = choose('رفع الملفات في الخلفية', 'Background File Upload');
+    if (cancelBtn) {
+      cancelBtn.style.display = 'inline-block';
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = choose('إلغاء', 'Cancel');
+    }
+    if (closeBtn) closeBtn.style.display = 'none';
+    if (fill) fill.style.width = '0%';
+    if (pctText) pctText.textContent = '0%';
+    if (badge) badge.style.display = 'none';
   }
   return widget;
 }
@@ -2943,6 +3067,7 @@ export function updateFloatingUploadWidget({
   etaText,
   statusNote,
   isError,
+  isCancelled,
   isDone,
   jobId = null
 }) {
@@ -2959,6 +3084,7 @@ export function updateFloatingUploadWidget({
   const badge = widget.querySelector('#fum-status-badge');
   const indicator = widget.querySelector('#fum-indicator');
   const headerTitle = widget.querySelector('#fum-header-title');
+  const cancelBtn = widget.querySelector('#fum-cancel-btn');
   const closeBtn = widget.querySelector('#fum-close-btn');
 
   if (fileName && fileText) fileText.textContent = fileName;
@@ -2966,7 +3092,7 @@ export function updateFloatingUploadWidget({
   if (fill && typeof pct === 'number') fill.style.width = `${pct}%`;
   if (pctText && typeof pct === 'number') pctText.textContent = `${pct}%`;
   if (speedText && loadedMB !== undefined && fileSizeMB !== undefined) {
-    speedText.textContent = `${loadedMB} / ${fileSizeMB} MB • ${speedMBs || '0.0'} MB/s`;
+    speedText.textContent = `${loadedMB} / ${fileSizeMB} • ${speedMBs || '0.0'} MB/s`;
   }
   if (etaEl && etaText) etaEl.textContent = `${choose('متبقي:', 'ETA:')} ${etaText}`;
 
@@ -2976,7 +3102,7 @@ export function updateFloatingUploadWidget({
     badge.style.background = isError ? 'var(--red-soft)' : 'var(--amber-soft)';
     badge.style.color = isError ? 'var(--red)' : 'var(--amber)';
     badge.style.border = isError ? '1px solid var(--red)' : '1px solid var(--amber)';
-  } else if (!isError && !isDone && badge) {
+  } else if (!isError && !isDone && !isCancelled && badge) {
     badge.style.display = 'none';
   }
 
@@ -2988,6 +3114,7 @@ export function updateFloatingUploadWidget({
     if (headerTitle) headerTitle.textContent = choose('اكتمل الرفع بنجاح!', 'Upload Complete!');
     if (pctText) pctText.textContent = '100%';
     if (fill) fill.style.width = '100%';
+    if (cancelBtn) cancelBtn.style.display = 'none';
     if (closeBtn) closeBtn.style.display = 'inline-block';
     if (badge) {
       badge.style.display = 'block';
@@ -3006,14 +3133,21 @@ export function updateFloatingUploadWidget({
         }, 300);
       }
     }, 4500);
-  }
-
-  if (isError) {
+  } else if (isCancelled) {
+    if (indicator) {
+      indicator.className = 'toast-icon-badge warning';
+      indicator.innerHTML = icon('alert', 14);
+    }
+    if (headerTitle) headerTitle.textContent = choose('تم إلغاء الرفع', 'Upload Cancelled');
+    if (cancelBtn) cancelBtn.style.display = 'none';
+    if (closeBtn) closeBtn.style.display = 'inline-block';
+  } else if (isError) {
     if (indicator) {
       indicator.className = 'toast-icon-badge error';
       indicator.innerHTML = icon('alert', 14);
     }
     if (headerTitle) headerTitle.textContent = choose('فشل في الرفع', 'Upload Failed');
+    if (cancelBtn) cancelBtn.style.display = 'none';
     if (closeBtn) closeBtn.style.display = 'inline-block';
   }
 }
@@ -3144,74 +3278,144 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
   );
   const maxFileBytes = isDemo ? (10 * 1024 * 1024) : (10 * 1024 * 1024 * 1024);
 
+  const sanitizePart = (s) => (s || '').replace(/[/\\:*?"<>|\x00-\x1f\x7f-\x9f\u202A-\u202E\u2066-\u2069]/g, '-').replace(/\s+/g, '_').trim();
+  const safeProj = sanitizePart(projName) || 'Project';
+  const safeTask = sanitizePart(taskName) || 'General';
+
+  const validEntries = [];
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    if (!file.size || file.size === 0) {
+      showToast(choose(`الملف "${file.name}" فارغ لا يحتوي على بيانات.`, `File "${file.name}" is empty.`), true);
+      continue;
+    }
+    if (file.size > maxFileBytes) {
+      const limitLabel = isDemo ? '10MB' : '10GB';
+      showToast(choose(`حجم الملف "${file.name}" يتجاوز الحد الأقصى المسموح (${limitLabel}).`, `File "${file.name}" exceeds ${limitLabel} limit.`), true);
+      continue;
+    }
+    if (isDangerousClientFile(file)) {
+      showToast(choose(`صيغة الملف "${file.name}" غير مسموح بها لأسباب أمنية.`, `File type for "${file.name}" is not permitted for security reasons.`), true);
+      continue;
+    }
+    const lastDot = file.name.lastIndexOf('.');
+    const ext = lastDot !== -1 ? file.name.substring(lastDot).toLowerCase() : '';
+    const baseName = lastDot !== -1 ? file.name.substring(0, lastDot) : file.name;
+    const safeBase = sanitizePart(baseName) || 'Drawing';
+    const v = getNextVersion(safeBase, ext);
+    validEntries.push({
+      index: validEntries.length,
+      file,
+      compiledName: `${safeProj}_${safeTask}_${safeBase}_v${v}${ext}`
+    });
+  }
+
+  const batchAbortController = typeof AbortController !== 'undefined' ? new AbortController() : { signal: { aborted: false }, abort() { this.signal.aborted = true; } };
+  _activeUploadAbortController = batchAbortController;
+
+  const syncUploadedDocumentsUI = () => {
+    renderView(true);
+    if (isSameTaskModalOpen() && taskId) {
+      const updatedTask = state.data?.tasks?.find(t => t.id === taskId);
+      const docListEl = document.getElementById('task-documents-list');
+      if (docListEl && updatedTask) {
+        docListEl.innerHTML = renderTaskDocuments(updatedTask);
+      }
+    }
+  };
+
   try {
-    let uploadedCount = 0;
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!file.size || file.size === 0) {
-        showToast(choose(`الملف "${file.name}" فارغ لا يحتوي على بيانات.`, `File "${file.name}" is empty.`), true);
-        continue;
-      }
-      if (file.size > maxFileBytes) {
-        const limitLabel = isDemo ? '10MB' : '10GB';
-        showToast(choose(`حجم الملف "${file.name}" يتجاوز الحد الأقصى المسموح (${limitLabel}).`, `File "${file.name}" exceeds ${limitLabel} limit.`), true);
-        continue;
-      }
-      if (isDangerousClientFile(file)) {
-        showToast(choose(`صيغة الملف "${file.name}" غير مسموح بها لأسباب أمنية.`, `File type for "${file.name}" is not permitted for security reasons.`), true);
-        continue;
-      }
-      const lastDot = file.name.lastIndexOf('.');
-      const ext = lastDot !== -1 ? file.name.substring(lastDot).toLowerCase() : '';
-      const baseName = lastDot !== -1 ? file.name.substring(0, lastDot) : file.name;
-      
-      const sanitizePart = (s) => (s || '').replace(/[/\\:*?"<>|\x00-\x1f\x7f-\x9f\u202A-\u202E\u2066-\u2069]/g, '-').replace(/\s+/g, '_').trim();
-      const safeProj = sanitizePart(projName) || 'Project';
-      const safeTask = sanitizePart(taskName) || 'General';
-      const safeBase = sanitizePart(baseName) || 'Drawing';
+    if (!validEntries.length) {
+      updateFloatingUploadWidget({
+        jobId: uploadJobId,
+        isError: true,
+        statusNote: choose('لم يتم رفع أي ملف.', 'No valid files were uploaded.')
+      });
+      return;
+    }
 
-      const v = getNextVersion(safeBase, ext);
-      const compiledName = `${safeProj}_${safeTask}_${safeBase}_v${v}${ext}`;
+    const totalBatchBytes = validEntries.reduce((sum, entry) => sum + entry.file.size, 0);
+    const totalBatchSizeFormatted = formatUploadBytes(totalBatchBytes);
+    const uploadedBytesByIndex = new Array(validEntries.length).fill(0);
+    let completedCount = 0;
+    let emaBps = 0;
+    let lastTickTime = Date.now();
+    let lastTickBytes = 0;
+    let lastUiRenderTime = 0;
 
-      const fileSizeMB = file.size >= 1024 * 1024 * 1024
-        ? `${(file.size / (1024 * 1024 * 1024)).toFixed(2)} GB`
-        : `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+    const reportBatchProgress = ({ activeFileName = null, statusNote = null, force = false } = {}) => {
+      const now = Date.now();
+      const batchUploaded = uploadedBytesByIndex.reduce((sum, b, idx) => sum + Math.min(b, validEntries[idx].file.size), 0);
+      const dtSec = (now - lastTickTime) / 1000;
+      const dBytes = batchUploaded - lastTickBytes;
+      if (dtSec >= 0.25 && dBytes > 0) {
+        const instantBps = dBytes / dtSec;
+        emaBps = emaBps > 0 ? (0.3 * instantBps + 0.7 * emaBps) : instantBps;
+        lastTickTime = now;
+        lastTickBytes = batchUploaded;
+      }
+      if (!force && !statusNote && now - lastUiRenderTime < 120) return;
+      lastUiRenderTime = now;
+
+      const pct = Math.min(100, Math.round((batchUploaded / Math.max(totalBatchBytes, 1)) * 100));
+      const loadedFormatted = formatUploadBytes(batchUploaded);
+      const effectiveBps = emaBps > 0 ? emaBps : (batchUploaded / Math.max((now - lastTickTime) / 1000, 0.25));
+      const speedMBs = (Math.max(effectiveBps, 0) / (1024 * 1024)).toFixed(1);
+      const remainingBytes = Math.max(0, totalBatchBytes - batchUploaded);
+      const hasSpeedSample = effectiveBps > 1;
+      const etaSeconds = hasSpeedSample ? Math.round(remainingBytes / effectiveBps) : 0;
+      const modalEta = hasSpeedSample ? formatUploadEta(etaSeconds, false) : '...';
+      const widgetEta = hasSpeedSample ? formatUploadEta(etaSeconds, true) : '...';
+      const displayCount = Math.min(validEntries.length, completedCount + 1);
+
+      if (isSameTaskModalOpen()) {
+        const bar = document.getElementById('upload-progress-bar');
+        const pPercent = document.getElementById('upload-progress-percent');
+        const pText = document.getElementById('upload-progress-text');
+        const pContainer = document.getElementById('upload-progress-container');
+        if (pContainer) pContainer.style.display = 'block';
+        if (bar) bar.style.width = `${pct}%`;
+        if (pPercent) pPercent.textContent = `${pct}%`;
+        if (pText) {
+          const labelName = activeFileName || validEntries[Math.min(completedCount, validEntries.length - 1)]?.file?.name || '';
+          pText.textContent = `${choose('رفع إلى الخادم', 'Uploading to server')} (${displayCount}/${validEntries.length}): ${labelName} — ${loadedFormatted} / ${totalBatchSizeFormatted} (${pct}%) • ${speedMBs} MB/s • ${choose('متبقي:', 'ETA:')} ${modalEta}`;
+        }
+      }
 
       updateFloatingUploadWidget({
         jobId: uploadJobId,
-        fileName: file.name,
-        fileIndex: i + 1,
-        totalFiles: files.length,
-        pct: 0,
-        loadedMB: '0.0',
-        fileSizeMB,
-        speedMBs: '0.0',
-        etaText: '...',
-        statusNote: choose('بدء جلسة الرفع المستأنف...', 'Starting resumable session...')
+        fileName: activeFileName || validEntries[Math.min(completedCount, validEntries.length - 1)]?.file?.name,
+        fileIndex: displayCount,
+        totalFiles: validEntries.length,
+        pct,
+        loadedMB: loadedFormatted,
+        fileSizeMB: totalBatchSizeFormatted,
+        speedMBs,
+        etaText: widgetEta,
+        statusNote
       });
+    };
 
-      // 1. Request Resumable Session with Google Drive
-      const sessionData = await api('/api/documents/session', {
-        method: 'POST',
-        body: JSON.stringify({
-          compiledName,
-          mimeType: file.type || 'application/octet-stream',
-          projectId: targetProjectId,
-          taskId,
-          size: file.size
-        })
-      });
-      const sessionUrl = sessionData?.sessionUrl;
-      if (!sessionUrl) {
-        throw new Error(choose('تعذر إنشاء جلسة رفع على الخادم.', 'Failed to create upload session.'));
+    reportBatchProgress({
+      activeFileName: validEntries[0].file.name,
+      statusNote: isDemo
+        ? choose('جاري توثيق الملفات في بيئة العرض...', 'Registering demo files...')
+        : choose('بدء جلسة الرفع المستأنف...', 'Starting resumable session...'),
+      force: true
+    });
+
+    const uploadSingleFile = async (entry) => {
+      const { file, index, compiledName } = entry;
+      if (batchAbortController.signal.aborted) {
+        throw createUploadAbortError();
       }
 
-      // Demo sandbox fast-path: register directly via /api/documents/finalize without external Drive XHR
-      if (sessionData.isDemo || isDemo) {
+      const finalizeDemoEntry = async () => {
         const finDemo = await api('/api/documents/finalize', {
           method: 'POST',
+          signal: batchAbortController.signal,
           body: JSON.stringify({
-            driveFileId: `demo_${Date.now()}_${i}`,
+            driveFileId: `demo_${Date.now()}_${index}`,
             projectId: targetProjectId,
             taskId,
             compiledName,
@@ -3224,175 +3428,168 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
         if (!demoDoc || !demoDoc.id) {
           throw new Error(choose('فشل حفظ المستند في بيئة العرض.', 'Failed to register demo document.'));
         }
-        uploadedCount++;
+        uploadedBytesByIndex[index] = file.size;
+        completedCount++;
         registerConfirmedUploadedDoc(demoDoc, file);
-        continue;
-      }
-
-      // 2. Dynamic Chunk Sizing (<= 32MB to stay within Worker MAX_CHUNK_BYTES limit)
-      let CHUNK_SIZE = 8 * 1024 * 1024;
-      if (file.size <= 10 * 1024 * 1024) {
-        CHUNK_SIZE = file.size;
-      } else if (file.size <= 100 * 1024 * 1024) {
-        CHUNK_SIZE = 8 * 1024 * 1024;
-      } else if (file.size <= 500 * 1024 * 1024) {
-        CHUNK_SIZE = 16 * 1024 * 1024;
-      } else {
-        CHUNK_SIZE = 32 * 1024 * 1024;
-      }
-
-      const fileStartTime = Date.now();
-      let uploadedSoFar = 0;
-
-      const updateProgressUI = (currentChunkLoaded) => {
-        const totalUploaded = Math.min(file.size, uploadedSoFar + currentChunkLoaded);
-        const pct = Math.min(100, Math.round((totalUploaded / file.size) * 100));
-        const loadedFormatted = totalUploaded >= 1024 * 1024 * 1024
-          ? `${(totalUploaded / (1024 * 1024 * 1024)).toFixed(2)} GB`
-          : `${(totalUploaded / (1024 * 1024)).toFixed(1)} MB`;
-
-        if (isSameTaskModalOpen()) {
-          const bar = document.getElementById('upload-progress-bar');
-          const pPercent = document.getElementById('upload-progress-percent');
-          const pText = document.getElementById('upload-progress-text');
-          const pContainer = document.getElementById('upload-progress-container');
-
-          if (pContainer) pContainer.style.display = 'block';
-          if (bar) bar.style.width = `${pct}%`;
-          if (pPercent) pPercent.textContent = `${pct}%`;
-
-          const elapsedSec = (Date.now() - fileStartTime) / 1000;
-          const speedBps = totalUploaded / Math.max(elapsedSec, 0.2);
-          const speedMBs = (speedBps / (1024 * 1024)).toFixed(1);
-
-          const remainingBytes = Math.max(0, file.size - totalUploaded);
-          const etaSeconds = Math.round(remainingBytes / Math.max(speedBps, 1));
-          const etaText = etaSeconds < 60
-            ? `${etaSeconds} ${choose('ثانية', 's')}`
-            : `${Math.floor(etaSeconds / 60)}:${String(etaSeconds % 60).padStart(2, '0')} ${choose('دقيقة', 'min')}`;
-
-          if (pText) {
-            pText.textContent = `${choose('رفع إلى الخادم', 'Uploading to server')} (${i + 1}/${files.length}): ${file.name} — ${loadedFormatted} / ${fileSizeMB} (${pct}%) • ${speedMBs} MB/s • ${choose('متبقي:', 'ETA:')} ${etaText}`;
-          }
-        }
-
-        const elapsedSec = (Date.now() - fileStartTime) / 1000;
-        const speedBps = totalUploaded / Math.max(elapsedSec, 0.2);
-        const speedMBs = (speedBps / (1024 * 1024)).toFixed(1);
-        const remainingBytes = Math.max(0, file.size - totalUploaded);
-        const etaSeconds = Math.round(remainingBytes / Math.max(speedBps, 1));
-        const etaText = etaSeconds < 60 ? `${etaSeconds} s` : `${Math.floor(etaSeconds / 60)}m`;
-
-        updateFloatingUploadWidget({
-          jobId: uploadJobId,
-          fileName: file.name,
-          fileIndex: i + 1,
-          totalFiles: files.length,
-          pct,
-          loadedMB: loadedFormatted,
-          fileSizeMB,
-          speedMBs,
-          etaText
-        });
+        syncUploadedDocumentsUI();
+        reportBatchProgress({ activeFileName: file.name, force: true });
       };
 
-      updateProgressUI(0);
+      // Demo sandbox fast-path: skip /api/documents/session completely and register directly via /finalize
+      if (isDemo) {
+        await finalizeDemoEntry();
+        return;
+      }
 
-      // 3. Stream Chunks to Google Drive (Direct Resumable Upload with Range Header Handling)
+      // 1. Request Resumable Session with Google Drive (skip cross-tab broadcast churn)
+      const sessionData = await api('/api/documents/session', {
+        method: 'POST',
+        signal: batchAbortController.signal,
+        skipCrossTabBroadcast: true,
+        skipBootstrapInvalidation: true,
+        body: JSON.stringify({
+          compiledName,
+          mimeType: file.type || 'application/octet-stream',
+          projectId: targetProjectId,
+          taskId,
+          size: file.size
+        })
+      });
+      if (sessionData?.isDemo) {
+        await finalizeDemoEntry();
+        return;
+      }
+
+      const sessionUrl = sessionData?.sessionUrl;
+      const uploadToken = sessionData?.uploadToken || '';
+      if (!sessionUrl) {
+        throw new Error(choose('تعذر إنشاء جلسة رفع على الخادم.', 'Failed to create upload session.'));
+      }
+
+      // 2. Stream Chunks (Direct to Drive up to 16 MiB; Proxy fallback capped at 8 MiB)
       let offset = 0;
       let driveFileId = null;
       let uploadedDoc = null;
-      let fallbackToProxy = false;
+      let fallbackToProxy = _preferProxyUpload;
 
       while (offset < file.size) {
-        const end = Math.min(offset + CHUNK_SIZE, file.size);
-        const chunk = file.slice(offset, end);
-        const contentRange = `bytes ${offset}-${end - 1}/${file.size}`;
+        if (batchAbortController.signal.aborted) {
+          throw createUploadAbortError();
+        }
         let chunkRetries = 0;
         let chunkSuccess = false;
 
         while (!chunkSuccess && chunkRetries < 5) {
+          if (batchAbortController.signal.aborted) {
+            throw createUploadAbortError();
+          }
           try {
             let res;
             if (!fallbackToProxy) {
+              const directEnd = Math.min(offset + getUploadChunkSize(file.size, false), file.size);
+              const directChunk = file.slice(offset, directEnd);
+              const directRange = `bytes ${offset}-${directEnd - 1}/${file.size}`;
               try {
                 res = await uploadChunkXHR({
                   url: sessionUrl,
-                  chunk,
-                  contentRange,
+                  chunk: directChunk,
+                  contentRange: directRange,
                   headers: {},
-                  onProgress: (loaded) => updateProgressUI(loaded)
+                  signal: batchAbortController.signal,
+                  onProgress: (loaded) => {
+                    uploadedBytesByIndex[index] = Math.min(file.size, offset + loaded);
+                    reportBatchProgress({ activeFileName: file.name });
+                  }
                 });
               } catch (netErr) {
+                if (isAbortError(netErr)) throw netErr;
                 console.warn('[Upload] Direct GDrive upload failed, trying backend proxy:', netErr.message);
                 fallbackToProxy = true;
+                if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+                  _preferProxyUpload = true;
+                }
               }
             }
 
             if (fallbackToProxy) {
+              const proxyEnd = Math.min(offset + getUploadChunkSize(file.size, true), file.size);
+              const proxyChunk = file.slice(offset, proxyEnd);
+              const proxyRange = `bytes ${offset}-${proxyEnd - 1}/${file.size}`;
               const docMeta = { projectId: targetProjectId, taskId, compiledName, mimeType: file.type, size: file.size, status };
+              const proxyHeaders = {
+                'x-session-url': sessionUrl,
+                'x-doc-meta': encodeURIComponent(JSON.stringify(docMeta))
+              };
+              if (uploadToken) {
+                proxyHeaders['x-upload-token'] = uploadToken;
+              }
               res = await uploadChunkXHR({
                 url: `${API_BASE}/api/documents/chunk`,
-                chunk,
-                contentRange,
-                headers: {
-                  'x-session-url': sessionUrl,
-                  'x-doc-meta': encodeURIComponent(JSON.stringify(docMeta))
-                },
-                onProgress: (loaded) => updateProgressUI(loaded)
+                chunk: proxyChunk,
+                contentRange: proxyRange,
+                headers: proxyHeaders,
+                signal: batchAbortController.signal,
+                onProgress: (loaded) => {
+                  uploadedBytesByIndex[index] = Math.min(file.size, offset + loaded);
+                  reportBatchProgress({ activeFileName: file.name });
+                }
               });
             }
 
+            const sentEnd = Math.min(offset + getUploadChunkSize(file.size, fallbackToProxy), file.size);
             if (res.status === 308) {
               const rangeHeader = res.headers.get('Range');
               if (rangeHeader) {
                 const match = rangeHeader.match(/bytes=0-(\d+)/);
-                if (match && match[1]) {
-                  offset = parseInt(match[1], 10) + 1;
-                } else {
-                  offset = end;
-                }
+                offset = match && match[1] ? parseInt(match[1], 10) + 1 : sentEnd;
               } else {
-                offset = end;
+                offset = sentEnd;
               }
-              uploadedSoFar = offset;
-              updateProgressUI(0);
+              uploadedBytesByIndex[index] = offset;
+              reportBatchProgress({ activeFileName: file.name });
               chunkSuccess = true;
             } else if (res.ok) {
               const driveData = typeof res.json === 'function' ? await Promise.resolve(res.json()) : {};
               driveFileId = driveData.id || driveData.document?.id || null;
               if (driveData.document?.id) uploadedDoc = driveData.document;
-              uploadedSoFar = file.size;
-              updateProgressUI(0);
+              uploadedBytesByIndex[index] = file.size;
               offset = file.size;
               chunkSuccess = true;
               break;
             } else {
-              throw new Error(`Upload returned status ${res.status}`);
+              const httpErr = new Error(`Upload returned status ${res.status}`);
+              httpErr.status = res.status;
+              if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+                httpErr.nonRetryable = true;
+              }
+              throw httpErr;
             }
           } catch (chunkErr) {
+            if (isAbortError(chunkErr) || chunkErr.nonRetryable || batchAbortController.signal.aborted) {
+              throw chunkErr;
+            }
             chunkRetries++;
-            updateFloatingUploadWidget({
-              jobId: uploadJobId,
-              fileName: file.name,
-              fileIndex: i + 1,
-              totalFiles: files.length,
-              statusNote: `${choose('إعادة المحاولة', 'Retrying')} (${chunkRetries}/5)...`
+            reportBatchProgress({
+              activeFileName: file.name,
+              statusNote: `${choose('إعادة المحاولة', 'Retrying')} (${chunkRetries}/5)...`,
+              force: true
             });
-            if (chunkRetries >= 5) throw new Error(`${choose('فشل الرفع بعد محاولات متعددة', 'Upload failed after multiple retries')}: ${chunkErr.message}`);
+            if (chunkRetries >= 5) {
+              throw new Error(`${choose('فشل الرفع بعد محاولات متعددة', 'Upload failed after multiple retries')}: ${chunkErr.message}`);
+            }
 
-            await new Promise(r => setTimeout(r, 1000 * Math.pow(2, chunkRetries - 1)));
+            await abortableSleep(1000 * Math.pow(2, chunkRetries - 1), batchAbortController.signal);
 
-            // Query Google Drive status to resume from exact received byte (only on direct Drive mode)
-            const statusCheck = await queryGDriveStatus(sessionUrl, file.size, fallbackToProxy);
+            const statusCheck = await queryGDriveStatus(sessionUrl, file.size, fallbackToProxy, batchAbortController.signal);
             if (typeof statusCheck === 'number' && statusCheck > offset) {
               offset = statusCheck;
-              uploadedSoFar = offset;
+              uploadedBytesByIndex[index] = offset;
+              reportBatchProgress({ activeFileName: file.name, force: true });
               break;
             } else if (statusCheck && statusCheck.completed) {
               driveFileId = statusCheck.data?.id || statusCheck.data?.document?.id || null;
               if (statusCheck.data?.document?.id) uploadedDoc = statusCheck.data.document;
-              uploadedSoFar = file.size;
+              uploadedBytesByIndex[index] = file.size;
               offset = file.size;
               chunkSuccess = true;
               break;
@@ -3401,10 +3598,11 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
         }
       }
 
-      // 4. Finalize in Supabase (required unless PUT /chunk already persisted doc_*)
+      // 3. Finalize in Supabase (required unless PUT /chunk already persisted doc_*)
       if (driveFileId && !String(driveFileId).startsWith('doc_')) {
         const finRes = await api('/api/documents/finalize', {
           method: 'POST',
+          signal: batchAbortController.signal,
           body: JSON.stringify({
             driveFileId,
             projectId: targetProjectId,
@@ -3423,50 +3621,77 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
       if (!uploadedDoc || !uploadedDoc.id) {
         throw new Error(choose('تعذر تأكيد حفظ المستند على الخادم.', 'Could not verify saved document record on server.'));
       }
-      uploadedCount++;
+      uploadedBytesByIndex[index] = file.size;
+      completedCount++;
       registerConfirmedUploadedDoc(uploadedDoc, file);
-    }
+      syncUploadedDocumentsUI();
+      reportBatchProgress({ activeFileName: file.name, force: true });
+    };
 
-    if (uploadedCount === 0) {
-      updateFloatingUploadWidget({
-        jobId: uploadJobId,
-        isError: true,
-        statusNote: choose('لم يتم رفع أي ملف.', 'No valid files were uploaded.')
+    const smallOrMediumEntries = validEntries.filter(e => e.file.size <= SMALL_PARALLEL_UPLOAD_LIMIT_BYTES);
+    const largeEntries = validEntries.filter(e => e.file.size > SMALL_PARALLEL_UPLOAD_LIMIT_BYTES);
+
+    if (smallOrMediumEntries.length > 0) {
+      let nextSmallIdx = 0;
+      const workerCount = Math.min(SMALL_FILE_CONCURRENCY, smallOrMediumEntries.length);
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (nextSmallIdx < smallOrMediumEntries.length) {
+          if (batchAbortController.signal.aborted) {
+            throw createUploadAbortError();
+          }
+          const idx = nextSmallIdx++;
+          await uploadSingleFile(smallOrMediumEntries[idx]);
+        }
       });
-      return;
+      await Promise.all(workers);
     }
 
-    invalidateBootstrapEtag();
-    await refreshView(true);
-    if (isSameTaskModalOpen() && taskId) {
-      const updatedTask = state.data?.tasks?.find(t => t.id === taskId);
-      const docListEl = document.getElementById('task-documents-list');
-      if (docListEl && updatedTask) {
-        docListEl.innerHTML = renderTaskDocuments(updatedTask);
+    for (const largeEntry of largeEntries) {
+      if (batchAbortController.signal.aborted) {
+        throw createUploadAbortError();
       }
+      await uploadSingleFile(largeEntry);
     }
-    
+
     // Play success luxury chime
     playSuccessChime();
 
     // Mark floating widget as done
     updateFloatingUploadWidget({
       jobId: uploadJobId,
-      fileIndex: files.length,
-      totalFiles: files.length,
+      fileIndex: validEntries.length,
+      totalFiles: validEntries.length,
       pct: 100,
+      loadedMB: totalBatchSizeFormatted,
+      fileSizeMB: totalBatchSizeFormatted,
       isDone: true
     });
 
     showToast(choose('تم رفع المخطط وتوثيقه بنجاح إلى الخادم', 'Drawing uploaded & registered successfully'), 'upload');
   } catch (err) {
-    updateFloatingUploadWidget({
-      jobId: uploadJobId,
-      isError: true,
-      statusNote: err.message
-    });
-    showToast(err.message, true);
+    if (!batchAbortController.signal.aborted && typeof batchAbortController.abort === 'function') {
+      batchAbortController.abort();
+    }
+    if (isAbortError(err)) {
+      const cancelMsg = choose('تم إلغاء عملية الرفع.', 'Upload cancelled.');
+      updateFloatingUploadWidget({
+        jobId: uploadJobId,
+        isCancelled: true,
+        statusNote: cancelMsg
+      });
+      showToast(cancelMsg);
+    } else {
+      updateFloatingUploadWidget({
+        jobId: uploadJobId,
+        isError: true,
+        statusNote: err.message
+      });
+      showToast(err.message, true);
+    }
   } finally {
+    if (_activeUploadAbortController === batchAbortController) {
+      _activeUploadAbortController = null;
+    }
     if (_activeFloatingUploadJob === uploadJobId) {
       _activeFloatingUploadJob = null;
     }

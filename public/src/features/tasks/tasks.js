@@ -3,6 +3,7 @@ import { state } from '../../core/state.js';
 import { api } from '../../core/api.js';
 import { getTaskStatusStyle, esc, choose, avatar, icon, can, isAdmin, t, statusText, formatDateTime, getActiveCalendarSystem, isOverdue, isDueSoon, getTaskDueTier, priorityText, dateLabel, isTaskAssignedToUser, canUserMoveTask, setSavedTaskSort, normalizeArabic } from '../../core/utils.js';
 import { showToast, modalShell, closeModal } from '../../shared/ui.js';
+import { isDemoSession } from '../../core/realtime.js';
 import { renderDocThumbnail } from '../documents/documents.js';
 
 export { canUserMoveTask, setSavedTaskSort } from '../../core/utils.js';
@@ -1111,7 +1112,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
               <div style="display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none;">
                 <span style="color:var(--brand-teal);">${icon('upload', 22)}</span>
                 <div style="font-size:12px;font-weight:600;color:var(--ink);">${choose('اسحب المخططات والملفات وأفلتها هنا، أو اضغط للتصفح', 'Drag & drop files here, or click to browse')}</div>
-                <div style="font-size:10px;color:var(--muted);">${choose('دعم كامل لملفات CAD و PDF و 3D و الصور حتى 5GB', 'Full support for CAD, PDF, 3D & images up to 5GB')}</div>
+                <div style="font-size:10px;color:var(--muted);">${choose(`دعم كامل لملفات CAD و PDF و 3D و الصور حتى ${isDemoSession() ? '10MB' : '10GB'}`, `Full support for CAD, PDF, 3D & images up to ${isDemoSession() ? '10MB' : '10GB'}`)}</div>
               </div>
               <div id="upload-progress-container" style="display:none;margin-top:12px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.04);text-align:start;">
                 <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink);margin-bottom:6px;gap:8px;">

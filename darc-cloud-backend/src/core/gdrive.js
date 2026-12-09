@@ -140,12 +140,32 @@ export async function getAccessToken(env) {
   });
 }
 
+async function fetchDriveWithAuthRetry(env, url, initOrFactory) {
+  let token = await getAccessToken(env);
+  const buildInit = (t) => {
+    const base = typeof initOrFactory === 'function' ? initOrFactory(t) : (initOrFactory || {});
+    return {
+      ...base,
+      headers: {
+        ...(base.headers || {}),
+        'Authorization': `Bearer ${t}`
+      }
+    };
+  };
+
+  let res = await fetch(url, buildInit(token));
+  if (res.status === 401) {
+    invalidateAccessToken();
+    token = await getAccessToken(env);
+    res = await fetch(url, buildInit(token));
+  }
+  return res;
+}
+
 /**
  * Uploads a file Buffer/ArrayBuffer to Google Drive.
  */
 export async function uploadToGoogleDrive(env, fileBuffer, fileName, mimeType, parentFolderId = null) {
-  const token = await getAccessToken(env);
-  
   // Clean up the folder ID just in case it has URL params
   const rawRootId = await resolveEnv(env, 'GDRIVE_ROOT_FOLDER_ID');
   let rootFolderId = (rawRootId || '').split('?')[0];
@@ -156,32 +176,24 @@ export async function uploadToGoogleDrive(env, fileBuffer, fileName, mimeType, p
     parents: targetFolder ? [targetFolder] : []
   };
 
-  const form = new FormData();
-  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-  form.append('file', new Blob([fileBuffer], { type: mimeType }), fileName);
+  const res = await fetchDriveWithAuthRetry(
+    env,
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink,webContentLink',
+    () => {
+      const form = new FormData();
+      form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+      form.append('file', new Blob([fileBuffer], { type: mimeType }), fileName);
+      return { method: 'POST', body: form };
+    }
+  );
 
-  const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`
-    },
-    body: form
-  });
-
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error?.message || 'Upload failed');
-
-  // Private by default: never grant public type='anyone' permissions on confidential drawings.
-  // Get WebViewLink / metadata for internal reference
-  const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(data.id)}?fields=webViewLink,webContentLink`, {
-    headers: { 'Authorization': `Bearer ${token}` }
-  });
-  const fileInfo = await fileRes.json().catch(() => ({}));
 
   return {
     id: data.id,
-    webViewLink: fileInfo.webViewLink,
-    webContentLink: fileInfo.webContentLink
+    webViewLink: data.webViewLink,
+    webContentLink: data.webContentLink
   };
 }
 
@@ -394,18 +406,23 @@ export async function getOrCreateFolder(env, folderName, parentId) {
       return _folderCache.get(cacheKey);
     }
     if (_folderCache.size > 1000) {
-      _folderCache.clear();
+      let evicted = 0;
+      for (const oldestKey of _folderCache.keys()) {
+        _folderCache.delete(oldestKey);
+        evicted++;
+        if (evicted >= 200) break;
+      }
     }
 
-    const token = await getAccessToken(env);
     const safeName = folderName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const safeParentId = cleanParentId.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const q = `name = '${safeName}' and '${safeParentId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
 
     try {
-      const searchRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)`,
-        { headers: { 'Authorization': `Bearer ${token}` } }
+      const searchRes = await fetchDriveWithAuthRetry(
+        env,
+        `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+        { method: 'GET' }
       );
       const searchData = await searchRes.json().catch(() => ({}));
       if (searchData.files && searchData.files.length > 0) {
@@ -419,18 +436,19 @@ export async function getOrCreateFolder(env, folderName, parentId) {
 
     // Folder doesn't exist, create it immediately
     try {
-      const createRes = await fetch('https://www.googleapis.com/drive/v3/files', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          name: folderName,
-          mimeType: 'application/vnd.google-apps.folder',
-          parents: [cleanParentId]
-        })
-      });
+      const createRes = await fetchDriveWithAuthRetry(
+        env,
+        'https://www.googleapis.com/drive/v3/files?fields=id&supportsAllDrives=true',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: folderName,
+            mimeType: 'application/vnd.google-apps.folder',
+            parents: [cleanParentId]
+          })
+        }
+      );
       const createData = await createRes.json().catch(() => ({}));
       if (createRes.ok && createData.id) {
         _folderCache.set(cacheKey, createData.id);
@@ -448,47 +466,45 @@ export async function getOrCreateFolder(env, folderName, parentId) {
 /**
  * Resolves or creates the Google Drive hierarchy for a project and task.
  * Hierarchy: Root Folder -> Project Folder -> Task Folder
- * Returns the target folder ID where files should be stored.
+ * Runs project and task DB metadata queries in parallel (or skips them if pre-fetched).
  */
-export async function resolveTargetFolder(env, supabase, { projectId, taskId } = {}) {
+export async function resolveTargetFolder(env, supabase, { projectId, taskId, project = null, task = null } = {}) {
   const rawRootId = await resolveEnv(env, 'GDRIVE_ROOT_FOLDER_ID');
   let currentParentId = (rawRootId || '').split('?')[0];
   if (!currentParentId) return null;
 
-  // 1. Resolve Project Folder
-  if (projectId && supabase) {
-    try {
-      const { data: project } = await supabase
-        .from('projects')
-        .select('name_ar, name_en, code')
-        .eq('id', projectId)
-        .is('deleted_at', null)
-        .maybeSingle();
+  let resolvedProject = project;
+  let resolvedTask = task;
 
-      if (project) {
-        const projName = project.name_ar || project.name_en || projectId;
-        const folderName = project.code ? `${project.code} - ${projName}` : projName;
-        currentParentId = await getOrCreateFolder(env, folderName, currentParentId);
-      }
+  if (supabase && ((projectId && !resolvedProject) || (taskId && !resolvedTask))) {
+    const [projRes, taskRes] = await Promise.all([
+      (projectId && !resolvedProject)
+        ? supabase.from('projects').select('name_ar, name_en, code').eq('id', projectId).is('deleted_at', null).maybeSingle()
+        : Promise.resolve({ data: resolvedProject }),
+      (taskId && !resolvedTask)
+        ? supabase.from('tasks').select('title_ar, title_en').eq('id', taskId).is('deleted_at', null).maybeSingle()
+        : Promise.resolve({ data: resolvedTask })
+    ]);
+    resolvedProject = projRes?.data || null;
+    resolvedTask = taskRes?.data || null;
+  }
+
+  // 1. Resolve Project Folder
+  if (resolvedProject) {
+    try {
+      const projName = resolvedProject.name_ar || resolvedProject.name_en || projectId;
+      const folderName = resolvedProject.code ? `${resolvedProject.code} - ${projName}` : projName;
+      currentParentId = await getOrCreateFolder(env, folderName, currentParentId);
     } catch (e) {
       console.warn('[GDrive] Project folder resolution warning:', e.message);
     }
   }
 
   // 2. Resolve Task Folder (inside Project Folder)
-  if (taskId && supabase) {
+  if (resolvedTask) {
     try {
-      const { data: task } = await supabase
-        .from('tasks')
-        .select('title_ar, title_en')
-        .eq('id', taskId)
-        .is('deleted_at', null)
-        .maybeSingle();
-
-      if (task) {
-        const taskName = task.title_ar || task.title_en || taskId;
-        currentParentId = await getOrCreateFolder(env, taskName, currentParentId);
-      }
+      const taskName = resolvedTask.title_ar || resolvedTask.title_en || taskId;
+      currentParentId = await getOrCreateFolder(env, taskName, currentParentId);
     } catch (e) {
       console.warn('[GDrive] Task folder resolution warning:', e.message);
     }
@@ -502,7 +518,6 @@ export async function resolveTargetFolder(env, supabase, { projectId, taskId } =
  * Returns the resumable upload URL with CORS enabled for the given origin.
  */
 export async function createResumableSession(env, fileName, mimeType, origin = null, fileSize = null, parentFolderId = null) {
-  const token = await getAccessToken(env);
   const rawFolderId = await resolveEnv(env, 'GDRIVE_ROOT_FOLDER_ID');
   let rootFolderId = (rawFolderId || '').split('?')[0];
   const targetFolder = parentFolderId || rootFolderId;
@@ -513,7 +528,6 @@ export async function createResumableSession(env, fileName, mimeType, origin = n
   };
 
   const headers = {
-    'Authorization': `Bearer ${token}`,
     'Content-Type': 'application/json',
     'X-Upload-Content-Type': mimeType
   };
@@ -524,11 +538,15 @@ export async function createResumableSession(env, fileName, mimeType, origin = n
     headers['Origin'] = origin;
   }
 
-  const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(metadata)
-  });
+  const res = await fetchDriveWithAuthRetry(
+    env,
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,size,md5Checksum,webViewLink,webContentLink',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(metadata)
+    }
+  );
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
@@ -543,11 +561,11 @@ export async function createResumableSession(env, fileName, mimeType, origin = n
  * Fetches Google Drive file metadata (view/content links, size, checksum) without granting public access.
  */
 export async function finalizeGoogleDrivePermissions(env, fileId) {
-  const token = await getAccessToken(env);
-
-  const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=webViewLink,webContentLink,size,md5Checksum`, {
-    headers: { 'Authorization': `Bearer ${token}` }
-  });
+  const fileRes = await fetchDriveWithAuthRetry(
+    env,
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=webViewLink,webContentLink,size,md5Checksum&supportsAllDrives=true`,
+    { method: 'GET' }
+  );
   const fileInfo = await fileRes.json().catch(() => ({}));
 
   return {
