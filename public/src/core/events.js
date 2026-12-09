@@ -3,7 +3,7 @@ import { state } from './state.js';
 import { api, API_BASE, invalidateBootstrapEtag } from './api.js';
 import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
-import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic } from './utils.js';
+import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic, isDangerousClientFile } from './utils.js';
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
 import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
@@ -47,11 +47,19 @@ function resetSessionWorkspaceFilters() {
   state.taskFilter = 'all';
   state.taskProjectFilter = 'all';
   state.taskPriorityFilter = 'all';
+  state.docTaskFilter = 'all';
+  state.docProjectFilter = 'all';
+  state.docDisciplineFilter = 'all';
+  state.docStatusFilter = 'all';
+  state.docSortOrder = 'newest';
   state.searches = { projects: '', tasks: '', templates: '', documents: '' };
   state.calendarDate = null;
   state._activeDeepLinkTaskId = null;
   if (typeof localStorage !== 'undefined') {
     try { localStorage.removeItem('darc_calendar_system'); } catch (e) {}
+  }
+  if (typeof sessionStorage !== 'undefined') {
+    try { sessionStorage.removeItem('darc_trash_cache'); } catch (e) {}
   }
 }
 
@@ -1142,22 +1150,45 @@ export async function handleClick(event) {
   }
   if (action === 'rename-doc') {
     const docId = target.dataset.docId;
+    if (!docId) return;
+    const lockKey = `rename_doc_${docId}`;
+    if (_inFlightTaskActions.has(lockKey)) return;
     const doc = state.data?.documents?.find(d => d.id === docId);
     if (!doc) return;
     const newName = window.prompt(choose('أدخل الاسم الجديد:', 'Enter new name:'), doc.originalName);
-    if (!newName || newName === doc.originalName) return;
+    if (newName === null) return;
+    const trimmedName = newName.trim();
+    if (!trimmedName || trimmedName === doc.originalName) return;
+    if (isDangerousClientFile(trimmedName)) {
+      showToast(choose('صيغة أو اسم الملف غير مسموح به لأسباب أمنية.', 'File name or extension is not permitted for security reasons.'), true);
+      return;
+    }
+    _inFlightTaskActions.add(lockKey);
+    const prevName = doc.originalName;
+    target.disabled = true;
     try {
-      await api(`/api/documents/${encodeURIComponent(docId)}`, { method: 'PATCH', body: JSON.stringify({ originalName: newName }) });
-      doc.originalName = newName;
+      const res = await api(`/api/documents/${encodeURIComponent(docId)}`, { method: 'PATCH', body: JSON.stringify({ originalName: trimmedName }) });
+      doc.originalName = res?.document?.originalName || trimmedName;
+      docBlobManager.revoke(prevName);
+      docBlobManager.revoke(docId);
+      if (res?.queued) saveOfflineBootstrap(state.data);
       await refreshView(true);
-      const task = state.data?.tasks?.find(t => t.id === doc.taskId);
+      const taskId = doc.taskId || doc.task_id;
+      const task = taskId ? state.data?.tasks?.find(t => t.id === taskId) : null;
       if (task) {
         const list = document.getElementById('task-documents-list');
         if (list) {
           list.innerHTML = renderTaskDocuments(task);
         }
       }
-    } catch (e) { showToast(e.message, true); }
+      showToast(choose('تمت إعادة تسمية المستند بنجاح.', 'Document renamed successfully.'));
+    } catch (e) {
+      doc.originalName = prevName;
+      showToast(e.message, true);
+    } finally {
+      _inFlightTaskActions.delete(lockKey);
+      target.disabled = false;
+    }
     return;
   }
   
@@ -1169,15 +1200,24 @@ export async function handleClick(event) {
   }
 
   if (action === 'delete-doc') {
-    if (!window.confirm(choose('هل أنت متأكد من نقل هذا المستند إلى سلة المهملات؟ يمكنك استعادته خلال 30 يوماً.', 'Are you sure you want to move this document to trash? You can restore it within 30 days.'))) return;
     const docId = target.dataset.docId;
-    const doc = state.data?.documents?.find(d => d.id === docId);
-    const taskId = doc?.taskId;
+    if (!docId) return;
+    const lockKey = `delete_doc_${docId}`;
+    if (_inFlightTaskActions.has(lockKey)) return;
+    if (!window.confirm(choose('هل أنت متأكد من نقل هذا المستند إلى سلة المهملات؟ يمكنك استعادته خلال 30 يوماً.', 'Are you sure you want to move this document to trash? You can restore it within 30 days.'))) return;
+    _inFlightTaskActions.add(lockKey);
+    const docIdx = (state.data?.documents || []).findIndex(d => d.id === docId);
+    const removedDoc = docIdx !== -1 ? state.data.documents[docIdx] : null;
+    const taskId = removedDoc?.taskId || removedDoc?.task_id;
+    target.disabled = true;
     try {
-      await api(`/api/documents/${encodeURIComponent(docId)}`, { method: 'DELETE' });
+      const res = await api(`/api/documents/${encodeURIComponent(docId)}`, { method: 'DELETE' });
       if (state.data?.documents) {
         state.data.documents = state.data.documents.filter(d => d.id !== docId);
       }
+      docBlobManager.revoke(docId);
+      if (removedDoc?.originalName) docBlobManager.revoke(removedDoc.originalName);
+      if (res?.queued) saveOfflineBootstrap(state.data);
       state.trashLoaded = false;
       await refreshView(true);
       showToast(choose('تم نقل المستند إلى سلة المهملات بنجاح.', 'Document moved to trash successfully.'));
@@ -1190,7 +1230,15 @@ export async function handleClick(event) {
           }
         }
       }
-    } catch (e) { showToast(e.message, true); }
+    } catch (e) {
+      if (removedDoc && Array.isArray(state.data?.documents) && !state.data.documents.some(d => d.id === docId)) {
+        state.data.documents.splice(Math.min(docIdx, state.data.documents.length), 0, removedDoc);
+      }
+      showToast(e.message, true);
+    } finally {
+      _inFlightTaskActions.delete(lockKey);
+      target.disabled = false;
+    }
     return;
   }
 
@@ -1840,8 +1888,15 @@ export async function handleClick(event) {
       showToast(choose('غير مصرح لك باستعادة العناصر المحذوفة.', 'Permission denied to restore deleted items.'), true);
       return;
     }
+    const itemType = target.dataset.type;
+    const itemId = target.dataset.id;
+    if (!itemType || !itemId) return;
+    const lockKey = `restore_${itemType}_${itemId}`;
+    if (_inFlightTaskActions.has(lockKey)) return;
+    _inFlightTaskActions.add(lockKey);
+    target.disabled = true;
     try {
-      await api(`/api/restore/${target.dataset.type}/${target.dataset.id}`, { method: 'POST' });
+      await api(`/api/restore/${encodeURIComponent(itemType)}/${encodeURIComponent(itemId)}`, { method: 'POST' });
       const data = await api('/api/trash');
       state.trash = Array.isArray(data) ? data : (data.trash || [
         ...(data.projects || []).map(p => ({...p, type:'project'})),
@@ -1851,7 +1906,12 @@ export async function handleClick(event) {
       try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('darc_trash_cache', JSON.stringify(state.trash)); } catch (e) {}
       await refreshView();
       showToast(choose('تمت الاستعادة بنجاح.', 'Restored successfully.'));
-    } catch(e) { showToast(e.message, true); }
+    } catch(e) {
+      showToast(e.message, true);
+    } finally {
+      _inFlightTaskActions.delete(lockKey);
+      target.disabled = false;
+    }
     return;
   }
   if (action === 'filter-trash') {
@@ -1867,9 +1927,14 @@ export async function handleClick(event) {
     }
     const type = target.dataset.type;
     const id = target.dataset.id;
+    if (!type || !id) return;
+    const lockKey = `purge_${type}_${id}`;
+    if (_inFlightTaskActions.has(lockKey)) return;
     if (!window.confirm(choose('هل أنت متأكد من الحذف النهائي لهذا العنصر؟ لا يمكن التراجع عن هذا الإجراء.', 'Are you sure you want to permanently delete this item? This action cannot be undone.'))) return;
+    _inFlightTaskActions.add(lockKey);
+    target.disabled = true;
     try {
-      await api(`/api/trash/${type}/${id}`, { method: 'DELETE' });
+      await api(`/api/trash/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { method: 'DELETE' });
       const data = await api('/api/trash');
       state.trash = Array.isArray(data) ? data : (data.trash || [
         ...(data.projects || []).map(p => ({...p, type:'project'})),
@@ -1879,7 +1944,12 @@ export async function handleClick(event) {
       try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('darc_trash_cache', JSON.stringify(state.trash)); } catch (e) {}
       renderView();
       showToast(choose('تم حذف العنصر نهائياً بنجاح.', 'Item permanently deleted.'));
-    } catch(e) { showToast(e.message, true); }
+    } catch(e) {
+      showToast(e.message, true);
+    } finally {
+      _inFlightTaskActions.delete(lockKey);
+      target.disabled = false;
+    }
     return;
   }
   if (action === 'empty-trash') {
@@ -2199,14 +2269,80 @@ export function handleInput(event) {
 
   if (search === 'documents') {
     const items = document.querySelectorAll('.doc-row, .documents-table tbody tr, .doc-blueprint-card');
+    if (!items.length) {
+      // Previously empty state (0 cards/rows rendered): fall through to debounced renderView preserving focus
+      const cursor = event.target.selectionStart;
+      clearTimeout(_searchDebounceTimer);
+      _searchDebounceTimer = setTimeout(() => {
+        renderView();
+        const next = document.querySelector('[data-search="documents"], [data-action="search-documents"]');
+        if (next) {
+          next.focus({ preventScroll: true });
+          try { next.setSelectionRange(cursor, cursor); } catch (_) {}
+        }
+      }, 200);
+      return;
+    }
+    const qNorm = normalizeArabic(query);
+    const docMap = new Map((state.data?.documents || []).map(d => [d.id, d]));
+    const projMap = new Map((state.data?.projects || []).map(p => [p.id, p]));
+    const projFilter = state.docProjectFilter || 'all';
+    const statusFilter = state.docStatusFilter || 'all';
+    let visibleCount = 0;
+    let approvedCount = 0;
+    let reviewCount = 0;
+
     items.forEach(item => {
-      if (!query) {
-        item.style.display = '';
-        return;
+      const docId = item.dataset.docId || item.querySelector('[data-doc-id]')?.dataset?.docId;
+      const doc = docId ? docMap.get(docId) : null;
+      let match = !qNorm || normalizeArabic(item.textContent || '').includes(qNorm);
+      if (doc && match) {
+        if (projFilter !== 'all' && doc.projectId !== projFilter) match = false;
+        if (statusFilter !== 'all' && (doc.status || 'draft') !== statusFilter) match = false;
+        if (match && qNorm) {
+          const proj = projMap.get(doc.projectId);
+          const hay = normalizeArabic(
+            `${doc.originalName || doc.name || ''} ${proj?.code || ''} ${proj?.nameAr || ''} ${proj?.nameEn || ''} ${item.textContent || ''}`
+          );
+          match = hay.includes(qNorm);
+        }
       }
-      const text = item.textContent.toLowerCase();
-      item.style.display = text.includes(query) ? '' : 'none';
+      item.style.display = match ? '' : 'none';
+      if (match) {
+        visibleCount++;
+        const st = doc?.status || 'draft';
+        if (st === 'approved') approvedCount++;
+        else if (st === 'review') reviewCount++;
+      }
     });
+
+    const statsNums = document.querySelectorAll('.documents-stats-strip strong');
+    if (statsNums.length >= 2) {
+      statsNums[0].textContent = String(approvedCount);
+      statsNums[1].textContent = String(reviewCount);
+    }
+    const headerCount = document.querySelector('.page-actions .badge-pulse span');
+    if (headerCount) {
+      headerCount.textContent = `${visibleCount} ${choose('مخرج', 'files')}`;
+    }
+
+    const host = document.querySelector('.documents-grid, .documents-table');
+    if (host) {
+      let emptyBanner = document.getElementById('documents-search-empty');
+      if (visibleCount === 0) {
+        if (!emptyBanner) {
+          emptyBanner = document.createElement('div');
+          emptyBanner.id = 'documents-search-empty';
+          emptyBanner.className = 'empty';
+          emptyBanner.style.cssText = 'grid-column:1/-1;padding:32px 16px;text-align:center;';
+          emptyBanner.innerHTML = `${icon('document', 20)}<span>${choose('لا توجد ملفات مطابقة للبحث الحالي.', 'No documents match your current search.')}</span>`;
+          host.appendChild(emptyBanner);
+        }
+        emptyBanner.style.display = '';
+      } else if (emptyBanner) {
+        emptyBanner.style.display = 'none';
+      }
+    }
     return;
   }
 
@@ -2261,21 +2397,35 @@ export async function handleChange(event) {
     renderView();
     return;
   }
-  if (event.target.dataset.action === 'change-doc-status') {
-    const docId = event.target.dataset.docId;
-    const newStatus = event.target.value;
+  if (event.target.dataset.action === 'change-doc-status' || event.target.classList.contains('doc-status-select')) {
+    const selectEl = event.target;
+    const docId = selectEl.dataset.docId;
+    const newStatus = selectEl.value;
+    if (!docId) return;
     const doc = state.data?.documents?.find(d => d.id === docId);
-    if (!doc) return;
+    const lockKey = `doc_status_${docId}`;
+    if (_inFlightTaskActions.has(lockKey)) return;
+    const prevStatus = doc?.status || 'draft';
+    _inFlightTaskActions.add(lockKey);
+    selectEl.disabled = true;
     try {
-      await api(`/api/documents/${docId}`, {
+      const res = await api(`/api/documents/${encodeURIComponent(docId)}`, {
         method: 'PATCH',
         body: JSON.stringify({ status: newStatus })
       });
-      doc.status = newStatus;
-      showToast(choose('تم تحديث حالة المخطط بنجاح', 'Drawing status updated'));
+      if (doc) {
+        doc.status = res?.document?.status || newStatus;
+      }
+      if (res?.queued) saveOfflineBootstrap(state.data);
       await refreshView(true);
+      showToast(choose('تم تحديث حالة المخطط بنجاح', 'Drawing status updated'));
     } catch (err) {
+      selectEl.value = prevStatus;
+      if (doc) doc.status = prevStatus;
       showToast(err.message, true);
+    } finally {
+      _inFlightTaskActions.delete(lockKey);
+      selectEl.disabled = false;
     }
     return;
   }
@@ -2417,21 +2567,13 @@ export async function handleChange(event) {
   
   if (event.target.id === 'task-upload-input') {
     const files = event.target.files;
-    if (!files.length) return;
+    if (!files || !files.length) return;
     const taskId = event.target.dataset.taskId;
-    uploadTaskFiles(files, taskId);
-    return;
-  }
-
-  if (event.target.classList.contains('doc-status-select')) {
-    const docId = event.target.dataset.docId;
-    const newStatus = event.target.value;
-    api(`/api/documents/${docId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: newStatus })
-    }).then(() => {
-      refreshView(true).then(() => showToast(choose('تم تحديث حالة المخطط.', 'Document status updated.')));
-    }).catch(err => showToast(err.message, true));
+    try {
+      await uploadTaskFiles(files, taskId);
+    } finally {
+      event.target.value = '';
+    }
     return;
   }
 
@@ -2608,7 +2750,8 @@ function uploadChunkXHR({ url, chunk, contentRange, headers = {}, onProgress }) 
 }
 
 // Helper to query Google Drive for the current received range on resume
-async function queryGDriveStatus(sessionUrl, fileSize) {
+async function queryGDriveStatus(sessionUrl, fileSize, isProxy = false) {
+  if (isProxy) return null;
   try {
     const res = await uploadChunkXHR({
       url: sessionUrl,
@@ -2844,25 +2987,37 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
     showToast(choose('ليس لديك صلاحية لرفع أو إرفاق ملفات في هذه المهمة.', 'You do not have permission to attach files to this task.'), true);
     return;
   }
+  if (!task && !isAdmin() && !can('upload_documents') && !can('edit_tasks')) {
+    showToast(choose('ليس لديك صلاحية لرفع المخططات والملفات.', 'You do not have permission to upload documents.'), true);
+    return;
+  }
   const targetProjectId = projectId || task?.projectId;
   const project = targetProjectId ? state.data?.projects?.find(p => p.id === targetProjectId) : null;
-  const existingDocs = state.data?.documents ? state.data.documents.filter(d => (!d.deletedAt) && (taskId ? d.taskId === taskId : d.projectId === targetProjectId)) : [];
+  const existingDocs = state.data?.documents ? state.data.documents.filter(d => (!d.deletedAt && !d.deleted_at) && (taskId ? (d.taskId || d.task_id) === taskId : d.projectId === targetProjectId)) : [];
 
-  const projName = project ? choose(project.nameAr, project.nameEn || project.nameAr) : 'Project';
-  const taskName = task ? choose(task.titleAr, task.titleEn || task.titleAr) : (discipline || 'General');
+  const projName = project ? (project.nameEn || project.nameAr || 'Project') : 'Project';
+  const taskName = task ? (task.titleEn || task.titleAr || 'General') : (discipline || 'General');
+  const displayProjName = project ? choose(project.nameAr, project.nameEn || project.nameAr) : 'Project';
+  const displayTaskName = task ? choose(task.titleAr, task.titleEn || task.titleAr) : (discipline || 'General');
 
   const nextVersions = {};
-  const getNextVersion = (ext) => {
-    if (nextVersions[ext]) return nextVersions[ext];
+  const getNextVersion = (safeBase, ext) => {
+    const key = `${(safeBase || '').toLowerCase()}|${(ext || '').toLowerCase()}`;
+    if (nextVersions[key] !== undefined) {
+      nextVersions[key] += 1;
+      return nextVersions[key];
+    }
     let maxV = 0;
+    const baseNeedle = (safeBase || '').toLowerCase();
     existingDocs.forEach(d => {
-      if (d.originalName && d.originalName.toLowerCase().endsWith(ext)) {
-        const match = d.originalName.match(/_v(\d+)\./);
-        if (match && parseInt(match[1]) > maxV) maxV = parseInt(match[1]);
+      const orig = (d.originalName || '').toLowerCase();
+      if (orig.endsWith(ext) && (!baseNeedle || orig.includes(baseNeedle))) {
+        const match = orig.match(/_v(\d+)\./);
+        if (match && parseInt(match[1], 10) > maxV) maxV = parseInt(match[1], 10);
       }
     });
-    nextVersions[ext] = maxV + 1;
-    return maxV + 1;
+    nextVersions[key] = maxV + 1;
+    return nextVersions[key];
   };
 
   const isSameTaskModalOpen = () => {
@@ -2883,13 +3038,13 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
 
   // Initialize Persistent Floating Upload Widget on document.body
   getOrCreateFloatingUploadWidget({
-    projectName: projName,
-    taskName: taskName,
+    projectName: displayProjName,
+    taskName: displayTaskName,
     totalFiles: files.length,
     jobId: uploadJobId
   });
 
-  // Screen WakeLock & Tab Close Protection for massive 10GB+ engineering files
+  // Screen WakeLock & Tab Close Protection for large engineering files
   let wakeLock = null;
   const preventTabClose = (e) => {
     e.preventDefault();
@@ -2904,21 +3059,27 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
     }
   }
 
+  const isDemo = Boolean(
+    state.data?.isDemo ||
+    state.data?.user?.id === 'usr_demo' ||
+    (typeof localStorage !== 'undefined' && localStorage.getItem('darc_user_id') === 'usr_demo')
+  );
+  const maxFileBytes = isDemo ? (10 * 1024 * 1024) : (10 * 1024 * 1024 * 1024);
+
   try {
+    let uploadedCount = 0;
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       if (!file.size || file.size === 0) {
         showToast(choose(`الملف "${file.name}" فارغ لا يحتوي على بيانات.`, `File "${file.name}" is empty.`), true);
         continue;
       }
-      // Enterprise Limit: Supports massive engineering point-clouds, BIM models, and CAD sets up to 100GB
-      if (file.size > 100 * 1024 * 1024 * 1024) {
-        showToast(choose(`حجم الملف "${file.name}" يتجاوز الحد الأقصى المسموح (100GB).`, `File "${file.name}" exceeds 100GB limit.`), true);
+      if (file.size > maxFileBytes) {
+        const limitLabel = isDemo ? '10MB' : '10GB';
+        showToast(choose(`حجم الملف "${file.name}" يتجاوز الحد الأقصى المسموح (${limitLabel}).`, `File "${file.name}" exceeds ${limitLabel} limit.`), true);
         continue;
       }
-      const rawExt = file.name.split('.').pop()?.toLowerCase() || '';
-      const dangerousExts = ['exe', 'bat', 'cmd', 'sh', 'bash', 'ps1', 'vbs', 'js', 'mjs', 'cjs', 'py', 'php', 'phtml', 'html', 'htm', 'jar', 'msi', 'dll', 'com', 'scr', 'hta', 'svg', 'apk'];
-      if (dangerousExts.includes(rawExt) || file.type === 'image/svg+xml') {
+      if (isDangerousClientFile(file)) {
         showToast(choose(`صيغة الملف "${file.name}" غير مسموح بها لأسباب أمنية.`, `File type for "${file.name}" is not permitted for security reasons.`), true);
         continue;
       }
@@ -2931,16 +3092,9 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
       const safeTask = sanitizePart(taskName) || 'General';
       const safeBase = sanitizePart(baseName) || 'Drawing';
 
-      const v = getNextVersion(ext);
+      const v = getNextVersion(safeBase, ext);
       const compiledName = `${safeProj}_${safeTask}_${safeBase}_v${v}${ext}`;
 
-      // Enterprise Zero-Latency Memory Blob Cache: Managed via bounded LRU to eliminate memory leaks
-      if (typeof window !== 'undefined' && window.__docBlobCache) {
-        try {
-          const localBlobUrl = URL.createObjectURL(file);
-          window.__docBlobCache.set(compiledName, localBlobUrl, file.size);
-        } catch (e) {}
-      }
       const fileSizeMB = file.size >= 1024 * 1024 * 1024
         ? `${(file.size / (1024 * 1024 * 1024)).toFixed(2)} GB`
         : `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
@@ -2969,14 +3123,40 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
           size: file.size
         })
       });
-      const sessionUrl = sessionData.sessionUrl;
+      const sessionUrl = sessionData?.sessionUrl;
+      if (!sessionUrl) {
+        throw new Error(choose('تعذر إنشاء جلسة رفع على الخادم.', 'Failed to create upload session.'));
+      }
 
-      // 2. Dynamic Chunk Sizing for optimal throughput:
-      // <= 10MB: Single chunk
-      // <= 100MB: 8MB
-      // <= 500MB: 16MB
-      // <= 2GB: 32MB
-      // > 2GB (10GB - 100GB): 64MB (256 * 256KB) for ultra-fast streaming
+      // Demo sandbox fast-path: register directly via /api/documents/finalize without external Drive XHR
+      if (sessionData.isDemo || isDemo) {
+        const finDemo = await api('/api/documents/finalize', {
+          method: 'POST',
+          body: JSON.stringify({
+            driveFileId: `demo_${Date.now()}_${i}`,
+            projectId: targetProjectId,
+            taskId,
+            compiledName,
+            mimeType: file.type || 'application/octet-stream',
+            size: file.size,
+            status
+          })
+        });
+        const demoDoc = finDemo?.document;
+        if (!demoDoc || !demoDoc.id) {
+          throw new Error(choose('فشل حفظ المستند في بيئة العرض.', 'Failed to register demo document.'));
+        }
+        uploadedCount++;
+        if (typeof window !== 'undefined' && window.__docBlobCache) {
+          try {
+            const localBlobUrl = URL.createObjectURL(file);
+            window.__docBlobCache.set(demoDoc.id, localBlobUrl, file.size);
+          } catch (e) {}
+        }
+        continue;
+      }
+
+      // 2. Dynamic Chunk Sizing (<= 32MB to stay within Worker MAX_CHUNK_BYTES limit)
       let CHUNK_SIZE = 8 * 1024 * 1024;
       if (file.size <= 10 * 1024 * 1024) {
         CHUNK_SIZE = file.size;
@@ -2984,10 +3164,8 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
         CHUNK_SIZE = 8 * 1024 * 1024;
       } else if (file.size <= 500 * 1024 * 1024) {
         CHUNK_SIZE = 16 * 1024 * 1024;
-      } else if (file.size <= 2 * 1024 * 1024 * 1024) {
-        CHUNK_SIZE = 32 * 1024 * 1024;
       } else {
-        CHUNK_SIZE = 64 * 1024 * 1024; // 64MB chunks for massive files
+        CHUNK_SIZE = 32 * 1024 * 1024;
       }
 
       const fileStartTime = Date.now();
@@ -3050,6 +3228,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
       // 3. Stream Chunks to Google Drive (Direct Resumable Upload with Range Header Handling)
       let offset = 0;
       let driveFileId = null;
+      let uploadedDoc = null;
       let fallbackToProxy = false;
 
       while (offset < file.size) {
@@ -3108,7 +3287,8 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
               chunkSuccess = true;
             } else if (res.ok) {
               const driveData = typeof res.json === 'function' ? await Promise.resolve(res.json()) : {};
-              driveFileId = driveData.id || driveData.document?.id;
+              driveFileId = driveData.id || driveData.document?.id || null;
+              if (driveData.document?.id) uploadedDoc = driveData.document;
               uploadedSoFar = file.size;
               updateProgressUI(0);
               offset = file.size;
@@ -3130,14 +3310,16 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
 
             await new Promise(r => setTimeout(r, 1000 * Math.pow(2, chunkRetries - 1)));
 
-            // Query Google Drive status to resume from exact received byte
-            const statusCheck = await queryGDriveStatus(sessionUrl, file.size);
+            // Query Google Drive status to resume from exact received byte (only on direct Drive mode)
+            const statusCheck = await queryGDriveStatus(sessionUrl, file.size, fallbackToProxy);
             if (typeof statusCheck === 'number' && statusCheck > offset) {
               offset = statusCheck;
               uploadedSoFar = offset;
               break;
             } else if (statusCheck && statusCheck.completed) {
-              driveFileId = statusCheck.data?.id;
+              driveFileId = statusCheck.data?.id || statusCheck.data?.document?.id || null;
+              if (statusCheck.data?.document?.id) uploadedDoc = statusCheck.data.document;
+              uploadedSoFar = file.size;
               offset = file.size;
               chunkSuccess = true;
               break;
@@ -3146,9 +3328,9 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
         }
       }
 
-      // 4. Finalize in Supabase
-      if (driveFileId && !driveFileId.startsWith('doc_')) {
-        await api('/api/documents/finalize', {
+      // 4. Finalize in Supabase (required unless PUT /chunk already persisted doc_*)
+      if (driveFileId && !String(driveFileId).startsWith('doc_')) {
+        const finRes = await api('/api/documents/finalize', {
           method: 'POST',
           body: JSON.stringify({
             driveFileId,
@@ -3160,7 +3342,30 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
             status
           })
         });
+        if (finRes?.document?.id) {
+          uploadedDoc = finRes.document;
+        }
       }
+
+      if (!uploadedDoc || !uploadedDoc.id) {
+        throw new Error(choose('تعذر تأكيد حفظ المستند على الخادم.', 'Could not verify saved document record on server.'));
+      }
+      uploadedCount++;
+      if (typeof window !== 'undefined' && window.__docBlobCache) {
+        try {
+          const localBlobUrl = URL.createObjectURL(file);
+          window.__docBlobCache.set(uploadedDoc.id, localBlobUrl, file.size);
+        } catch (e) {}
+      }
+    }
+
+    if (uploadedCount === 0) {
+      updateFloatingUploadWidget({
+        jobId: uploadJobId,
+        isError: true,
+        statusNote: choose('لم يتم رفع أي ملف.', 'No valid files were uploaded.')
+      });
+      return;
     }
 
     await refreshView(true);
@@ -3222,45 +3427,29 @@ if (typeof window !== 'undefined' && !window._taskDropzoneListenersSet) {
 
   // Window-level shield: Prevent accidental browser navigation when a file is dropped outside dropzones
   window.addEventListener('dragover', (e) => {
-    if (!e.target.closest('#task-dropzone, #drawing-dropzone')) {
+    const el = (e.target instanceof Element) ? e.target : e.target?.parentElement;
+    if (!el || !el.closest('#task-dropzone, #drawing-dropzone')) {
       e.preventDefault();
     }
   });
   window.addEventListener('drop', (e) => {
-    if (!e.target.closest('#task-dropzone, #drawing-dropzone, .task-card')) {
+    const el = (e.target instanceof Element) ? e.target : e.target?.parentElement;
+    if (!el || !el.closest('#task-dropzone, #drawing-dropzone, .task-card')) {
       e.preventDefault();
     }
   });
 
-  const DANGEROUS_CLIENT_EXTS = new Set([
-    'exe', 'bat', 'cmd', 'sh', 'bash', 'ps1', 'vbs', 'js', 'mjs', 'cjs',
-    'py', 'php', 'phtml', 'php3', 'php4', 'php5', 'phps', 'html', 'htm',
-    'xhtml', 'jar', 'msi', 'dll', 'com', 'scr', 'hta', 'svg', 'apk', 'app',
-    'deb', 'rpm', 'vbe', 'wsf', 'wsh', 'jsp', 'asp', 'aspx', 'cgi', 'pl'
-  ]);
-
-  function isDangerousClientFile(file) {
-    if (!file || !file.name) return true;
-    const name = file.name.trim().toLowerCase();
-    const parts = name.split('.');
-    if (parts.length >= 2) {
-      for (const part of parts.slice(1)) {
-        if (DANGEROUS_CLIENT_EXTS.has(part.trim())) return true;
-      }
-    }
-    if (/[\u202A-\u202E\u2066-\u2069]/.test(name)) return true;
-    return false;
-  }
-
   document.addEventListener('dragover', (e) => {
-    const dropzone = e.target.closest('#task-dropzone');
+    const el = (e.target instanceof Element) ? e.target : e.target?.parentElement;
+    if (!el) return;
+    const dropzone = el.closest('#task-dropzone');
     if (dropzone) {
       e.preventDefault();
       dropzone.style.borderColor = 'var(--brand-teal)';
       dropzone.style.background = 'var(--teal-soft)';
       return;
     }
-    const taskCard = e.target.closest('.task-card');
+    const taskCard = el.closest('.task-card');
     if (taskCard && e.dataTransfer?.types?.includes('Files')) {
       const taskId = taskCard.dataset.taskId;
       const task = taskId ? (state.data?.tasks || []).find(t => t.id === taskId) : null;
@@ -3270,21 +3459,23 @@ if (typeof window !== 'undefined' && !window._taskDropzoneListenersSet) {
       }
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
-      document.querySelectorAll('.task-card.is-file-drag-over').forEach(el => {
-        if (el !== taskCard) el.classList.remove('is-file-drag-over');
+      document.querySelectorAll('.task-card.is-file-drag-over').forEach(cardEl => {
+        if (cardEl !== taskCard) cardEl.classList.remove('is-file-drag-over');
       });
       taskCard.classList.add('is-file-drag-over');
     }
   });
 
   document.addEventListener('dragleave', (e) => {
-    const dropzone = e.target.closest('#task-dropzone');
+    const el = (e.target instanceof Element) ? e.target : e.target?.parentElement;
+    if (!el) return;
+    const dropzone = el.closest('#task-dropzone');
     if (dropzone) {
       dropzone.style.borderColor = 'var(--border)';
       dropzone.style.background = 'var(--surface-soft)';
       return;
     }
-    const taskCard = e.target.closest('.task-card');
+    const taskCard = el.closest('.task-card');
     if (taskCard) {
       const rel = e.relatedTarget;
       if (!rel || !taskCard.contains(rel)) {
@@ -3294,7 +3485,9 @@ if (typeof window !== 'undefined' && !window._taskDropzoneListenersSet) {
   });
 
   document.addEventListener('drop', (e) => {
-    const dropzone = e.target.closest('#task-dropzone');
+    const el = (e.target instanceof Element) ? e.target : e.target?.parentElement;
+    if (!el) return;
+    const dropzone = el.closest('#task-dropzone');
     if (dropzone) {
       e.preventDefault();
       dropzone.style.borderColor = 'var(--border)';
@@ -3311,7 +3504,7 @@ if (typeof window !== 'undefined' && !window._taskDropzoneListenersSet) {
       }
       return;
     }
-    const taskCard = e.target.closest('.task-card');
+    const taskCard = el.closest('.task-card');
     if (taskCard && e.dataTransfer?.files?.length) {
       e.preventDefault();
       taskCard.classList.remove('is-file-drag-over');
@@ -3321,6 +3514,9 @@ if (typeof window !== 'undefined' && !window._taskDropzoneListenersSet) {
 
       if (!canUserUploadToTask(task)) {
         return showToast(choose('ليس لديك صلاحية لإرفاق ملفات في هذه المهمة أو المشروع.', 'You do not have permission to attach files to this task.'), true);
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return showToast(choose('لا يمكن رفع المخططات والملفات أثناء وضع عدم الاتصال. يرجى الاتصال بالإنترنت أولاً.', 'Cannot upload drawings or files while offline. Please connect to the internet first.'), true);
       }
 
       const rawFiles = Array.from(e.dataTransfer.files);

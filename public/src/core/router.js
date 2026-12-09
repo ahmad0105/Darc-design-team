@@ -524,6 +524,29 @@ export async function loadData(silent = false) {
             }
           }
         }
+        if (!hasEntityChanged) {
+          const oldDocs = state.data.documents || [];
+          const newDocs = payload.documents || [];
+          if (oldDocs.length !== newDocs.length) {
+            hasEntityChanged = true;
+          } else {
+            for (let i = 0; i < newDocs.length; i++) {
+              const nd = newDocs[i], od = oldDocs[i];
+              if (
+                !od ||
+                od.id !== nd.id ||
+                od.status !== nd.status ||
+                od.originalName !== nd.originalName ||
+                (od.supersededBy || od.superseded_by) !== (nd.supersededBy || nd.superseded_by) ||
+                (od.updatedAt || od.updated_at) !== (nd.updatedAt || nd.updated_at) ||
+                (od.deletedAt || od.deleted_at) !== (nd.deletedAt || nd.deleted_at)
+              ) {
+                hasEntityChanged = true;
+                break;
+              }
+            }
+          }
+        }
       }
     }
 

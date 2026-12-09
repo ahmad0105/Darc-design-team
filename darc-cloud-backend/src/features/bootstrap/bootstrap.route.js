@@ -78,8 +78,21 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     const TASK_COLUMNS = 'id, project_id, title_ar, title_en, description_ar, description_en, status, priority, category_ar, category_en, type_ar, type_en, weight, progress, assignee_id, reviewer_id, approver_id, parent_task_id, start_date, due_date, template_id, sort_order, custom_fields, created_at, updated_at';
     const MEMBER_COLUMNS = 'project_id, user_id, role_id';
     const NOTIFICATION_COLUMNS = 'id, user_id, type, title_ar, title_en, message_ar, message_en, body_ar, body_en, content, task_id, project_id, read, read_at, created_at';
-    const DOCUMENT_COLUMNS = 'id, project_id, task_id, uploader_id, original_name, disk_filename, mime_type, size, status, superseded_by, created_at, updated_at, deleted_at';
+    const DOCUMENT_COLUMNS = 'id, project_id, task_id, uploader_id, original_name, disk_filename, drive_file_id, mime_type, size, status, superseded_by, created_at, updated_at, deleted_at';
+    const LEGACY_DOCUMENT_COLUMNS = 'id, project_id, task_id, uploader_id, original_name, disk_filename, mime_type, size, status, superseded_by, created_at, updated_at, deleted_at';
     const COMMENT_COLUMNS = 'id, task_id, user_id, content, created_at, updated_at, deleted_at';
+
+    const queryDocumentsWithDriveFallback = async (applyFilter) => {
+      const res = await applyFilter(supabase.from('documents').select(DOCUMENT_COLUMNS).is('deleted_at', null));
+      if (res?.error && (
+        res.error.code === '42703' ||
+        res.error.code === 'PGRST204' ||
+        String(res.error.message || '').includes('drive_file_id')
+      )) {
+        return await applyFilter(supabase.from('documents').select(LEGACY_DOCUMENT_COLUMNS).is('deleted_at', null));
+      }
+      return res;
+    };
 
     // Single-batch parallel execution (eliminates sequential round-trips & lean projections)
     if (isGlobalAdmin) {
@@ -90,7 +103,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
         getCachedCompany(supabase),
         supabase.from('active_projects').select(PROJECT_COLUMNS),
         supabase.from('active_tasks').select(TASK_COLUMNS),
-        supabase.from('documents').select(DOCUMENT_COLUMNS).is('deleted_at', null),
+        queryDocumentsWithDriveFallback((q) => q),
         supabase.from('project_members').select(MEMBER_COLUMNS),
         supabase.from('comments').select(COMMENT_COLUMNS).is('deleted_at', null).order('created_at', { ascending: false }).limit(35),
         supabase.from('audit_logs').select('id, user_id, action, entity_type, entity_id, details, created_at').order('created_at', { ascending: false }).limit(35),
@@ -150,11 +163,18 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
       const visibleIds = userProjects.map(p => p.id);
 
       if (visibleIds.length > 0) {
-        [tasksRes, docsRes, membersRes] = await Promise.all([
+        let standaloneDocsRes;
+        [tasksRes, docsRes, standaloneDocsRes, membersRes] = await Promise.all([
           supabase.from('active_tasks').select(TASK_COLUMNS).in('project_id', visibleIds),
-          supabase.from('documents').select(DOCUMENT_COLUMNS).in('project_id', visibleIds).is('deleted_at', null),
+          queryDocumentsWithDriveFallback((q) => q.in('project_id', visibleIds)),
+          queryDocumentsWithDriveFallback((q) => q.is('project_id', null).eq('uploader_id', userId)),
           supabase.from('project_members').select(MEMBER_COLUMNS).in('project_id', visibleIds)
         ]);
+        const mergedDocsMap = new Map();
+        for (const d of (docsRes?.data || [])) mergedDocsMap.set(d.id, d);
+        for (const d of (standaloneDocsRes?.data || [])) mergedDocsMap.set(d.id, d);
+        docsRes = { data: Array.from(mergedDocsMap.values()) };
+
         const visibleTaskIds = (tasksRes?.data || []).map(t => t.id);
         if (visibleTaskIds.length > 0) {
           commentsRes = await supabase.from('comments').select(COMMENT_COLUMNS).in('task_id', visibleTaskIds).is('deleted_at', null).order('created_at', { ascending: false }).limit(35);
@@ -162,7 +182,8 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
           commentsRes = { data: [] };
         }
       } else {
-        tasksRes = { data: [] }; docsRes = { data: [] }; membersRes = { data: [] }; commentsRes = { data: [] };
+        const standaloneDocsRes = await queryDocumentsWithDriveFallback((q) => q.is('project_id', null).eq('uploader_id', userId));
+        tasksRes = { data: [] }; docsRes = { data: standaloneDocsRes?.data || [] }; membersRes = { data: [] }; commentsRes = { data: [] };
       }
     }
 
@@ -352,6 +373,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     const activeDocuments = documents.filter(d => {
       if (d.deleted_at) return false;
       if (d.project_id && !activeProjectIdSet.has(d.project_id)) return false;
+      if (!d.project_id && !isGlobalAdmin && d.uploader_id !== userId) return false;
       if (d.task_id && !activeTaskIdSet.has(d.task_id)) return false;
       // Strict Sandbox Guard: Real production accounts must NEVER see demo documents or demo projects
       if (d.id && String(d.id).startsWith('doc_demo_')) return false;

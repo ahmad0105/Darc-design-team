@@ -12,11 +12,79 @@ app.use('*', async (c, next) => {
   await next();
 });
 
-// Helper: Extract Google Drive file ID from URL
-function extractDriveFileId(url) {
-  if (!url || typeof url !== 'string' || !url.includes('drive.google.com')) return null;
-  const match = url.match(/\/d\/([a-zA-Z0-9_-]+)/) || url.match(/id=([a-zA-Z0-9_-]+)/);
-  return match ? match[1] : null;
+// Helper: Extract Google Drive file ID from a document row or Google URL
+function extractDriveFileId(docOrUrl) {
+  const directId = docOrUrl && typeof docOrUrl === 'object' ? (docOrUrl.drive_file_id || docOrUrl.driveFileId) : null;
+  if (typeof directId === 'string' && /^[a-zA-Z0-9_-]{10,128}$/.test(directId.trim())) {
+    return directId.trim();
+  }
+  const rawUrl = typeof docOrUrl === 'string' ? docOrUrl : docOrUrl?.disk_filename;
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const u = new URL(rawUrl.trim());
+    const host = u.hostname.toLowerCase();
+    const isGoogleHost = host === 'drive.google.com' ||
+      host === 'docs.google.com' ||
+      host === 'drive.usercontent.google.com' ||
+      host === 'googleusercontent.com' ||
+      host.endsWith('.googleusercontent.com');
+    if (!isGoogleHost) return null;
+
+    const pathMatch = u.pathname.match(/\/(?:file\/d|document\/d|spreadsheets\/d|presentation\/d|d)\/([a-zA-Z0-9_-]{10,128})/);
+    if (pathMatch && pathMatch[1]) return pathMatch[1];
+
+    const queryId = u.searchParams.get('id');
+    if (queryId && /^[a-zA-Z0-9_-]{10,128}$/.test(queryId)) return queryId;
+  } catch (_) {}
+  return null;
+}
+
+async function fetchDocsWithDriveMeta(supabase, buildFilter) {
+  const res = await buildFilter(supabase.from('documents').select('id, disk_filename, drive_file_id'));
+  if (!res.error) return res.data || [];
+  const fallback = await buildFilter(supabase.from('documents').select('id, disk_filename'));
+  if (fallback.error) throw fallback.error;
+  return fallback.data || [];
+}
+
+async function deleteDriveFilesSafely(supabase, env, docs = []) {
+  if (!Array.isArray(docs) || docs.length === 0) {
+    return { deletedCount: 0, failedCount: 0, errors: [] };
+  }
+  const deletableDocIds = [];
+  const errors = [];
+  const CONCURRENCY = 5;
+
+  for (let i = 0; i < docs.length; i += CONCURRENCY) {
+    const batch = docs.slice(i, i + CONCURRENCY);
+    const settled = await Promise.allSettled(batch.map(async (d) => {
+      const fileId = extractDriveFileId(d);
+      if (!fileId || !env) return d.id;
+      const result = await deleteFromGoogleDrive(env, fileId);
+      if (result && result.ok === false) {
+        throw new Error(result.error || `Failed deleting Drive file ${fileId}`);
+      }
+      return d.id;
+    }));
+    for (const item of settled) {
+      if (item.status === 'fulfilled') {
+        deletableDocIds.push(item.value);
+      } else {
+        const msg = item.reason?.message || 'Google Drive delete failed';
+        console.warn('[Drive Delete Error]', msg);
+        errors.push(msg);
+      }
+    }
+  }
+
+  if (deletableDocIds.length > 0) {
+    // Clear superseded_by FK references before deleting documents so self-referencing FK never blocks purge
+    await supabase.from('documents').update({ superseded_by: null }).in('superseded_by', deletableDocIds);
+    const { error: delErr } = await supabase.from('documents').delete().in('id', deletableDocIds);
+    if (delErr) throw delErr;
+  }
+
+  return { deletedCount: deletableDocIds.length, failedCount: errors.length, errors };
 }
 
 // GET /api/trash — returns soft-deleted projects, tasks, and documents filtered by project membership / role
@@ -230,36 +298,25 @@ app.delete('/empty', async (c) => {
 
   try {
     // 1. Purge all soft-deleted documents (and remove from Google Drive)
-    const { data: delDocs } = await supabase.from('documents').select('id, disk_filename').not('deleted_at', 'is', null);
-    if (delDocs && delDocs.length > 0) {
-      for (const d of delDocs) {
-        const fileId = extractDriveFileId(d.disk_filename);
-        if (fileId) {
-          await deleteFromGoogleDrive(c.env, fileId).catch(e => console.warn('[Drive Delete]', e.message));
-        }
-      }
-      const docIds = delDocs.map(d => d.id);
-      await supabase.from('documents').delete().in('id', docIds);
-    }
+    const delDocs = await fetchDocsWithDriveMeta(supabase, q => q.not('deleted_at', 'is', null));
+    const docPurgeRes = await deleteDriveFilesSafely(supabase, c.env, delDocs);
 
-    // 2. Purge all soft-deleted tasks
+    // 2. Purge all soft-deleted tasks (only delete tasks whose attached docs cleaned up cleanly)
     const { data: delTasks } = await supabase.from('tasks').select('id').not('deleted_at', 'is', null);
     const taskIds = (delTasks || []).map(t => t.id);
 
     if (taskIds.length > 0) {
-      const { data: orphanTaskDocs } = await supabase.from('documents').select('id, disk_filename').in('task_id', taskIds);
-      for (const d of (orphanTaskDocs || [])) {
-        const fileId = extractDriveFileId(d.disk_filename);
-        if (fileId) await deleteFromGoogleDrive(c.env, fileId).catch(e => console.warn('[Drive Delete]', e.message));
+      const orphanTaskDocs = await fetchDocsWithDriveMeta(supabase, q => q.in('task_id', taskIds));
+      const tDocPurge = await deleteDriveFilesSafely(supabase, c.env, orphanTaskDocs);
+      if (tDocPurge.failedCount === 0) {
+        await Promise.all([
+          supabase.from('comments').delete().in('task_id', taskIds),
+          supabase.from('task_history').delete().in('task_id', taskIds),
+          supabase.from('reminders').delete().in('task_id', taskIds),
+          supabase.from('notifications').delete().in('task_id', taskIds)
+        ]);
+        await supabase.from('tasks').delete().in('id', taskIds);
       }
-      await Promise.all([
-        supabase.from('documents').delete().in('task_id', taskIds),
-        supabase.from('comments').delete().in('task_id', taskIds),
-        supabase.from('task_history').delete().in('task_id', taskIds),
-        supabase.from('reminders').delete().in('task_id', taskIds),
-        supabase.from('notifications').delete().in('task_id', taskIds)
-      ]);
-      await supabase.from('tasks').delete().in('id', taskIds);
     }
 
     // 3. Purge all soft-deleted projects
@@ -267,31 +324,36 @@ app.delete('/empty', async (c) => {
     const projectIds = (delProjects || []).map(p => p.id);
 
     if (projectIds.length > 0) {
-      const { data: remainingTasks } = await supabase.from('tasks').select('id').in('project_id', projectIds);
-      const remainingTaskIds = (remainingTasks || []).map(t => t.id);
-      if (remainingTaskIds.length > 0) {
-        await Promise.all([
-          supabase.from('comments').delete().in('task_id', remainingTaskIds),
-          supabase.from('task_history').delete().in('task_id', remainingTaskIds),
-          supabase.from('reminders').delete().in('task_id', remainingTaskIds),
-          supabase.from('notifications').delete().in('task_id', remainingTaskIds)
-        ]);
-        await supabase.from('tasks').delete().in('id', remainingTaskIds);
+      const remainingProjDocs = await fetchDocsWithDriveMeta(supabase, q => q.in('project_id', projectIds));
+      const pDocPurge = await deleteDriveFilesSafely(supabase, c.env, remainingProjDocs);
+      if (pDocPurge.failedCount === 0) {
+        const { data: remainingTasks } = await supabase.from('tasks').select('id').in('project_id', projectIds);
+        const remainingTaskIds = (remainingTasks || []).map(t => t.id);
+        if (remainingTaskIds.length > 0) {
+          await Promise.all([
+            supabase.from('comments').delete().in('task_id', remainingTaskIds),
+            supabase.from('task_history').delete().in('task_id', remainingTaskIds),
+            supabase.from('reminders').delete().in('task_id', remainingTaskIds),
+            supabase.from('notifications').delete().in('task_id', remainingTaskIds)
+          ]);
+          await supabase.from('tasks').delete().in('id', remainingTaskIds);
+        }
+        await supabase.from('projects').delete().in('id', projectIds);
       }
-      const { data: remainingProjDocs } = await supabase.from('documents').select('id, disk_filename').in('project_id', projectIds);
-      for (const d of (remainingProjDocs || [])) {
-        const fileId = extractDriveFileId(d.disk_filename);
-        if (fileId) await deleteFromGoogleDrive(c.env, fileId).catch(e => console.warn('[Drive Delete]', e.message));
-      }
-      await supabase.from('documents').delete().in('project_id', projectIds);
-      await supabase.from('projects').delete().in('id', projectIds);
     }
 
     invalidateBootstrapCache();
 
+    if (docPurgeRes.failedCount > 0) {
+      return c.json({
+        error: 'فشل حذف بعض الملفات من Google Drive، تم الإبقاء على سجلاتها في سلة المهملات.',
+        deletedDocsCount: docPurgeRes.deletedCount
+      }, 502);
+    }
+
     return c.json({
       ok: true,
-      deletedDocsCount: delDocs?.length || 0,
+      deletedDocsCount: docPurgeRes.deletedCount,
       deletedTasksCount: taskIds.length,
       deletedProjectsCount: projectIds.length,
       message: 'تم إفراغ سلة المهملات بالكامل بنجاح.'
@@ -360,14 +422,11 @@ app.delete('/:type/:id', async (c) => {
         }
       }
 
-      // Hard delete from Google Drive
-      const fileId = extractDriveFileId(doc.disk_filename);
-      if (fileId) {
-        await deleteFromGoogleDrive(c.env, fileId).catch(e => console.warn('[Drive Delete]', e.message));
+      // Hard delete from Google Drive + clear superseded_by refs safely
+      const docPurgeRes = await deleteDriveFilesSafely(supabase, c.env, [doc]);
+      if (docPurgeRes.failedCount > 0) {
+        return c.json({ error: 'فشل حذف الملف من Google Drive، لم يتم حذف السجل من سلة المهملات.' }, 502);
       }
-
-      const { error } = await supabase.from('documents').delete().eq('id', id);
-      if (error) throw error;
 
     } else if (type === 'task') {
       const { data: task } = await supabase.from('tasks').select('project_id, assignee_id, deleted_at').eq('id', id).maybeSingle();
@@ -389,13 +448,10 @@ app.delete('/:type/:id', async (c) => {
       }
 
       // Also clean up any documents linked to this task
-      const { data: taskDocs } = await supabase.from('documents').select('id, disk_filename').eq('task_id', id);
-      if (taskDocs && taskDocs.length > 0) {
-        for (const d of taskDocs) {
-          const fileId = extractDriveFileId(d.disk_filename);
-          if (fileId) await deleteFromGoogleDrive(c.env, fileId).catch(e => console.warn(e));
-        }
-        await supabase.from('documents').delete().eq('task_id', id);
+      const taskDocs = await fetchDocsWithDriveMeta(supabase, q => q.eq('task_id', id));
+      const tDocPurge = await deleteDriveFilesSafely(supabase, c.env, taskDocs);
+      if (tDocPurge.failedCount > 0) {
+        return c.json({ error: 'فشل حذف مستندات المهمة من Google Drive، تعذر الحذف النهائي.' }, 502);
       }
 
       await Promise.all([
@@ -421,13 +477,10 @@ app.delete('/:type/:id', async (c) => {
       }
 
       // Clean up project documents
-      const { data: projDocs } = await supabase.from('documents').select('id, disk_filename').eq('project_id', id);
-      if (projDocs && projDocs.length > 0) {
-        for (const d of projDocs) {
-          const fileId = extractDriveFileId(d.disk_filename);
-          if (fileId) await deleteFromGoogleDrive(c.env, fileId).catch(e => console.warn(e));
-        }
-        await supabase.from('documents').delete().eq('project_id', id);
+      const projDocs = await fetchDocsWithDriveMeta(supabase, q => q.eq('project_id', id));
+      const pDocPurge = await deleteDriveFilesSafely(supabase, c.env, projDocs);
+      if (pDocPurge.failedCount > 0) {
+        return c.json({ error: 'فشل حذف مستندات المشروع من Google Drive، تعذر الحذف النهائي.' }, 502);
       }
 
       const { data: projectTasks } = await supabase.from('tasks').select('id').eq('project_id', id);
@@ -464,35 +517,30 @@ export async function purgeExpiredTrash(supabase, env, daysThreshold = 30) {
 
   try {
     // 1. Clean up expired documents + any documents attached to expired tasks/projects
-    const [expDocsRes, expTaskIdsRes, expProjIdsRes] = await Promise.all([
-      supabase.from('documents').select('id, disk_filename').not('deleted_at', 'is', null).lt('deleted_at', cutoffDate),
+    const [expDocs, expTaskIdsRes, expProjIdsRes] = await Promise.all([
+      fetchDocsWithDriveMeta(supabase, q => q.not('deleted_at', 'is', null).lt('deleted_at', cutoffDate)),
       supabase.from('tasks').select('id').not('deleted_at', 'is', null).lt('deleted_at', cutoffDate),
       supabase.from('projects').select('id').not('deleted_at', 'is', null).lt('deleted_at', cutoffDate)
     ]);
 
     const docMap = new Map();
-    for (const d of (expDocsRes.data || [])) docMap.set(d.id, d);
+    for (const d of expDocs) docMap.set(d.id, d);
 
     const expTaskIds = (expTaskIdsRes.data || []).map(t => t.id);
     if (expTaskIds.length > 0) {
-      const { data: tDocs } = await supabase.from('documents').select('id, disk_filename').in('task_id', expTaskIds);
-      for (const d of (tDocs || [])) docMap.set(d.id, d);
+      const tDocs = await fetchDocsWithDriveMeta(supabase, q => q.in('task_id', expTaskIds));
+      for (const d of tDocs) docMap.set(d.id, d);
     }
     const expProjIds = (expProjIdsRes.data || []).map(p => p.id);
     if (expProjIds.length > 0) {
-      const { data: pDocs } = await supabase.from('documents').select('id, disk_filename').in('project_id', expProjIds);
-      for (const d of (pDocs || [])) docMap.set(d.id, d);
+      const pDocs = await fetchDocsWithDriveMeta(supabase, q => q.in('project_id', expProjIds));
+      for (const d of pDocs) docMap.set(d.id, d);
     }
 
     const expiredDocs = Array.from(docMap.values());
     if (expiredDocs.length > 0) {
-      for (const d of expiredDocs) {
-        const fileId = extractDriveFileId(d.disk_filename);
-        if (fileId && env) await deleteFromGoogleDrive(env, fileId).catch(e => console.warn(e));
-      }
-      const docIds = expiredDocs.map(d => d.id);
-      await supabase.from('documents').delete().in('id', docIds);
-      deletedDocsCount = docIds.length;
+      const docPurgeRes = await deleteDriveFilesSafely(supabase, env, expiredDocs);
+      deletedDocsCount = docPurgeRes.deletedCount;
     }
 
     // 2. Clean up expired tasks & projects

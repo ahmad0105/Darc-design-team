@@ -3,14 +3,48 @@
 // Built strictly for all devices (Mobile, Tablet, Desktop), Operating Systems (iOS, Android, macOS, Windows, Linux) and Modern Browsers (Safari, Chrome, Edge, Firefox)
 
 import { state } from '../../core/state.js';
-import { choose, esc, icon, statusText, getFileFormatInfo, extractDrawingVersion, detectDocumentDiscipline, getDisciplineInfo } from '../../core/utils.js';
-import { showToast } from '../../shared/ui.js';
-import { api } from '../../core/api.js';
+import { choose, esc, icon, statusText, dateLabel, getFileFormatInfo, extractDrawingVersion, detectDocumentDiscipline, getDisciplineInfo, docBlobManager } from '../../core/utils.js';
+import { showToast, pushModalHistory, closeModal } from '../../shared/ui.js';
+import { api, API_BASE } from '../../core/api.js';
 import { isDemoSession } from '../../core/realtime.js';
 
 // Official Project Google Drive Root Deliverables Folder ID
 export const GDRIVE_ROOT_FOLDER_ID = '1DsElwxs_mdPU16AsL4p5f2wB-a6V2LNH';
 export const GDRIVE_ROOT_FOLDER_URL = `https://drive.google.com/drive/folders/${GDRIVE_ROOT_FOLDER_ID}?usp=sharing`;
+
+function buildApiDocumentUrl(docId, query = '') {
+  const base = (typeof API_BASE === 'string' ? API_BASE : '').replace(/\/+$/, '');
+  return `${base}/api/documents/${encodeURIComponent(docId)}${query}`;
+}
+
+function parseSafeHttpUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function isGoogleDriveOrDocsHost(hostname = '') {
+  const host = String(hostname || '').toLowerCase();
+  return host === 'drive.google.com' ||
+    host.endsWith('.drive.google.com') ||
+    host === 'docs.google.com' ||
+    host === 'drive.usercontent.google.com';
+}
+
+function extractDriveFileIdFromUrl(rawUrl) {
+  const parsed = parseSafeHttpUrl(rawUrl);
+  if (!parsed || !isGoogleDriveOrDocsHost(parsed.hostname)) return null;
+  const match = rawUrl.match(/(?:file\/d\/|id=)([a-zA-Z0-9_-]{20,50})/);
+  if (match && match[1] && !match[1].startsWith('demo_') && match[1] !== GDRIVE_ROOT_FOLDER_ID) {
+    return match[1];
+  }
+  return null;
+}
 
 /**
  * Resolves the genuine Google Drive or Cloud Shareable Link for any document
@@ -36,25 +70,27 @@ export function getDocumentShareableLink(doc) {
     return `https://drive.google.com/file/d/${encodeURIComponent(driveId)}/view?usp=sharing`;
   }
 
-  // 2. Extract Google Drive ID from diskFilename or viewLink
+  // 2. Extract Google Drive ID from diskFilename or viewLink using strict URL host validation
   const targetUrl = doc.diskFilename || doc.disk_filename || doc.viewLink || doc.webViewLink || '';
-  if (targetUrl && targetUrl.includes('drive.google.com')) {
+  const parsedTarget = parseSafeHttpUrl(targetUrl);
+  if (parsedTarget && isGoogleDriveOrDocsHost(parsedTarget.hostname)) {
     if (targetUrl.includes(GDRIVE_ROOT_FOLDER_ID)) {
       return GDRIVE_ROOT_FOLDER_URL;
     }
-    if (targetUrl.includes('/folders/')) {
-      return targetUrl;
+    if (parsedTarget.pathname.includes('/folders/')) {
+      return parsedTarget.toString();
     }
-    const match = targetUrl.match(/(?:file\/d\/|id=)([a-zA-Z0-9_-]{20,50})/);
-    if (match && match[1] && !match[1].startsWith('demo_') && match[1].length >= 25 && match[1] !== GDRIVE_ROOT_FOLDER_ID) {
-      return `https://drive.google.com/file/d/${match[1]}/view?usp=sharing`;
+    const extractedId = extractDriveFileIdFromUrl(targetUrl);
+    if (extractedId && extractedId.length >= 25) {
+      return `https://drive.google.com/file/d/${encodeURIComponent(extractedId)}/view?usp=sharing`;
     }
   }
 
   // 3. Direct HTTP(S) CDN or Cloud Storage URL (non-localhost)
-  if (targetUrl && (targetUrl.startsWith('https://') || targetUrl.startsWith('http://'))) {
-    if (!targetUrl.includes('localhost') && !targetUrl.includes('127.0.0.1') && !targetUrl.includes('demo_sample')) {
-      return targetUrl;
+  if (parsedTarget && !isGoogleDriveOrDocsHost(parsedTarget.hostname)) {
+    const host = parsedTarget.hostname.toLowerCase();
+    if (host !== 'localhost' && host !== '127.0.0.1' && !targetUrl.includes('demo_sample')) {
+      return parsedTarget.toString();
     }
   }
 
@@ -88,11 +124,9 @@ export function getRealAssetUrl(doc) {
   if (doc._blobUrl && typeof doc._blobUrl === 'string' && doc._blobUrl.startsWith('blob:')) {
     return doc._blobUrl;
   }
-  if (typeof window !== 'undefined' && window.__docBlobCache) {
-    const cachedBlobUrl = window.__docBlobCache.get(doc.id) || window.__docBlobCache.get(doc.originalName);
-    if (cachedBlobUrl && typeof cachedBlobUrl === 'string' && cachedBlobUrl.startsWith('blob:')) {
-      return cachedBlobUrl;
-    }
+  const cachedBlobUrl = docBlobManager.get(doc.id) || docBlobManager.get(doc.originalName);
+  if (cachedBlobUrl && typeof cachedBlobUrl === 'string' && cachedBlobUrl.startsWith('blob:')) {
+    return cachedBlobUrl;
   }
 
   // 2. Pre-Bundled Architectural Master Assets (Demo showcase sessions)
@@ -112,22 +146,16 @@ export function getRealAssetUrl(doc) {
     }
   }
 
-  // 3. Direct HTTP(S) Cloud / CDN / Object Storage URL
+  // 3. Direct HTTP(S) Cloud / CDN / Object Storage URL (excluding Drive links so proxy stream handles auth)
   const rawDisk = (doc.diskFilename || doc.disk_filename || doc.url || '').trim();
-  if (rawDisk && (rawDisk.startsWith('https://') || rawDisk.startsWith('http://'))) {
-    try {
-      const parsed = new URL(rawDisk);
-      if (['http:', 'https:'].includes(parsed.protocol)) {
-        if (!parsed.hostname.includes('drive.google.com') && !parsed.hostname.includes('docs.google.com')) {
-          return rawDisk;
-        }
-      }
-    } catch (_) {}
+  const parsedDisk = parseSafeHttpUrl(rawDisk);
+  if (parsedDisk && !isGoogleDriveOrDocsHost(parsedDisk.hostname)) {
+    return parsedDisk.toString();
   }
 
-  // 4. Fallback to direct asset path or API stream
+  // 4. Fallback to authenticated API stream (with API_BASE) or safe asset path
   if (doc.id) {
-    return `/api/documents/${encodeURIComponent(doc.id)}?stream=1`;
+    return buildApiDocumentUrl(doc.id, '?stream=1');
   }
 
   const safeFilename = originalName.replace(/[/\\:*?"<>|\x00-\x1f]/g, '_');
@@ -191,7 +219,7 @@ export async function downloadDocument(docId) {
   let doc = (state.data?.documents || []).find(d => d.id === docId);
   if (!doc) {
     try {
-      const res = await api(`/api/documents/${docId}`);
+      const res = await api(`/api/documents/${encodeURIComponent(docId)}`);
       if (res && res.document) doc = res.document;
     } catch (_) {}
   }
@@ -202,14 +230,51 @@ export async function downloadDocument(docId) {
   }
 
   showToast(choose(`جاري بدء تحميل "${doc.originalName}"...`, `Starting download of "${doc.originalName}"...`));
+  const safeDownloadName = (doc.originalName || 'document').replace(/[/\\:*?"<>|\x00-\x1f]/g, '_');
+  const isDemo = isDemoSession() || (String(doc.id).startsWith('doc_demo') || doc.isDemo || doc.projectId?.startsWith('prj_demo_'));
 
-  // 1. Check if real Google Drive file ID exists (excluding root folder)
-  const targetUrl = doc.diskFilename || doc.disk_filename || '';
-  if (targetUrl && targetUrl.includes('drive.google.com')) {
-    const match = targetUrl.match(/(?:file\/d\/|id=)([a-zA-Z0-9_-]{20,50})/);
-    if (match && match[1] && !match[1].startsWith('demo_') && match[1] !== GDRIVE_ROOT_FOLDER_ID) {
-      const directDownloadUrl = `https://drive.google.com/uc?export=download&id=${match[1]}`;
-      const safeDownloadName = (doc.originalName || 'document').replace(/[/\\:*?"<>|\x00-\x1f]/g, '_');
+  // 1. Authenticated binary retrieval via API stream/download proxy (or direct demo asset)
+  try {
+    let blob = null;
+    const downloadEndpoint = doc.id && !isDemo
+      ? buildApiDocumentUrl(doc.id, '?download=1')
+      : getRealAssetUrl(doc);
+
+    if (downloadEndpoint && !isGoogleDriveOrDocsHost(parseSafeHttpUrl(downloadEndpoint)?.hostname)) {
+      try {
+        const needsCreds = downloadEndpoint.includes('/api/');
+        const res = await fetch(downloadEndpoint, needsCreds ? { credentials: 'include' } : undefined);
+        if (res.ok) {
+          blob = await res.blob();
+        }
+      } catch (e) {
+        console.warn('[DocViewer] Real asset fetch error:', e);
+      }
+    }
+
+    if (blob) {
+      const blobUrl = URL.createObjectURL(blob);
+      _downloadBlobUrls.add(blobUrl);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = safeDownloadName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => {
+        try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+        _downloadBlobUrls.delete(blobUrl);
+      }, 30000);
+      showToast(choose(`تم تنزيل المستند الأصلي "${doc.originalName}" بنجاح`, `Downloaded "${doc.originalName}" successfully`));
+      return;
+    }
+
+    // 2. Fallback: validated Google Drive link or API download URL
+    const driveId = (doc.driveFileId && !String(doc.driveFileId).startsWith('demo_') && doc.driveFileId !== GDRIVE_ROOT_FOLDER_ID)
+      ? doc.driveFileId
+      : extractDriveFileIdFromUrl(doc.diskFilename || doc.disk_filename || '');
+    if (driveId) {
+      const directDownloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveId)}`;
       const a = document.createElement('a');
       a.href = directDownloadUrl;
       a.target = '_blank';
@@ -221,48 +286,18 @@ export async function downloadDocument(docId) {
       showToast(choose(`تم بدء تنزيل "${doc.originalName}" من Google Drive بنجاح.`, `Downloaded "${doc.originalName}" from Google Drive.`));
       return;
     }
-  }
 
-  // 2. Direct downloadable file retrieval (Fetches authentic real binary file from server)
-  try {
-    let blob = null;
-    const assetUrl = getRealAssetUrl(doc);
-    if (assetUrl && !assetUrl.startsWith('http://drive.google.com') && !assetUrl.startsWith('https://drive.google.com')) {
-      try {
-        const res = await fetch(assetUrl, assetUrl.startsWith('/api/') ? { credentials: 'include' } : undefined);
-        if (res.ok) {
-          blob = await res.blob();
-        }
-      } catch (e) {
-        console.warn('[DocViewer] Real asset fetch error:', e);
-      }
-    }
-
-    if (blob) {
-      const blobUrl = URL.createObjectURL(blob);
-      registerActiveBlobUrl(blobUrl);
-      const safeDownloadName = (doc.originalName || 'document').replace(/[/\\:*?"<>|\x00-\x1f]/g, '_');
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = safeDownloadName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
-      showToast(choose(`تم تنزيل المستند الأصلي "${doc.originalName}" بنجاح`, `Downloaded "${doc.originalName}" successfully`));
-      return;
-    }
-
-    // Network fallback
-    window.open(`/api/documents/${encodeURIComponent(doc.id)}?download=1`, '_blank');
+    window.open(buildApiDocumentUrl(doc.id, '?download=1'), '_blank', 'noopener,noreferrer');
     showToast(choose(`تم بدء تنزيل "${doc.originalName}" بنجاح.`, `Downloaded "${doc.originalName}" successfully.`));
   } catch (err) {
     console.error('[DocViewer] Local download creation failed:', err);
-    window.open(`/api/documents/${encodeURIComponent(doc.id)}?download=1`, '_blank');
+    window.open(buildApiDocumentUrl(doc.id, '?download=1'), '_blank', 'noopener,noreferrer');
   }
 }
 
 const _activeBlobUrls = new Set();
+const _downloadBlobUrls = new Set();
+let _previewOpenerEl = null;
 
 export function registerActiveBlobUrl(url) {
   if (url && typeof url === 'string' && url.startsWith('blob:')) {
@@ -280,26 +315,69 @@ export function revokeAllActiveBlobUrls() {
   _activeBlobUrls.clear();
 }
 
+function isUrlHeldInBlobCache(url) {
+  if (!url) return false;
+  for (const entry of docBlobManager.cache.values()) {
+    if (entry?.url === url) return true;
+  }
+  return false;
+}
+
+async function fetchDocumentStreamBlob(doc, signal = null) {
+  const assetUrl = getRealAssetUrl(doc);
+  if (!assetUrl) return { ok: false, error: 'Missing asset URL' };
+
+  if (assetUrl.startsWith('blob:')) {
+    return { ok: true, blobUrl: assetUrl, blob: null, fromCache: true };
+  }
+
+  const parsed = parseSafeHttpUrl(assetUrl);
+  if (parsed && isGoogleDriveOrDocsHost(parsed.hostname)) {
+    return { ok: false, error: 'External Drive link cannot be fetched directly' };
+  }
+
+  const cacheKey = doc.id || doc.originalName;
+  const cached = cacheKey ? docBlobManager.get(cacheKey) : null;
+  if (cached && cached.startsWith('blob:')) {
+    return { ok: true, blobUrl: cached, blob: null, fromCache: true };
+  }
+
+  const needsCreds = assetUrl.includes('/api/');
+  const res = await fetch(assetUrl, {
+    ...(needsCreds ? { credentials: 'include' } : {}),
+    ...(signal ? { signal } : {})
+  });
+  if (!res.ok) {
+    return { ok: false, status: res.status, error: `HTTP ${res.status}` };
+  }
+  const blob = await res.blob();
+  const blobUrl = URL.createObjectURL(blob);
+  if (cacheKey) {
+    docBlobManager.set(cacheKey, blobUrl, blob.size);
+  } else {
+    registerActiveBlobUrl(blobUrl);
+  }
+  return { ok: true, blobUrl, blob, mimeType: blob.type || res.headers.get('content-type') || '' };
+}
+
 /**
  * Enterprise Safe Modal Closer & Resource Deallocator
  */
-export function closeDocumentPreviewModal() {
+export function closeDocumentPreviewModal(fromPopstate = false) {
   const overlay = document.getElementById('preview-modal-overlay');
   if (!overlay) return;
 
-  // 1. Release active media / video hardware decoders
-  const vid = overlay.querySelector('video');
-  if (vid) {
+  // 1. Release active media / audio / video hardware decoders
+  overlay.querySelectorAll('video, audio').forEach(mediaEl => {
     try {
-      vid.pause();
-      vid.removeAttribute('src');
-      vid.load();
+      mediaEl.pause();
+      mediaEl.removeAttribute('src');
+      mediaEl.load();
     } catch (_) {}
-  }
+  });
 
   // 2. Wipe 2D/3D Canvases to release GPU backing stores
-  const canvases = overlay.querySelectorAll('canvas');
-  canvases.forEach(cvs => {
+  overlay.querySelectorAll('canvas').forEach(cvs => {
     try {
       cvs.width = 0;
       cvs.height = 0;
@@ -307,24 +385,22 @@ export function closeDocumentPreviewModal() {
   });
 
   // 3. Clear all active Iframes and embedded Objects to free child process heaps
-  const iframes = overlay.querySelectorAll('iframe, object');
-  iframes.forEach(el => {
+  overlay.querySelectorAll('iframe, object').forEach(el => {
     try {
       el.src = 'about:blank';
       el.data = 'about:blank';
     } catch (_) {}
   });
 
-  // 4. Revoke all active blob URLs to instantly free memory
+  // 4. Revoke ephemeral preview blob URLs (download blobs & LRU docBlobManager entries remain safe)
   revokeAllActiveBlobUrls();
 
-  // 5. Remove keyboard listeners
+  // 5. Remove keyboard & popstate listeners + scoped preview timers/aborts
   if (window.__docPreviewKeyHandler) {
     window.removeEventListener('keydown', window.__docPreviewKeyHandler);
     window.__docPreviewKeyHandler = null;
   }
 
-  // 5. Release and clean up all scoped preview listeners (e.g. CAD resize, PPT arrow keys)
   if (Array.isArray(window.__docPreviewCleanups)) {
     window.__docPreviewCleanups.forEach(fn => {
       try { fn(); } catch (_) {}
@@ -332,12 +408,19 @@ export function closeDocumentPreviewModal() {
     window.__docPreviewCleanups = [];
   }
 
-  // Restore body scroll
-  document.body.style.overflow = '';
-
-  // Hide overlay and wipe DOM
   overlay.style.display = 'none';
   overlay.innerHTML = '';
+  document.body.style.overflow = '';
+
+  if (!fromPopstate) {
+    closeModal(true, false);
+  }
+
+  const returnTarget = _previewOpenerEl;
+  _previewOpenerEl = null;
+  if (returnTarget && typeof returnTarget.focus === 'function' && returnTarget.isConnected) {
+    try { returnTarget.focus({ preventScroll: true }); } catch (_) {}
+  }
 }
 
 /**
@@ -390,15 +473,32 @@ function ensureDocViewerStyles() {
         border: none !important;
       }
       .doc-modal-header {
-        padding: 10px 14px !important;
+        padding: 8px 10px !important;
+        gap: 6px !important;
+      }
+      .doc-modal-header h3 {
+        font-size: 13px !important;
+      }
+      .doc-modal-header-actions {
+        width: 100%;
+        justify-content: flex-end;
       }
       .doc-modal-header-actions .btn span.btn-label {
         display: none !important;
       }
       .doc-modal-header-actions .btn {
         padding: 6px 10px !important;
-        min-height: 38px !important;
+        min-height: 44px !important;
       }
+      #close-doc-preview-btn {
+        min-width: 44px !important;
+        min-height: 44px !important;
+      }
+    }
+    [dir="rtl"] #video-playback-rate,
+    [dir="rtl"] .doc-viewer-select {
+      padding-inline: 10px 28px !important;
+      background-position: left 8px center !important;
     }
     /* Touch momentum scrolling */
     .touch-scroll {
@@ -429,6 +529,7 @@ function ensureDocViewerStyles() {
  */
 export function parseDxfAscii(text) {
   if (!text || typeof text !== 'string') return null;
+  if (text.startsWith('AutoCAD Binary DXF')) return null;
   const lines = text.split(/\r?\n/);
   if (lines.length < 4) return null;
 
@@ -460,44 +561,66 @@ export function parseDxfAscii(text) {
       inEntities = true;
     } else if (inEntities && currentEntity) {
       if (c === 8) {
-        currentEntity.layer = rawVal;
-        layers.add(rawVal);
-      } else if (c === 10) currentEntity.x1 = parseFloat(rawVal);
-      else if (c === 20) currentEntity.y1 = parseFloat(rawVal);
-      else if (c === 11) currentEntity.x2 = parseFloat(rawVal);
-      else if (c === 21) currentEntity.y2 = parseFloat(rawVal);
-      else if (c === 40) currentEntity.radius = parseFloat(rawVal);
-      else if (c === 50) currentEntity.startAngle = parseFloat(rawVal);
-      else if (c === 51) currentEntity.endAngle = parseFloat(rawVal);
-      else if (c === 62) currentEntity.colorIndex = parseInt(rawVal, 10);
-      else if (c === 1) currentEntity.text = rawVal;
+        currentEntity.layer = rawVal || '0';
+        layers.add(currentEntity.layer);
+      } else if (c === 10) {
+        const n = Number(rawVal);
+        if (Number.isFinite(n)) currentEntity.x1 = n;
+      } else if (c === 20) {
+        const n = Number(rawVal);
+        if (Number.isFinite(n)) currentEntity.y1 = n;
+      } else if (c === 11) {
+        const n = Number(rawVal);
+        if (Number.isFinite(n)) currentEntity.x2 = n;
+      } else if (c === 21) {
+        const n = Number(rawVal);
+        if (Number.isFinite(n)) currentEntity.y2 = n;
+      } else if (c === 40) {
+        const n = Number(rawVal);
+        if (Number.isFinite(n) && n >= 0) currentEntity.radius = n;
+      } else if (c === 50) {
+        const n = Number(rawVal);
+        if (Number.isFinite(n)) currentEntity.startAngle = n;
+      } else if (c === 51) {
+        const n = Number(rawVal);
+        if (Number.isFinite(n)) currentEntity.endAngle = n;
+      } else if (c === 62) {
+        const col = parseInt(rawVal, 10);
+        if (Number.isInteger(col)) currentEntity.colorIndex = col;
+      } else if (c === 1) {
+        currentEntity.text = rawVal;
+      }
     }
   }
   if (inEntities && currentEntity) entities.push(currentEntity);
+  if (entities.length > 0 && layers.size === 0) layers.add('0');
   return { entities, layers: Array.from(layers) };
 }
 
 export function computeDxfBounds(entities) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const e of entities) {
-    if (!isNaN(e.x1)) {
+  for (const e of (Array.isArray(entities) ? entities : [])) {
+    if (!e || typeof e !== 'object') continue;
+    if (Number.isFinite(e.x1)) {
       minX = Math.min(minX, e.x1);
       maxX = Math.max(maxX, e.x1);
     }
-    if (!isNaN(e.y1)) {
+    if (Number.isFinite(e.y1)) {
       minY = Math.min(minY, e.y1);
       maxY = Math.max(maxY, e.y1);
     }
-    if (!isNaN(e.x2)) {
+    if (Number.isFinite(e.x2)) {
       minX = Math.min(minX, e.x2);
       maxX = Math.max(maxX, e.x2);
     }
-    if (!isNaN(e.y2)) {
+    if (Number.isFinite(e.y2)) {
       minY = Math.min(minY, e.y2);
       maxY = Math.max(maxY, e.y2);
     }
   }
-  if (!isFinite(minX)) return { minX: -20, maxX: 20, minY: -15, maxY: 15, width: 40, height: 30 };
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+    return { minX: -20, maxX: 20, minY: -15, maxY: 15, width: 40, height: 30 };
+  }
   return { minX, maxX, minY, maxY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
 }
 
@@ -521,7 +644,7 @@ export async function openDocumentPreviewModal(docId) {
   let doc = (state.data?.documents || []).find(d => d.id === docId);
   if (!doc) {
     try {
-      const fetched = await api(`/api/documents/${docId}`);
+      const fetched = await api(`/api/documents/${encodeURIComponent(docId)}`);
       if (fetched && (fetched.id || fetched.document?.id)) {
         doc = fetched.document || fetched;
         if (state.data && !state.data.documents) state.data.documents = [];
@@ -548,27 +671,30 @@ export async function openDocumentPreviewModal(docId) {
 
   const isPdf = ext === 'pdf' || fmt.isPdf;
   const isCad = ['dwg', 'dxf'].includes(ext) || fmt.isCad;
-  const isBim = ['rvt', 'rfa', 'ifc', 'skp'].includes(ext) || fmt.isBim;
-  const isExcel = ['xlsx', 'xls', 'csv'].includes(ext) || fmt.isExcel;
+  const isBim = ['rvt', 'rfa', 'ifc', 'skp', 'pln', '3ds'].includes(ext) || fmt.isBim;
+  const isCsv = ext === 'csv' || (doc.mimeType && doc.mimeType.includes('csv'));
+  const isExcel = (['xlsx', 'xls'].includes(ext) || fmt.isExcel) && !isCsv;
   const isWord = ['docx', 'doc', 'rtf', 'odt'].includes(ext) || fmt.isWord;
   const isPpt = ['pptx', 'ppt', 'key'].includes(ext) || fmt.isPpt;
   const isZip = ['zip', 'rar', '7z', 'tar'].includes(ext) || fmt.isZip;
-  const isImg = ['jpg', 'jpeg', 'png', 'webp', 'svg', 'heic'].includes(ext) || fmt.isImg;
-  const isVideo = ['mp4', 'webm', 'mov', 'm4v'].includes(ext) || (doc.mimeType && doc.mimeType.startsWith('video/'));
+  const isImg = ['jpg', 'jpeg', 'png', 'webp', 'svg', 'heic', 'gif', 'bmp'].includes(ext) || fmt.isImg;
+  const isVideo = ['mp4', 'webm', 'mov', 'm4v', 'ogv'].includes(ext) || (doc.mimeType && doc.mimeType.startsWith('video/'));
+  const isAudio = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'].includes(ext) || (doc.mimeType && doc.mimeType.startsWith('audio/'));
+  const isText = ['txt', 'json', 'md', 'log', 'xml', 'yaml', 'yml'].includes(ext) || (doc.mimeType && doc.mimeType.startsWith('text/') && !isCsv);
 
-  const isDemo = isDemoSession() || (doc && (String(doc.id).startsWith('doc_demo') || doc.isDemo));
+  const isDemo = isDemoSession() || (doc && (String(doc.id).startsWith('doc_demo') || doc.isDemo || doc.projectId?.startsWith('prj_demo_')));
   const shareLink = getDocumentShareableLink(doc);
 
-  // Google Drive Direct Embed Resolver
+  // Google Drive Direct Embed Resolver (strict URL validation)
   const rawDriveId = doc.driveFileId || doc.drive_file_id;
   let gdriveEmbedUrl = null;
   if (rawDriveId && !String(rawDriveId).startsWith('demo_') && String(rawDriveId).length >= 20 && rawDriveId !== GDRIVE_ROOT_FOLDER_ID) {
     gdriveEmbedUrl = `https://drive.google.com/file/d/${encodeURIComponent(rawDriveId)}/preview`;
   } else {
     const rawTarget = doc.diskFilename || doc.disk_filename || doc.viewLink || doc.webViewLink || doc.url || '';
-    const match = rawTarget.match(/(?:file\/d\/|id=)([a-zA-Z0-9_-]{20,50})/);
-    if (match && match[1] && !match[1].startsWith('demo_') && match[1].length >= 20 && match[1] !== GDRIVE_ROOT_FOLDER_ID) {
-      gdriveEmbedUrl = `https://drive.google.com/file/d/${match[1]}/preview`;
+    const extractedDriveId = extractDriveFileIdFromUrl(rawTarget);
+    if (extractedDriveId) {
+      gdriveEmbedUrl = `https://drive.google.com/file/d/${encodeURIComponent(extractedDriveId)}/preview`;
     }
   }
 
@@ -578,34 +704,42 @@ export async function openDocumentPreviewModal(docId) {
     overlay.id = 'preview-modal-overlay';
     document.body.appendChild(overlay);
   }
+  const wasAlreadyOpen = overlay.style.display === 'flex' && overlay.innerHTML.trim() !== '';
+  if (!wasAlreadyOpen) {
+    _previewOpenerEl = document.activeElement;
+    pushModalHistory('doc-preview');
+  }
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', doc.originalName || choose('معاينة المستند', 'Document preview'));
 
   // Render Responsive Modal Shell
   overlay.innerHTML = `
     <div class="doc-modal-container">
       <!-- Universal Responsive Modal Header -->
-      <div class="doc-modal-header" style="display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line, #e2e8f0);background:var(--surface, #ffffff);flex-wrap:wrap;gap:10px;z-index:20;">
-        <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1;">
+      <div class="doc-modal-header" style="display:flex;justify-content:space-between;align-items:center;padding:10px 18px;border-bottom:1px solid var(--line, #e2e8f0);background:var(--surface, #ffffff);flex-wrap:wrap;gap:8px;z-index:20;">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 220px;">
           <span style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};font-size:11px;font-weight:900;padding:4px 8px;border-radius:6px;flex-shrink:0;">
             ${fmt.ext}
           </span>
           <div style="min-width:0;flex:1;">
-            <h3 style="margin:0;font-size:14px;font-weight:800;color:var(--ink, #0f172a);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:clamp(220px, 45vw, 550px);" title="${esc(doc.originalName)}">
+            <h3 style="margin:0;font-size:14px;font-weight:800;color:var(--ink, #0f172a);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(doc.originalName)}">
               ${esc(doc.originalName)}
             </h3>
-            <div style="display:flex;align-items:center;gap:8px;margin-top:2px;font-size:11px;color:var(--muted, #64748b);flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:6px;margin-top:2px;font-size:11px;color:var(--muted, #64748b);flex-wrap:wrap;">
               <span class="version-badge" style="background:rgba(13,98,105,0.08);color:var(--teal, #0d6269);padding:1px 6px;border-radius:4px;font-weight:800;">${version}</span>
               <span>•</span>
               <span style="background:${disc.bg};color:${disc.color};border:1px solid ${disc.border};padding:1px 6px;border-radius:4px;font-weight:800;">${choose(disc.labelAr, disc.labelEn)}</span>
               <span>•</span>
               <span>${sizeFormatted}</span>
               <span>•</span>
-              <span class="status-badge ${esc(doc.status || 'approved')}" style="font-size:10px;padding:2px 7px;">${esc(statusText(doc.status || 'approved'))}</span>
+              <span class="status-badge ${esc(doc.status || 'draft')}" style="font-size:10px;padding:2px 7px;">${esc(statusText(doc.status || 'draft'))}</span>
             </div>
           </div>
         </div>
 
         <!-- Action Buttons (Responsive on Mobile) -->
-        <div class="doc-modal-header-actions" style="display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap;">
+        <div class="doc-modal-header-actions" style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;">
           <!-- Dual Engine Switcher -->
           <div class="doc-viewer-engine-switch" style="display:inline-flex;align-items:center;background:var(--surface-soft, #f1f5f9);border:1px solid var(--line, #e2e8f0);border-radius:8px;padding:2px;gap:2px;">
             <button type="button" class="btn btn-sm" id="btn-engine-native" style="padding:4px 9px;font-size:11px;font-weight:700;border-radius:6px;border:none;cursor:pointer;background:var(--brand-teal, #0d6269);color:#ffffff;transition:all 0.15s;" title="${choose('عرض بالمستعرض المدمج فائق الدقة', 'View in Native High-Fidelity Viewer')}">
@@ -619,13 +753,13 @@ export async function openDocumentPreviewModal(docId) {
           <button type="button" class="btn btn-soft btn-sm" id="modal-copy-link-btn" style="display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--teal, #0d6269);" title="${choose(isDemo ? 'نسخ رابط المستند' : 'نسخ رابط Google Drive', isDemo ? 'Copy Document Link' : 'Copy Drive Link')}">
             ${icon('link', 14)} <span class="btn-label">${choose('نسخ الرابط', 'Copy Link')}</span>
           </button>
-          <a href="${esc(shareLink)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:6px;font-weight:700;" title="${choose(isDemo ? 'فتح المستند' : 'فتح في Google Drive', isDemo ? 'Open Document' : 'Open in Drive')}">
+          <a href="${esc(shareLink)}" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm" style="display:inline-flex;align-items:center;gap:6px;font-weight:700;" title="${choose(isDemo ? 'فتح المستند' : 'فتح في Google Drive', isDemo ? 'Open Document' : 'Open in Drive')}">
             ${icon('external', 13)} <span class="btn-label">${isDemo ? choose('فتح الملف', 'Open File') : 'Google Drive'}</span>
           </a>
           <button type="button" class="btn btn-primary btn-sm" id="modal-download-btn" style="display:inline-flex;align-items:center;gap:6px;font-weight:700;background:var(--brand-teal, #0d6269);color:#ffffff;" title="${choose('تحميل المخطط', 'Download')}">
             ${icon('download', 14)} <span class="btn-label">${choose('تنزيل الملف', 'Download')}</span>
           </button>
-          <button type="button" class="btn btn-ghost btn-sm" id="close-doc-preview-btn" style="padding:6px;min-width:36px;height:36px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;" title="${choose('إغلاق (Esc)', 'Close (Esc)')}">
+          <button type="button" class="btn btn-ghost btn-sm" id="close-doc-preview-btn" style="padding:6px;min-width:44px;min-height:44px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;" aria-label="${choose('إغلاق', 'Close')}" title="${choose('إغلاق (Esc)', 'Close (Esc)')}">
             ${icon('close', 18)}
           </button>
         </div>
@@ -657,29 +791,41 @@ export async function openDocumentPreviewModal(docId) {
   document.getElementById('modal-download-btn')?.addEventListener('click', () => {
     downloadDocument(doc.id);
   });
-  document.getElementById('close-doc-preview-btn')?.addEventListener('click', closeDocumentPreviewModal);
+  document.getElementById('close-doc-preview-btn')?.addEventListener('click', () => closeDocumentPreviewModal(false));
+  document.getElementById('close-doc-preview-btn')?.focus({ preventScroll: true });
 
   overlay.onclick = (e) => {
-    if (e.target === overlay) closeDocumentPreviewModal();
+    if (e.target === overlay) closeDocumentPreviewModal(false);
   };
 
   const viewport = document.getElementById('doc-viewer-viewport');
   if (!viewport) return;
 
   function cleanupActivePreview() {
-    const vid = viewport.querySelector('video');
-    if (vid) {
+    viewport.querySelectorAll('video, audio').forEach(mediaEl => {
       try {
-        vid.pause();
-        vid.removeAttribute('src');
-        vid.load();
+        mediaEl.pause();
+        mediaEl.removeAttribute('src');
+        mediaEl.load();
       } catch (_) {}
-    }
+    });
+    viewport.querySelectorAll('iframe, object').forEach(el => {
+      try {
+        el.src = 'about:blank';
+        el.data = 'about:blank';
+      } catch (_) {}
+    });
     if (Array.isArray(window.__docPreviewCleanups)) {
       window.__docPreviewCleanups.forEach(fn => {
         try { fn(); } catch (_) {}
       });
       window.__docPreviewCleanups = [];
+    }
+    for (const url of Array.from(_activeBlobUrls)) {
+      if (!isUrlHeldInBlobCache(url)) {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+        _activeBlobUrls.delete(url);
+      }
     }
   }
 
@@ -745,7 +891,7 @@ export async function openDocumentPreviewModal(docId) {
               <button type="button" class="btn btn-primary btn-sm" id="btn-revert-native" style="font-weight:700;display:inline-flex;align-items:center;gap:6px;">
                 ${icon('eye', 13)} <span>${choose('العودة للمستعرض المدمج', 'Back to Native Viewer')}</span>
               </button>
-              <a href="${esc(shareLink)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="font-weight:700;display:inline-flex;align-items:center;gap:6px;">
+              <a href="${esc(shareLink)}" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm" style="font-weight:700;display:inline-flex;align-items:center;gap:6px;">
                 ${icon('external', 13)} <span>${choose('مجلد Google Drive', 'Google Drive Folder')}</span>
               </a>
             </div>
@@ -756,23 +902,123 @@ export async function openDocumentPreviewModal(docId) {
     }
   }
 
+  function renderHonestFileCard({ title, subtitle, headerBg, badgeText, noteText, primaryDownloadLabel }) {
+    const uploadDate = dateLabel(doc.createdAt || doc.created_at || doc.uploadedAt);
+    const statusKey = doc.status || 'draft';
+    viewport.innerHTML = `
+      <div style="width:100%;height:100%;display:flex;flex-direction:column;background:var(--surface, #ffffff);color:var(--ink, #0f172a);overflow:hidden;">
+        <div style="background:${headerBg};color:#ffffff;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+            <div style="display:flex;align-items:center;justify-content:center;background:#ffffff;color:${headerBg};width:34px;height:34px;border-radius:8px;font-weight:900;font-size:13px;flex-shrink:0;">${esc(badgeText)}</div>
+            <div style="min-width:0;">
+              <div style="font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(doc.originalName)}</div>
+              <div style="font-size:11px;opacity:0.9;">${esc(subtitle)} • ${esc(sizeFormatted)}</div>
+            </div>
+          </div>
+          <button type="button" class="btn btn-sm" id="honest-card-header-dl" style="background:#ffffff;color:${headerBg};border:none;padding:6px 14px;border-radius:6px;font-weight:800;font-size:11px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
+            ${icon('download', 13)} ${esc(primaryDownloadLabel || choose('تنزيل الملف الأصلي', 'Download Original'))}
+          </button>
+        </div>
+
+        <div style="flex:1;overflow-y:auto;display:flex;align-items:center;justify-content:center;padding:24px;" class="touch-scroll doc-custom-scrollbar">
+          <div style="max-width:560px;width:100%;background:var(--surface-soft, #f8fafc);border:1px solid var(--line, #e2e8f0);border-radius:16px;padding:28px 24px;text-align:center;">
+            <div style="width:68px;height:68px;margin:0 auto 16px;border-radius:16px;background:${fmt.bg};color:${fmt.color};border:2px solid ${fmt.border};display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900;">
+              ${esc(fmt.ext)}
+            </div>
+            <h3 style="margin:0 0 8px;font-size:17px;font-weight:800;color:var(--ink, #0f172a);word-break:break-word;">${esc(title || doc.originalName)}</h3>
+            <p style="margin:0 0 18px;font-size:13px;line-height:1.65;color:var(--ink-soft, #475569);">${esc(noteText)}</p>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(120px, 1fr));gap:10px;text-align:start;background:var(--surface, #ffffff);border:1px solid var(--line, #e2e8f0);border-radius:12px;padding:12px 14px;margin-bottom:20px;font-size:12px;">
+              <div><div style="color:var(--muted, #64748b);font-size:11px;">${choose('الإصدار', 'Revision')}</div><div style="font-weight:800;">${esc(version)}</div></div>
+              <div><div style="color:var(--muted, #64748b);font-size:11px;">${choose('الحجم', 'Size')}</div><div style="font-weight:800;">${esc(sizeFormatted)}</div></div>
+              <div><div style="color:var(--muted, #64748b);font-size:11px;">${choose('التخصص', 'Discipline')}</div><div style="font-weight:800;">${esc(choose(disc.labelAr, disc.labelEn))}</div></div>
+              <div><div style="color:var(--muted, #64748b);font-size:11px;">${choose('الحالة', 'Status')}</div><div><span class="status-badge ${esc(statusKey)}" style="font-size:10px;padding:2px 8px;">${esc(statusText(statusKey))}</span></div></div>
+              ${uploadDate ? `<div><div style="color:var(--muted, #64748b);font-size:11px;">${choose('التاريخ', 'Date')}</div><div style="font-weight:700;">${esc(uploadDate)}</div></div>` : ''}
+            </div>
+
+            <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" id="honest-card-cta-dl" style="padding:10px 20px;border-radius:8px;font-weight:800;display:inline-flex;align-items:center;gap:6px;">
+                ${icon('download', 14)} ${esc(primaryDownloadLabel || choose('تنزيل الملف', 'Download File'))} (${esc(sizeFormatted)})
+              </button>
+              ${gdriveEmbedUrl ? `
+                <button type="button" class="btn btn-soft" id="honest-card-drive-btn" style="padding:10px 18px;border-radius:8px;font-weight:700;display:inline-flex;align-items:center;gap:6px;">
+                  ${icon('external', 14)} ${choose('عرض عبر Google Drive', 'Preview via Google Drive')}
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.getElementById('honest-card-header-dl')?.addEventListener('click', () => downloadDocument(doc.id));
+    document.getElementById('honest-card-cta-dl')?.addEventListener('click', () => downloadDocument(doc.id));
+    document.getElementById('honest-card-drive-btn')?.addEventListener('click', () => setEngine('drive'));
+  }
+
+  async function fetchBoundedText(url, signal, maxBytes = 512 * 1024) {
+    const isApiUrl = url.includes('/api/');
+    const res = await fetch(url, {
+      ...(isApiUrl ? { credentials: 'include', headers: { Range: `bytes=0-${maxBytes - 1}` } } : {}),
+      signal
+    });
+    if (!res.ok && res.status !== 206) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const fullText = await res.text();
+      return { text: fullText.slice(0, maxBytes), truncated: fullText.length > maxBytes };
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let text = '';
+    let totalBytes = 0;
+    let truncated = res.status === 206;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength) {
+          const remaining = maxBytes - totalBytes;
+          if (value.byteLength >= remaining) {
+            text += decoder.decode(value.subarray(0, remaining), { stream: false });
+            totalBytes += remaining;
+            truncated = true;
+            try { await reader.cancel(); } catch (_) {}
+            break;
+          }
+          totalBytes += value.byteLength;
+          text += decoder.decode(value, { stream: true });
+        }
+      }
+      if (!truncated) text += decoder.decode();
+    } finally {
+      try { reader.releaseLock(); } catch (_) {}
+    }
+    return { text, truncated };
+  }
+
   function renderNativeEngine() {
+    const previewAbort = new AbortController();
+    window.__docPreviewCleanups = window.__docPreviewCleanups || [];
+    window.__docPreviewCleanups.push(() => previewAbort.abort());
 
   // ═════════════════════════════════════════════════════════════════════════════
   // 1. RENDER PDF ARCHITECTURAL BLUEPRINTS
   // ═════════════════════════════════════════════════════════════════════════════
   if (isPdf) {
-    const realPdfUrl = getRealAssetUrl(doc);
+    const docStatus = doc.status || 'draft';
+    const stampLabel = isDemo
+      ? choose('عينة استعراضية معتمدة', 'Demo Showcase Blueprint')
+      : statusText(docStatus);
 
     viewport.innerHTML = `
       <div style="width:100%;height:100%;display:flex;flex-direction:column;position:relative;background:#1e242c;">
-        <!-- Inspection Bar -->
         <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:rgba(15,23,42,0.95);border-bottom:1px solid #334155;color:#e2e8f0;font-size:12px;z-index:10;flex-wrap:wrap;gap:8px;">
-          <div style="display:flex;align-items:center;gap:10px;">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
             <span style="font-weight:900;color:#dc2626;background:rgba(220,38,38,0.15);padding:3px 8px;border-radius:4px;">PDF</span>
-            <span style="font-weight:700;color:#38bdf8;">${choose('المخطط المعماري المعتمد للتنفيذ', 'Architectural Blueprint')}</span>
+            <span style="font-weight:700;color:#38bdf8;">${choose('عارض مستندات PDF', 'PDF Document Viewer')}</span>
             <span style="color:#64748b;">•</span>
-            <span style="color:#2dd4bf;font-size:11px;">● ${choose('معتمد برقم ترخيص 2026/DARC-104', 'Stamp 2026/DARC-104')}</span>
+            <span style="color:#2dd4bf;font-size:11px;">● ${esc(stampLabel)}</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <button type="button" class="btn btn-sm" id="pdf-open-newtab" style="background:#0284c7;color:#fff;border:none;padding:5px 12px;border-radius:6px;font-weight:700;font-size:11px;cursor:pointer;">
@@ -784,52 +1030,111 @@ export async function openDocumentPreviewModal(docId) {
           </div>
         </div>
 
-        <!-- Native PDF Object + Mobile Fallback Container -->
-        <div id="pdf-frame-container" style="flex:1;width:100%;height:100%;background:#525659;position:relative;overflow:hidden;">
-          <object 
-            id="pdf-native-object"
-            data="${esc(realPdfUrl)}#toolbar=1&navpanes=1&scrollbar=1" 
-            type="application/pdf"
-            style="width:100%;height:100%;border:none;display:block;"
-          >
-            <iframe 
-              id="pdf-native-frame"
-              src="${esc(realPdfUrl)}#toolbar=1&navpanes=1&scrollbar=1" 
-              type="application/pdf"
-              style="width:100%;height:100%;border:none;display:block;"
-              title="${esc(doc.originalName)}"
-              allow="fullscreen"
-            >
-              <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#fff;text-align:center;padding:24px;">
-                <p style="margin-bottom:12px;font-size:14px;color:#cbd5e1;">${choose('متصفحك يحتاج لفتح مستند PDF في نافذة جديدة أو تنزيله مباشرة.', 'Your browser requires opening this PDF in a new window or downloading it.')}</p>
-                <a href="${esc(realPdfUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="padding:8px 18px;font-weight:700;">
-                  ↗ ${choose('فتح مستند PDF الأصلي', 'Open PDF in New Window')}
-                </a>
-              </div>
-            </iframe>
-          </object>
+        <div id="pdf-frame-container" style="flex:1;width:100%;height:100%;background:#525659;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;">
+          <div style="color:#e2e8f0;font-size:13px;font-weight:700;padding:24px;text-align:center;">
+            ${choose('جارٍ تحميل مستند PDF...', 'Loading PDF document...')}
+          </div>
         </div>
       </div>
     `;
 
-    document.getElementById('pdf-open-newtab')?.addEventListener('click', () => {
-      window.open(realPdfUrl, '_blank');
-    });
+    let resolvedPdfUrl = isDemo ? getRealAssetUrl(doc) : '';
+    const openPdfNewTab = () => {
+      if (!isDemo) {
+        window.open(buildApiDocumentUrl(doc.id, '?stream=1'), '_blank', 'noopener,noreferrer');
+        return;
+      }
+      const target = resolvedPdfUrl || buildApiDocumentUrl(doc.id, '?stream=1');
+      if (!target) return;
+      if (target.startsWith('blob:')) {
+        window.open(target, '_blank');
+      } else {
+        window.open(target, '_blank', 'noopener,noreferrer');
+      }
+    };
+
+    document.getElementById('pdf-open-newtab')?.addEventListener('click', openPdfNewTab);
     document.getElementById('pdf-download-btn')?.addEventListener('click', () => {
       downloadDocument(doc.id);
     });
+
+    const mountPdfUrl = (pdfUrl) => {
+      const container = document.getElementById('pdf-frame-container');
+      if (!container || !container.isConnected) return;
+      resolvedPdfUrl = pdfUrl;
+      const hashParams = '#toolbar=1&navpanes=1&scrollbar=1';
+      const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
+      const isTouchOrMobilePdf = /iPad|iPhone|iPod|Android/i.test(ua) ||
+        (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+        (typeof window !== 'undefined' && window.innerWidth <= 768);
+      const mobileBanner = isTouchOrMobilePdf ? `
+        <div style="padding:8px 12px;background:#0f172a;border-bottom:1px solid #334155;color:#cbd5e1;font-size:11px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;">
+          <span>${choose('على أجهزة الجوال/iOS قد تعرض المعاينة المدمجة الصفحة الأولى فقط.', 'On iOS/mobile browsers, inline PDF preview may show page 1 only.')}</span>
+          <div style="display:inline-flex;gap:6px;flex-shrink:0;">
+            <button type="button" class="btn btn-sm" id="pdf-mobile-open-btn" style="background:#0284c7;color:#fff;border:none;padding:4px 10px;border-radius:6px;font-weight:700;font-size:11px;">${choose('فتح PDF الكامل', 'Open Full PDF')}</button>
+            <button type="button" class="btn btn-sm" id="pdf-mobile-dl-btn" style="background:#1e293b;color:#fff;border:1px solid #475569;padding:4px 10px;border-radius:6px;font-weight:700;font-size:11px;">${choose('تنزيل', 'Download')}</button>
+          </div>
+        </div>
+      ` : '';
+      container.style.flexDirection = 'column';
+      container.innerHTML = `
+        ${mobileBanner}
+        <iframe
+          id="pdf-native-frame"
+          src="${esc(pdfUrl)}${hashParams}"
+          style="flex:1;width:100%;height:100%;border:none;display:block;background:#525659;"
+          title="${esc(doc.originalName)}"
+          allow="fullscreen"
+        ></iframe>
+      `;
+      document.getElementById('pdf-mobile-open-btn')?.addEventListener('click', openPdfNewTab);
+      document.getElementById('pdf-mobile-dl-btn')?.addEventListener('click', () => downloadDocument(doc.id));
+    };
+
+    if (isDemo && resolvedPdfUrl) {
+      mountPdfUrl(resolvedPdfUrl);
+    } else {
+      fetchDocumentStreamBlob(doc, previewAbort.signal)
+        .then((res) => {
+          if (previewAbort.signal.aborted) return;
+          if (res.ok && res.blobUrl) {
+            mountPdfUrl(res.blobUrl);
+          } else {
+            const container = document.getElementById('pdf-frame-container');
+            if (!container || !container.isConnected) return;
+            container.innerHTML = `
+              <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#fff;text-align:center;padding:24px;max-width:480px;">
+                <p style="margin-bottom:14px;font-size:14px;color:#e2e8f0;line-height:1.6;">
+                  ${choose('تعذر تحميل المعاينة المدمجة لملف PDF. يمكنك تنزيله مباشرة أو فتحه عبر Google Drive.', 'Could not load embedded PDF preview. You can download it directly or open it via Google Drive.')}
+                </p>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
+                  <button type="button" class="btn btn-primary" id="pdf-fallback-dl" style="padding:8px 18px;font-weight:700;">
+                    ${icon('download', 14)} ${choose('تنزيل PDF', 'Download PDF')}
+                  </button>
+                  ${gdriveEmbedUrl ? `
+                    <button type="button" class="btn btn-soft" id="pdf-fallback-drive" style="padding:8px 18px;font-weight:700;">
+                      ${icon('external', 14)} ${choose('عرض عبر Google Drive', 'Open in Drive')}
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+            document.getElementById('pdf-fallback-dl')?.addEventListener('click', () => downloadDocument(doc.id));
+            document.getElementById('pdf-fallback-drive')?.addEventListener('click', () => setEngine('drive'));
+          }
+        })
+        .catch(() => {});
+    }
     return;
   }
 
   // ═════════════════════════════════════════════════════════════════════════════
-  // 2. RENDER 4K ARCHITECTURAL RENDERS & IMAGES
+  // 2. RENDER 4K ARCHITECTURAL RENDERS & IMAGES (WITH PINCH-ZOOM & CLAMPED PAN)
   // ═════════════════════════════════════════════════════════════════════════════
   if (isImg) {
-    const realImgUrl = getRealAssetUrl(doc);
     viewport.innerHTML = `
       <div style="width:100%;height:100%;position:relative;display:flex;flex-direction:column;background:#0a0e14;user-select:none;">
-        <!-- Inspection Toolbar -->
-        <div style="position:absolute;top:16px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.15);padding:6px 14px;border-radius:30px;display:flex;align-items:center;gap:10px;z-index:20;box-shadow:0 10px 25px rgba(0,0,0,0.5);color:#fff;font-size:12px;">
+        <div style="position:absolute;top:16px;left:50%;transform:translateX(-50%);max-width:calc(100% - 20px);flex-wrap:wrap;justify-content:center;box-sizing:border-box;background:rgba(15,23,42,0.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.15);padding:6px 12px;border-radius:30px;display:flex;align-items:center;gap:8px;z-index:20;box-shadow:0 10px 25px rgba(0,0,0,0.5);color:#fff;font-size:12px;">
           <button type="button" class="btn btn-ghost btn-sm" id="img-zoom-in" style="color:#fff;padding:4px 8px;font-weight:700;display:inline-flex;align-items:center;" title="${choose('تكبير', 'Zoom In')}">${icon('plus', 14)}</button>
           <span id="img-zoom-level" style="font-weight:700;min-width:44px;text-align:center;">100%</span>
           <button type="button" class="btn btn-ghost btn-sm" id="img-zoom-out" style="color:#fff;padding:4px 8px;font-weight:700;display:inline-flex;align-items:center;" title="${choose('تصغير', 'Zoom Out')}">${icon('minus', 14)}</button>
@@ -837,13 +1142,13 @@ export async function openDocumentPreviewModal(docId) {
           <button type="button" class="btn btn-ghost btn-sm" id="img-reset-btn" style="color:#fff;padding:4px 8px;font-weight:700;" title="${choose('إعادة ضبط', 'Reset')}">⤢ 100%</button>
         </div>
 
-        <!-- High-Res Image Viewport Canvas -->
         <div id="img-pan-viewport" style="flex:1;width:100%;height:100%;overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:grab;position:relative;touch-action:none;">
-          <img 
-            id="active-preview-img" 
-            src="${esc(realImgUrl)}" 
-            alt="${esc(doc.originalName)}" 
-            style="max-width:92%;max-height:88%;object-fit:contain;border-radius:8px;box-shadow:0 20px 50px rgba(0,0,0,0.7);transition:transform 0.1s ease;transform-origin:center center;pointer-events:none;" 
+          <div id="img-loading-state" style="color:#cbd5e1;font-size:13px;font-weight:700;">${choose('جارٍ تحميل الصورة...', 'Loading image...')}</div>
+          <img
+            id="active-preview-img"
+            src=""
+            alt="${esc(doc.originalName)}"
+            style="display:none;max-width:92%;max-height:88%;object-fit:contain;border-radius:8px;box-shadow:0 20px 50px rgba(0,0,0,0.7);transition:transform 0.08s ease;transform-origin:center center;pointer-events:none;"
           />
         </div>
       </div>
@@ -856,12 +1161,26 @@ export async function openDocumentPreviewModal(docId) {
     let isPanning = false;
     let startX = 0;
     let startY = 0;
+    const activePointers = new Map();
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
 
     const img = document.getElementById('active-preview-img');
+    const loadingEl = document.getElementById('img-loading-state');
     const zoomText = document.getElementById('img-zoom-level');
     const viewportBox = document.getElementById('img-pan-viewport');
 
+    function clampPan() {
+      const vw = viewportBox?.clientWidth || 800;
+      const vh = viewportBox?.clientHeight || 600;
+      const maxX = Math.max(160, vw * Math.max(1, scale) * 0.65);
+      const maxY = Math.max(160, vh * Math.max(1, scale) * 0.65);
+      panX = Math.max(-maxX, Math.min(maxX, panX));
+      panY = Math.max(-maxY, Math.min(maxY, panY));
+    }
+
     function updateTransform() {
+      clampPan();
       if (img) {
         img.style.transform = `translate(${panX}px, ${panY}px) scale(${scale}) rotate(${rotation}deg)`;
       }
@@ -869,6 +1188,35 @@ export async function openDocumentPreviewModal(docId) {
         zoomText.textContent = `${Math.round(scale * 100)}%`;
       }
     }
+
+    fetchDocumentStreamBlob(doc, previewAbort.signal)
+      .then((res) => {
+        if (previewAbort.signal.aborted || !img || !img.isConnected) return;
+        if (res.ok && res.blobUrl) {
+          let finalImgSrc = res.blobUrl;
+          if (ext === 'svg' && res.blob && res.blob.type !== 'image/svg+xml') {
+            const svgBlob = new Blob([res.blob], { type: 'image/svg+xml' });
+            finalImgSrc = URL.createObjectURL(svgBlob);
+            registerActiveBlobUrl(finalImgSrc);
+          }
+          img.src = finalImgSrc;
+          img.style.display = 'block';
+          if (loadingEl) loadingEl.remove();
+        } else if (isDemo) {
+          img.src = getRealAssetUrl(doc);
+          img.style.display = 'block';
+          if (loadingEl) loadingEl.remove();
+        } else if (loadingEl) {
+          loadingEl.innerHTML = `
+            <div style="text-align:center;padding:24px;">
+              <p style="margin:0 0 12px;color:#e2e8f0;">${choose('تعذر تحميل معاينة الصورة.', 'Could not load image preview.')}</p>
+              <button type="button" class="btn btn-primary btn-sm" id="img-error-dl">${icon('download', 13)} ${choose('تنزيل الصورة', 'Download Image')}</button>
+            </div>
+          `;
+          document.getElementById('img-error-dl')?.addEventListener('click', () => downloadDocument(doc.id));
+        }
+      })
+      .catch(() => {});
 
     document.getElementById('img-zoom-in')?.addEventListener('click', () => {
       scale = Math.min(5.0, scale + 0.25);
@@ -899,28 +1247,56 @@ export async function openDocumentPreviewModal(docId) {
       }, { passive: false });
 
       viewportBox.addEventListener('pointerdown', (e) => {
-        isPanning = true;
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         try { viewportBox.setPointerCapture(e.pointerId); } catch (_) {}
-        startX = e.clientX - panX;
-        startY = e.clientY - panY;
-        viewportBox.style.cursor = 'grabbing';
+        if (activePointers.size === 2) {
+          const pts = Array.from(activePointers.values());
+          pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+          pinchStartScale = scale;
+          isPanning = false;
+        } else if (activePointers.size === 1) {
+          isPanning = true;
+          startX = e.clientX - panX;
+          startY = e.clientY - panY;
+          viewportBox.style.cursor = 'grabbing';
+        }
       });
 
       viewportBox.addEventListener('pointermove', (e) => {
+        if (activePointers.has(e.pointerId)) {
+          activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        }
+        if (activePointers.size === 2) {
+          const pts = Array.from(activePointers.values());
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          if (pinchStartDist > 0 && dist > 0) {
+            scale = Math.max(0.4, Math.min(5.0, pinchStartScale * (dist / pinchStartDist)));
+            updateTransform();
+          }
+          return;
+        }
         if (!isPanning) return;
         panX = e.clientX - startX;
         panY = e.clientY - startY;
         updateTransform();
       });
 
-      const endPan = () => {
-        isPanning = false;
-        viewportBox.style.cursor = 'grab';
+      const endPan = (e) => {
+        activePointers.delete(e.pointerId);
+        if (activePointers.size === 1) {
+          const remaining = Array.from(activePointers.values())[0];
+          isPanning = true;
+          startX = remaining.x - panX;
+          startY = remaining.y - panY;
+        } else {
+          isPanning = false;
+          pinchStartDist = 0;
+          viewportBox.style.cursor = 'grab';
+        }
       };
       viewportBox.addEventListener('pointerup', endPan);
       viewportBox.addEventListener('pointercancel', endPan);
 
-      // Double tap / double click to toggle zoom
       viewportBox.addEventListener('dblclick', () => {
         scale = scale === 1 ? 2 : 1;
         panX = 0;
@@ -932,23 +1308,20 @@ export async function openDocumentPreviewModal(docId) {
   }
 
   // ═════════════════════════════════════════════════════════════════════════════
-  // 3. RENDER 4K ARCHITECTURAL WALKTHROUGH VIDEOS
+  // 3. RENDER ARCHITECTURAL WALKTHROUGH VIDEOS
   // ═════════════════════════════════════════════════════════════════════════════
   if (isVideo) {
-    const videoSrc = getRealAssetUrl(doc);
-
     viewport.innerHTML = `
       <div style="width:100%;height:100%;display:flex;flex-direction:column;position:relative;background:#06090e;">
-        <!-- Video Header -->
         <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:rgba(15,23,42,0.95);border-bottom:1px solid #1e293b;color:#e2e8f0;font-size:12px;z-index:10;flex-wrap:wrap;gap:8px;">
           <div style="display:flex;align-items:center;gap:10px;">
-            <span style="font-weight:900;color:#8b5cf6;background:rgba(139,92,246,0.15);padding:3px 8px;border-radius:4px;">MP4 / 4K</span>
-            <span style="font-weight:700;color:#e2e8f0;">${choose('جولة الموقع ونسبة الإنجاز (Site Progress)', 'Walkthrough Video')}</span>
+            <span style="font-weight:900;color:#8b5cf6;background:rgba(139,92,246,0.15);padding:3px 8px;border-radius:4px;">${esc(fmt.ext)}</span>
+            <span style="font-weight:700;color:#e2e8f0;">${choose('مشغل الفيديو', 'Video Player')}</span>
             <span style="color:#64748b;">•</span>
-            <span style="color:#94a3b8;">${sizeFormatted}</span>
+            <span style="color:#94a3b8;">${esc(sizeFormatted)}</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <select id="video-playback-rate" style="background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">
+            <select id="video-playback-rate" class="doc-viewer-select" style="background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">
               <option value="0.75">0.75x</option>
               <option value="1" selected>1.0x ${choose('عادي', 'Normal')}</option>
               <option value="1.25">1.25x</option>
@@ -964,40 +1337,75 @@ export async function openDocumentPreviewModal(docId) {
           </div>
         </div>
 
-        <!-- Video Player Viewport -->
-        <div style="flex:1;position:relative;display:flex;align-items:center;justify-content:center;background:#000;overflow:hidden;">
-          <video 
-            id="darc-main-video-player" 
-            controls 
-            autoplay 
-            playsinline 
+        <div id="video-player-stage" style="flex:1;position:relative;display:flex;align-items:center;justify-content:center;background:#000;overflow:hidden;">
+          <video
+            id="darc-main-video-player"
+            controls
+            autoplay
+            playsinline
             webkit-playsinline
             preload="metadata"
             style="max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;outline:none;"
-            src="${esc(videoSrc)}"
-          >
-            <source src="${esc(videoSrc)}" type="video/mp4" />
-          </video>
+          ></video>
         </div>
 
-        <!-- Keyframe Jump Chips -->
-        <div style="padding:8px 16px;background:rgba(15,23,42,0.95);border-top:1px solid #1e293b;display:flex;align-items:center;gap:8px;overflow-x:auto;" class="touch-scroll">
-          <span style="font-size:11px;color:#94a3b8;white-space:nowrap;font-weight:700;display:inline-flex;align-items:center;gap:4px;">${icon('pin', 12)} <span>${choose('محطات الجولة:', 'Keyframes:')}</span></span>
-          <button type="button" class="video-jump-btn" data-sec="0" style="background:#1e293b;border:1px solid #334155;color:#38bdf8;padding:3px 10px;border-radius:14px;font-size:11px;cursor:pointer;white-space:nowrap;">
-            00:00 ${choose('المدخل والمجلس', 'Majlis & Entry')}
-          </button>
-          <button type="button" class="video-jump-btn" data-sec="4" style="background:#1e293b;border:1px solid #334155;color:#38bdf8;padding:3px 10px;border-radius:14px;font-size:11px;cursor:pointer;white-space:nowrap;">
-            00:04 ${choose('الصالة الرئيسية والبهو', 'Main Hall')}
-          </button>
-          <button type="button" class="video-jump-btn" data-sec="8" style="background:#1e293b;border:1px solid #334155;color:#38bdf8;padding:3px 10px;border-radius:14px;font-size:11px;cursor:pointer;white-space:nowrap;">
-            00:08 ${choose('المسبح والحديقة الخلفية', 'Courtyard & Pool')}
-          </button>
-        </div>
+        ${isDemo ? `
+          <div style="padding:8px 16px;background:rgba(15,23,42,0.95);border-top:1px solid #1e293b;display:flex;align-items:center;gap:8px;overflow-x:auto;" class="touch-scroll">
+            <span style="font-size:11px;color:#94a3b8;white-space:nowrap;font-weight:700;display:inline-flex;align-items:center;gap:4px;">${icon('pin', 12)} <span>${choose('محطات الجولة:', 'Keyframes:')}</span></span>
+            <button type="button" class="video-jump-btn" data-sec="0" style="background:#1e293b;border:1px solid #334155;color:#38bdf8;padding:3px 10px;border-radius:14px;font-size:11px;cursor:pointer;white-space:nowrap;">
+              00:00 ${choose('المدخل والمجلس', 'Majlis & Entry')}
+            </button>
+            <button type="button" class="video-jump-btn" data-sec="4" style="background:#1e293b;border:1px solid #334155;color:#38bdf8;padding:3px 10px;border-radius:14px;font-size:11px;cursor:pointer;white-space:nowrap;">
+              00:04 ${choose('الصالة الرئيسية والبهو', 'Main Hall')}
+            </button>
+            <button type="button" class="video-jump-btn" data-sec="8" style="background:#1e293b;border:1px solid #334155;color:#38bdf8;padding:3px 10px;border-radius:14px;font-size:11px;cursor:pointer;white-space:nowrap;">
+              00:08 ${choose('المسبح والحديقة الخلفية', 'Courtyard & Pool')}
+            </button>
+          </div>
+        ` : ''}
       </div>
     `;
 
     const vidEl = document.getElementById('darc-main-video-player');
     if (vidEl) {
+      const renderVideoError = () => {
+        const stage = document.getElementById('video-player-stage');
+        if (!stage || !stage.isConnected) return;
+        stage.innerHTML = `
+          <div style="color:#e2e8f0;text-align:center;padding:24px;">
+            <p style="margin:0 0 12px;">${choose('تعذر تشغيل الفيديو داخل المستعرض.', 'Could not stream video in browser.')}</p>
+            <button type="button" class="btn btn-primary btn-sm" id="video-err-dl">${icon('download', 13)} ${choose('تنزيل الفيديو', 'Download Video')}</button>
+          </div>
+        `;
+        document.getElementById('video-err-dl')?.addEventListener('click', () => downloadDocument(doc.id));
+      };
+
+      if (isDemo) {
+        vidEl.src = getRealAssetUrl(doc);
+      } else {
+        let triedBlobFallback = false;
+        vidEl.crossOrigin = 'use-credentials';
+        vidEl.addEventListener('error', () => {
+          if (triedBlobFallback || previewAbort.signal.aborted) {
+            renderVideoError();
+            return;
+          }
+          triedBlobFallback = true;
+          fetchDocumentStreamBlob(doc, previewAbort.signal)
+            .then((res) => {
+              if (previewAbort.signal.aborted || !vidEl.isConnected) return;
+              if (res.ok && res.blobUrl) {
+                vidEl.removeAttribute('crossorigin');
+                vidEl.src = res.blobUrl;
+              } else {
+                renderVideoError();
+              }
+            })
+            .catch(() => renderVideoError());
+        });
+        vidEl.src = buildApiDocumentUrl(doc.id, '?stream=1');
+      }
+
       document.querySelectorAll('.video-jump-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const sec = parseFloat(btn.dataset.sec || '0');
@@ -1026,9 +1434,239 @@ export async function openDocumentPreviewModal(docId) {
   }
 
   // ═════════════════════════════════════════════════════════════════════════════
+  // 3B. RENDER AUDIO FILES
+  // ═════════════════════════════════════════════════════════════════════════════
+  if (isAudio) {
+    viewport.innerHTML = `
+      <div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;background:var(--surface, #ffffff);color:var(--ink, #0f172a);">
+        <div style="max-width:520px;width:100%;background:var(--surface-soft, #f8fafc);border:1px solid var(--line, #e2e8f0);border-radius:16px;padding:28px 24px;text-align:center;">
+          <div style="width:60px;height:60px;margin:0 auto 14px;border-radius:14px;background:rgba(139,92,246,0.12);color:#7c3aed;display:flex;align-items:center;justify-content:center;font-weight:900;">${esc(fmt.ext)}</div>
+          <h3 style="margin:0 0 6px;font-size:16px;font-weight:800;word-break:break-word;">${esc(doc.originalName)}</h3>
+          <div style="font-size:12px;color:var(--muted, #64748b);margin-bottom:18px;">${esc(sizeFormatted)} • ${esc(version)}</div>
+          <div id="audio-player-container" style="margin-bottom:18px;color:var(--muted, #64748b);font-size:12px;">
+            ${choose('جارٍ تحميل الملف الصوتي...', 'Loading audio stream...')}
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="audio-download-btn" style="display:inline-flex;align-items:center;gap:6px;">
+            ${icon('download', 13)} ${choose('تنزيل الملف الصوتي', 'Download Audio')}
+          </button>
+        </div>
+      </div>
+    `;
+    document.getElementById('audio-download-btn')?.addEventListener('click', () => downloadDocument(doc.id));
+    const audioContainer = document.getElementById('audio-player-container');
+    if (audioContainer) {
+      const mountAudioStream = (srcUrl, withCreds) => {
+        audioContainer.innerHTML = `<audio id="darc-main-audio-player" controls autoplay ${withCreds ? 'crossorigin="use-credentials"' : ''} style="width:100%;" src="${esc(srcUrl)}"></audio>`;
+        return document.getElementById('darc-main-audio-player');
+      };
+      if (isDemo) {
+        const assetUrl = getRealAssetUrl(doc);
+        if (assetUrl) mountAudioStream(assetUrl, false);
+      } else {
+        let triedAudioFallback = false;
+        const audioEl = mountAudioStream(buildApiDocumentUrl(doc.id, '?stream=1'), true);
+        audioEl?.addEventListener('error', () => {
+          if (triedAudioFallback || previewAbort.signal.aborted) {
+            audioContainer.textContent = choose('تعذر تشغيل الملف الصوتي. استخدم زر التنزيل.', 'Could not stream audio. Use the Download button.');
+            return;
+          }
+          triedAudioFallback = true;
+          fetchDocumentStreamBlob(doc, previewAbort.signal)
+            .then((res) => {
+              if (previewAbort.signal.aborted || !audioContainer.isConnected) return;
+              if (res.ok && res.blobUrl) {
+                mountAudioStream(res.blobUrl, false);
+              } else {
+                audioContainer.textContent = choose('تعذر تشغيل الملف الصوتي. استخدم زر التنزيل.', 'Could not stream audio. Use the Download button.');
+              }
+            })
+            .catch(() => {
+              if (audioContainer.isConnected) {
+                audioContainer.textContent = choose('تعذر تشغيل الملف الصوتي. استخدم زر التنزيل.', 'Could not stream audio. Use the Download button.');
+              }
+            });
+        });
+      }
+    }
+    return;
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════
+  // 3C. RENDER REAL CSV TABLES
+  // ═════════════════════════════════════════════════════════════════════════════
+  if (isCsv) {
+    viewport.innerHTML = `
+      <div style="width:100%;height:100%;display:flex;flex-direction:column;background:var(--surface, #ffffff);overflow:hidden;">
+        <div style="background:#0f766e;color:#ffffff;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <span style="background:#ffffff;color:#0f766e;padding:4px 8px;border-radius:6px;font-weight:900;font-size:12px;">CSV</span>
+            <span style="font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(doc.originalName)}</span>
+          </div>
+          <button type="button" class="btn btn-sm" id="csv-download-btn" style="background:#ffffff;color:#0f766e;border:none;padding:5px 14px;border-radius:6px;font-weight:800;font-size:11px;cursor:pointer;">
+            ${icon('download', 13)} ${choose('تنزيل CSV', 'Download CSV')}
+          </button>
+        </div>
+        <div id="csv-viewer-body" style="flex:1;overflow:auto;padding:16px;" class="touch-scroll doc-custom-scrollbar">
+          <div style="padding:24px;text-align:center;color:var(--muted, #64748b);font-size:13px;">${choose('جارٍ قراءة بيانات الجدول...', 'Loading CSV table...')}</div>
+        </div>
+      </div>
+    `;
+    document.getElementById('csv-download-btn')?.addEventListener('click', () => downloadDocument(doc.id));
+
+    const parseCsv = (text) => {
+      const rows = [];
+      let row = [];
+      let cell = '';
+      let inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') { cell += '"'; i++; }
+          else if (ch === '"') { inQuotes = false; }
+          else { cell += ch; }
+        } else if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ',') {
+          row.push(cell); cell = '';
+        } else if (ch === '\r' && next === '\n') {
+          row.push(cell); rows.push(row); row = []; cell = ''; i++;
+        } else if (ch === '\n' || ch === '\r') {
+          row.push(cell); rows.push(row); row = []; cell = '';
+        } else {
+          cell += ch;
+        }
+      }
+      if (cell.length || row.length) {
+        row.push(cell);
+        rows.push(row);
+      }
+      return rows.filter(r => r.some(c => c.trim() !== ''));
+    };
+
+    const assetUrl = getRealAssetUrl(doc);
+    fetchBoundedText(assetUrl, previewAbort.signal, 512 * 1024)
+      .then(({ text: rawText, truncated: streamTruncated }) => {
+        const body = document.getElementById('csv-viewer-body');
+        if (previewAbort.signal.aborted || !body || !body.isConnected) return;
+        const parsedRows = parseCsv(rawText);
+        const rowTruncated = parsedRows.length > 500;
+        const rows = parsedRows.slice(0, 500);
+        const truncated = streamTruncated || rowTruncated;
+        if (!rows.length) {
+          body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted);">${choose('ملف CSV فارغ.', 'CSV file is empty.')}</div>`;
+          return;
+        }
+        const headers = rows[0];
+        const dataRows = rows.slice(1);
+        body.innerHTML = `
+          ${truncated ? `<div style="margin-bottom:10px;font-size:12px;color:var(--amber, #d97706);">${choose('يتم عرض أول 512 كيلوبايت / 500 صف فقط للأداء.', 'Showing first 512 KB / 500 rows for performance.')}</div>` : ''}
+          <table style="width:100%;border-collapse:collapse;font-size:12px;">
+            <thead>
+              <tr style="background:var(--surface-soft, #f1f5f9);border-bottom:2px solid var(--line, #cbd5e1);">
+                ${headers.map(h => `<th style="padding:8px 12px;text-align:start;font-weight:800;white-space:nowrap;">${esc(h)}</th>`).join('')}
+              </tr>
+            </thead>
+            <tbody>
+              ${dataRows.map(r => `
+                <tr style="border-bottom:1px solid var(--line, #e2e8f0);">
+                  ${headers.map((_, idx) => `<td style="padding:8px 12px;">${esc(r[idx] ?? '')}</td>`).join('')}
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      })
+      .catch(() => {
+        const body = document.getElementById('csv-viewer-body');
+        if (body && body.isConnected) {
+          body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted);">${choose('تعذر قراءة ملف CSV. استخدم زر التنزيل.', 'Could not load CSV data. Use the Download button.')}</div>`;
+        }
+      });
+    return;
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════
+  // 3D. RENDER PLAIN TEXT / JSON / MARKDOWN / LOG / YAML
+  // ═════════════════════════════════════════════════════════════════════════════
+  if (isText) {
+    viewport.innerHTML = `
+      <div style="width:100%;height:100%;display:flex;flex-direction:column;background:var(--surface, #ffffff);overflow:hidden;">
+        <div style="background:var(--surface-soft, #f8fafc);border-bottom:1px solid var(--line, #e2e8f0);padding:10px 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+            <span style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};padding:2px 8px;border-radius:6px;font-weight:800;font-size:11px;flex-shrink:0;">${esc(fmt.ext)}</span>
+            <span style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(doc.originalName)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button type="button" class="btn btn-soft btn-sm" id="text-copy-btn" disabled>${icon('copy', 13)} ${choose('نسخ المحتوى', 'Copy Text')}</button>
+            <button type="button" class="btn btn-primary btn-sm" id="text-download-btn">${icon('download', 13)} ${choose('تنزيل', 'Download')}</button>
+          </div>
+        </div>
+        <div id="text-viewer-body" style="flex:1;overflow:auto;padding:18px;" class="touch-scroll doc-custom-scrollbar">
+          <div style="padding:24px;text-align:center;color:var(--muted, #64748b);font-size:13px;">${choose('جارٍ تحميل محتوى الملف...', 'Loading file content...')}</div>
+        </div>
+      </div>
+    `;
+    document.getElementById('text-download-btn')?.addEventListener('click', () => downloadDocument(doc.id));
+
+    const assetUrl = getRealAssetUrl(doc);
+    fetchBoundedText(assetUrl, previewAbort.signal, 512 * 1024)
+      .then(({ text: rawText, truncated }) => {
+        const body = document.getElementById('text-viewer-body');
+        if (previewAbort.signal.aborted || !body || !body.isConnected) return;
+        let displayText = rawText;
+        if (ext === 'json' && !truncated) {
+          try { displayText = JSON.stringify(JSON.parse(displayText), null, 2); } catch (_) {}
+        }
+        const preDir = ['json', 'xml', 'yaml', 'yml'].includes(ext) ? 'ltr' : 'auto';
+        body.innerHTML = `
+          ${truncated ? `<div style="margin-bottom:10px;font-size:12px;color:var(--amber, #d97706);">${choose('تم اقتطاع العرض عند 512 كيلوبايت للأداء.', 'Preview truncated at 512 KB for performance.')}</div>` : ''}
+          <pre dir="${preDir}" style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.6;color:var(--ink, #0f172a);background:var(--surface-soft, #f8fafc);border:1px solid var(--line, #e2e8f0);border-radius:10px;padding:16px;">${esc(displayText)}</pre>
+        `;
+        const copyBtn = document.getElementById('text-copy-btn');
+        if (copyBtn) {
+          copyBtn.disabled = false;
+          copyBtn.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(displayText);
+              showToast(choose('تم نسخ محتوى الملف.', 'Copied text to clipboard.'));
+            } catch (_) {}
+          });
+        }
+      })
+      .catch(() => {
+        const body = document.getElementById('text-viewer-body');
+        if (body && body.isConnected) {
+          body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted);">${choose('تعذر قراءة محتوى الملف. استخدم زر التنزيل.', 'Could not load text content. Use the Download button.')}</div>`;
+        }
+      });
+    return;
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════
   // 4. RENDER AUTOCAD DWG / DXF & 3D BIM VECTOR BLUEPRINTS
   // ═════════════════════════════════════════════════════════════════════════════
   if (isCad || isBim) {
+    if (!isDemo && (ext !== 'dxf' || (doc.size || 0) > 15 * 1024 * 1024)) {
+      renderHonestFileCard({
+        title: doc.originalName,
+        subtitle: isBim ? choose('نموذج BIM هندسي', 'BIM Engineering Model') : choose('ملف رسم هندسي CAD', 'CAD Engineering Drawing'),
+        headerBg: '#0284c7',
+        badgeText: fmt.ext,
+        noteText: ext === 'dxf'
+          ? choose(
+            'حجم ملف DXF يتجاوز 15 ميجابايت، وللحفاظ على أداء المتصفح نوصي بتنزيله أو عرضه عبر برنامج AutoCAD أو Google Drive.',
+            'This DXF file exceeds 15 MB. To keep browser performance smooth, download the original file for AutoCAD or preview via Google Drive.'
+          )
+          : choose(
+            'ملفات CAD / BIM الثنائية (مثل DWG و RVT و IFC) تتطلب تطبيقاً هندسياً متخصصاً أو معاينة Google Drive. يمكنك تنزيل الملف الأصلي أو التبديل إلى Google Drive.',
+            'Binary CAD / BIM files (such as DWG, RVT, and IFC) require dedicated desktop software or Google Drive Cloud Preview. Download the original file or switch to Google Drive.'
+          ),
+        primaryDownloadLabel: choose('تنزيل ملف CAD / BIM', 'Download CAD / BIM')
+      });
+      return;
+    }
+
     let parsedDxf = null;
     const assetUrl = getRealAssetUrl(doc);
 
@@ -1060,13 +1698,13 @@ export async function openDocumentPreviewModal(docId) {
       <div style="width:100%;height:100%;position:relative;display:flex;flex-direction:column;background:#0c1015;user-select:none;">
         <!-- CAD Inspection Top Bar -->
         <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:rgba(16,20,24,0.95);border-bottom:1px solid #1e293b;color:#e2e8f0;font-size:12px;z-index:20;flex-wrap:wrap;gap:8px;">
-          <div style="display:flex;align-items:center;gap:12px;">
-            <span style="font-weight:900;color:#0284c7;background:rgba(2,132,199,0.15);padding:3px 8px;border-radius:4px;display:inline-flex;align-items:center;gap:4px;">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 200px;">
+            <span style="font-weight:900;color:#0284c7;background:rgba(2,132,199,0.15);padding:3px 8px;border-radius:4px;display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
               ${icon('compass', 13)} <span>CAD 2D</span>
             </span>
-            <span style="font-weight:700;color:#f8fafc;">${esc(doc.originalName)}</span>
-            <span style="color:#64748b;">•</span>
-            <span id="cad-coords" style="font-family:monospace;color:#38bdf8;font-size:11px;">X: 0.00m | Y: 0.00m</span>
+            <span style="font-weight:700;color:#f8fafc;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(doc.originalName)}">${esc(doc.originalName)}</span>
+            <span style="color:#64748b;flex-shrink:0;">•</span>
+            <span id="cad-coords" style="font-family:monospace;color:#38bdf8;font-size:11px;flex-shrink:0;">X: 0.00m | Y: 0.00m</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <button type="button" class="btn btn-sm" id="cad-zoom-in" style="background:#1e293b;border:1px solid #334155;color:#fff;padding:4px 8px;font-weight:700;display:inline-flex;align-items:center;">${icon('plus', 14)}</button>
@@ -1111,13 +1749,16 @@ export async function openDocumentPreviewModal(docId) {
 
       // Async Vector DXF Fetch & Parse Pipeline
       if (assetUrl && typeof window !== 'undefined' && window.fetch) {
-        fetch(assetUrl, assetUrl.startsWith('/api/') ? { credentials: 'include' } : undefined)
+        fetch(assetUrl, {
+          ...(assetUrl.includes('/api/') ? { credentials: 'include' } : {}),
+          signal: previewAbort.signal
+        })
           .then(r => r.ok ? r.text() : '')
           .then(textRes => {
-            if (!canvas.isConnected) return;
-            if (textRes && (textRes.includes('SECTION') || textRes.includes('ENTITIES'))) {
+            if (previewAbort.signal.aborted || !canvas.isConnected) return;
+            if (textRes && !textRes.startsWith('AutoCAD Binary DXF') && (textRes.includes('SECTION') || textRes.includes('ENTITIES'))) {
               const parsed = parseDxfAscii(textRes);
-              if (parsed && parsed.layers && parsed.layers.length > 0) {
+              if (parsed && parsed.entities && parsed.entities.length > 0) {
                 parsedDxf = parsed;
                 const toggleBar = viewport.querySelector('.cad-layer-bar');
                 if (toggleBar) {
@@ -1133,10 +1774,38 @@ export async function openDocumentPreviewModal(docId) {
                   toggleBar.querySelectorAll('.cad-layer-chk').forEach(chk => chk.addEventListener('change', drawCad));
                 }
                 drawCad();
+                return;
               }
             }
+            if (!isDemo) {
+              renderHonestFileCard({
+                title: doc.originalName,
+                subtitle: choose('ملف رسم هندسي CAD', 'CAD Engineering Drawing'),
+                headerBg: '#0284c7',
+                badgeText: fmt.ext,
+                noteText: choose(
+                  'تعذر تحليل هذا الملف كـ DXF نصي داخل المتصفح. يمكنك تنزيل الملف الأصلي وفتحه عبر برنامج AutoCAD أو معاينته عبر Google Drive.',
+                  'This file could not be parsed as ASCII DXF in the browser. You can download the original file for AutoCAD or preview via Google Drive.'
+                ),
+                primaryDownloadLabel: choose('تنزيل ملف CAD', 'Download CAD')
+              });
+            }
           })
-          .catch(() => {});
+          .catch(() => {
+            if (!previewAbort.signal.aborted && !isDemo) {
+              renderHonestFileCard({
+                title: doc.originalName,
+                subtitle: choose('ملف رسم هندسي CAD', 'CAD Engineering Drawing'),
+                headerBg: '#0284c7',
+                badgeText: fmt.ext,
+                noteText: choose(
+                  'تعذر تحميل ملف DXF للمعاينة المباشرة. يمكنك تنزيله مباشرة.',
+                  'Could not fetch DXF data for inline preview. You can download the file directly.'
+                ),
+                primaryDownloadLabel: choose('تنزيل ملف CAD', 'Download CAD')
+              });
+            }
+          });
       }
 
       function resizeCanvas() {
@@ -1202,29 +1871,35 @@ export async function openDocumentPreviewModal(docId) {
 
           parsedDxf.entities.forEach(e => {
             if (!activeLayers.has(e.layer)) return;
-            const color = layerColors[e.layer.toUpperCase()] || '#38bdf8';
-            if (e.type === 'LINE') {
+            const color = layerColors[(e.layer || '').toUpperCase()] || '#38bdf8';
+            if (e.type === 'LINE' && Number.isFinite(e.x1) && Number.isFinite(e.y1) && Number.isFinite(e.x2) && Number.isFinite(e.y2)) {
               ctx.beginPath();
               ctx.moveTo(e.x1 * 20, -e.y1 * 20);
               ctx.lineTo(e.x2 * 20, -e.y2 * 20);
               ctx.strokeStyle = color;
               ctx.lineWidth = Math.max(1, 2.5 / cadScale);
               ctx.stroke();
-            } else if (e.type === 'POINT') {
+            } else if (e.type === 'POINT' && Number.isFinite(e.x1) && Number.isFinite(e.y1)) {
               ctx.fillStyle = color;
               ctx.strokeStyle = '#ffffff';
               ctx.lineWidth = 1 / cadScale;
               const ptSize = Math.max(6, 12 / cadScale);
               ctx.fillRect(e.x1 * 20 - ptSize/2, -e.y1 * 20 - ptSize/2, ptSize, ptSize);
               ctx.strokeRect(e.x1 * 20 - ptSize/2, -e.y1 * 20 - ptSize/2, ptSize, ptSize);
-            } else if (e.type === 'CIRCLE') {
+            } else if (e.type === 'CIRCLE' && Number.isFinite(e.x1) && Number.isFinite(e.y1)) {
+              const r = Math.max(1, (Number.isFinite(e.radius) && e.radius > 0 ? e.radius : 1) * 20);
               ctx.beginPath();
-              ctx.arc(e.x1 * 20, -e.y1 * 20, (e.radius || 1) * 20, 0, Math.PI * 2);
+              ctx.arc(e.x1 * 20, -e.y1 * 20, r, 0, Math.PI * 2);
               ctx.strokeStyle = color;
               ctx.lineWidth = Math.max(1, 2 / cadScale);
               ctx.stroke();
             }
           });
+          ctx.restore();
+          return;
+        }
+
+        if (!isDemo) {
           ctx.restore();
           return;
         }
@@ -1360,17 +2035,24 @@ export async function openDocumentPreviewModal(docId) {
         ctx.restore();
       }
 
+      const resizeTimer = setTimeout(resizeCanvas, 50);
       window.addEventListener('resize', resizeCanvas);
       window.__docPreviewCleanups = window.__docPreviewCleanups || [];
-      window.__docPreviewCleanups.push(() => window.removeEventListener('resize', resizeCanvas));
-      setTimeout(resizeCanvas, 50);
+      window.__docPreviewCleanups.push(() => {
+        clearTimeout(resizeTimer);
+        window.removeEventListener('resize', resizeCanvas);
+      });
 
       // Layer change redraw
       viewport.querySelectorAll('.cad-layer-chk, #layer-axes, #layer-columns, #layer-walls, #layer-dims').forEach(chk => {
         chk?.addEventListener('change', drawCad);
       });
 
-      // Pan & Zoom handlers
+      // Pan & Zoom + 2-finger pinch handlers
+      const cadPointers = new Map();
+      let cadPinchStartDist = 0;
+      let cadPinchStartScale = 1;
+
       document.getElementById('cad-zoom-in')?.addEventListener('click', () => {
         cadScale = Math.min(4.0, cadScale * 1.25);
         drawCad();
@@ -1394,26 +2076,48 @@ export async function openDocumentPreviewModal(docId) {
       }, { passive: false });
 
       box.addEventListener('pointerdown', (e) => {
-        isDragging = true;
+        cadPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         try { box.setPointerCapture(e.pointerId); } catch (_) {}
-        dragStartX = e.clientX - cadPanX;
-        dragStartY = e.clientY - cadPanY;
-        box.style.cursor = 'grabbing';
+        if (cadPointers.size === 2) {
+          const pts = Array.from(cadPointers.values());
+          cadPinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+          cadPinchStartScale = cadScale;
+          isDragging = false;
+        } else {
+          isDragging = true;
+          dragStartX = e.clientX - cadPanX;
+          dragStartY = e.clientY - cadPanY;
+          box.style.cursor = 'grabbing';
+        }
       });
 
       box.addEventListener('pointermove', (e) => {
+        if (cadPointers.has(e.pointerId)) {
+          cadPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        }
         const rect = box.getBoundingClientRect();
         const mx = (((e.clientX - rect.left - (rect.width / 2) - cadPanX) / cadScale) / 20).toFixed(2);
         const my = (((e.clientY - rect.top - (rect.height / 2) - cadPanY) / cadScale) / 20).toFixed(2);
         if (coordsEl) coordsEl.textContent = `X: ${mx}m | Y: ${my}m`;
 
+        if (cadPointers.size === 2) {
+          const pts = Array.from(cadPointers.values());
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          if (cadPinchStartDist > 0 && dist > 0) {
+            cadScale = Math.max(0.3, Math.min(4.0, cadPinchStartScale * (dist / cadPinchStartDist)));
+            drawCad();
+          }
+          return;
+        }
         if (!isDragging) return;
         cadPanX = e.clientX - dragStartX;
         cadPanY = e.clientY - dragStartY;
         drawCad();
       });
 
-      const stopDrag = () => {
+      const stopDrag = (e) => {
+        cadPointers.delete(e.pointerId);
+        if (cadPointers.size < 2) cadPinchStartDist = 0;
         isDragging = false;
         box.style.cursor = 'crosshair';
       };
@@ -1429,6 +2133,20 @@ export async function openDocumentPreviewModal(docId) {
   // 5. RENDER EXCEL SPREADSHEETS (INTERACTIVE BOQ DATA GRID)
   // ═════════════════════════════════════════════════════════════════════════════
   if (isExcel) {
+    if (!isDemo) {
+      renderHonestFileCard({
+        title: doc.originalName,
+        subtitle: choose('جدول بيانات Microsoft Excel', 'Microsoft Excel Spreadsheet'),
+        headerBg: '#107c41',
+        badgeText: 'XLSX',
+        noteText: choose(
+          'ملفات جداول البيانات الثنائية (XLS / XLSX) لا تُعرض ببيانات نموذجية. يمكنك تنزيل الملف الأصلي مباشرة أو عرضه عبر Google Drive إن كان متصلاً.',
+          'Binary Excel spreadsheets (XLS / XLSX) are never replaced with mock data. Download the original file directly or preview via Google Drive when linked.'
+        ),
+        primaryDownloadLabel: choose('تنزيل ملف Excel', 'Download Spreadsheet')
+      });
+      return;
+    }
     const sheetsData = [
       {
         id: 'structural',
@@ -1619,6 +2337,20 @@ export async function openDocumentPreviewModal(docId) {
   // 6. RENDER WORD DOCUMENTS (EXECUTIVE TECHNICAL SPECIFICATIONS)
   // ═════════════════════════════════════════════════════════════════════════════
   if (isWord) {
+    if (!isDemo) {
+      renderHonestFileCard({
+        title: doc.originalName,
+        subtitle: choose('مستند Microsoft Word', 'Microsoft Word Document'),
+        headerBg: '#2b579a',
+        badgeText: 'DOCX',
+        noteText: choose(
+          'مستندات Word الثنائية (DOC / DOCX) جاهزة للتنزيل المباشر أو المعاينة عبر Google Drive دون أي نصوص افتراضية.',
+          'Binary Word documents (DOC / DOCX) are ready for direct download or Google Drive Cloud Preview without placeholder text.'
+        ),
+        primaryDownloadLabel: choose('تنزيل مستند Word', 'Download Word File')
+      });
+      return;
+    }
     viewport.innerHTML = `
       <div style="width:100%;height:100%;display:flex;flex-direction:column;background:#1e242c;overflow:hidden;">
         <!-- Word Header -->
@@ -1662,7 +2394,7 @@ export async function openDocumentPreviewModal(docId) {
               <div style="text-align:end;font-size:11px;color:#64748b;">
                 <div><strong>${choose('رقم الوثيقة:', 'Doc Code:')}</strong> SPEC-2026-VILLA-01-REV03</div>
                 <div><strong>${choose('تاريخ الاعتماد:', 'Date:')}</strong> 2026-11-01</div>
-                <div><span class="status-badge approved" style="font-size:10px;display:inline-flex;align-items:center;gap:4px;margin-top:4px;">${icon('check', 11)} معتمد للتنفيذ (Approved for Construction)</span></div>
+                <div><span class="status-badge approved" style="font-size:10px;display:inline-flex;align-items:center;gap:4px;margin-top:4px;">${icon('check', 11)} ${choose('معتمد للتنفيذ', 'Approved for Construction')}</span></div>
               </div>
             </div>
 
@@ -1757,6 +2489,20 @@ export async function openDocumentPreviewModal(docId) {
   // 7. RENDER PRESENTATIONS (INTERACTIVE ARCHITECTURAL SLIDE DECK)
   // ═════════════════════════════════════════════════════════════════════════════
   if (isPpt) {
+    if (!isDemo) {
+      renderHonestFileCard({
+        title: doc.originalName,
+        subtitle: choose('عرض تقديمي PowerPoint', 'Microsoft PowerPoint Presentation'),
+        headerBg: '#d24726',
+        badgeText: 'PPTX',
+        noteText: choose(
+          'العروض التقديمية الثنائية (PPT / PPTX) جاهزة للتنزيل المباشر أو المعاينة عبر Google Drive.',
+          'Binary PowerPoint presentations (PPT / PPTX) are ready for direct download or Google Drive Cloud Preview.'
+        ),
+        primaryDownloadLabel: choose('تنزيل العرض التقديمي', 'Download Presentation')
+      });
+      return;
+    }
     const slides = [
       {
         number: 1,
@@ -1887,8 +2633,8 @@ export async function openDocumentPreviewModal(docId) {
             </div>
             <div style="background:rgba(139,92,246,0.06);border:1px solid rgba(139,92,246,0.25);border-radius:12px;padding:24px;text-align:center;">
               <div style="margin-bottom:12px;color:#8b5cf6;display:flex;justify-content:center;">${icon('construction', 44)}</div>
-              <h4 style="color:#f8fafc;margin:0 0 6px;">4.20m Column-Free Overhang</h4>
-              <p style="color:#94a3b8;font-size:12px;margin:0;">SBC 304 Reinforced Concrete Engineering Verification</p>
+              <h4 style="color:#f8fafc;margin:0 0 6px;">${choose('بروز حر بطول 4.20م بدون أعمدة', '4.20m Column-Free Overhang')}</h4>
+              <p style="color:#94a3b8;font-size:12px;margin:0;">${choose('التحقق الإنشائي وفق كود SBC 304', 'SBC 304 Reinforced Concrete Verification')}</p>
             </div>
           </div>
         `
@@ -1962,7 +2708,7 @@ export async function openDocumentPreviewModal(docId) {
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <span id="ppt-slide-counter" style="font-size:12px;font-weight:800;background:rgba(0,0,0,0.25);padding:4px 10px;border-radius:12px;">شريحة 1 / 6</span>
+            <span id="ppt-slide-counter" style="font-size:12px;font-weight:800;background:rgba(0,0,0,0.25);padding:4px 10px;border-radius:12px;">${choose('شريحة', 'Slide')} 1 / ${slides.length}</span>
             <button type="button" class="btn btn-sm" id="ppt-download-btn" style="background:#ffffff;color:#d24726;border:none;padding:5px 14px;border-radius:6px;font-weight:800;font-size:11px;cursor:pointer;">
               ${icon('download', 13)} ${choose('تنزيل PPTX الأصلي', 'Download PPTX')}
             </button>
@@ -2011,16 +2757,25 @@ export async function openDocumentPreviewModal(docId) {
     document.getElementById('ppt-next-btn')?.addEventListener('click', goNext);
     document.getElementById('ppt-prev-btn')?.addEventListener('click', goPrev);
 
-    // Keyboard arrow keys
+    // Keyboard arrow keys (RTL-aware)
+    const isRtlDeck = () => state.lang === 'ar' || (typeof document !== 'undefined' && document.documentElement?.dir === 'rtl');
     const arrowKeyHandler = (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') goNext();
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') goPrev();
+      const rtl = isRtlDeck();
+      if (e.key === 'ArrowRight') {
+        if (rtl) goPrev(); else goNext();
+      } else if (e.key === 'ArrowLeft') {
+        if (rtl) goNext(); else goPrev();
+      } else if (e.key === 'ArrowDown') {
+        goNext();
+      } else if (e.key === 'ArrowUp') {
+        goPrev();
+      }
     };
     window.addEventListener('keydown', arrowKeyHandler);
     window.__docPreviewCleanups = window.__docPreviewCleanups || [];
     window.__docPreviewCleanups.push(() => window.removeEventListener('keydown', arrowKeyHandler));
 
-    // Touch Swipe Gestures for iOS / Android
+    // Touch Swipe Gestures (RTL-aware)
     const touchWrapper = document.getElementById('ppt-touch-wrapper');
     if (touchWrapper) {
       let touchStartX = 0;
@@ -2032,8 +2787,12 @@ export async function openDocumentPreviewModal(docId) {
         const touchEndX = e.changedTouches[0].screenX;
         const diff = touchEndX - touchStartX;
         if (Math.abs(diff) > 40) {
-          if (diff < 0) goNext(); // Swipe left
-          else goPrev();          // Swipe right
+          const rtl = isRtlDeck();
+          if (diff < 0) {
+            if (rtl) goPrev(); else goNext();
+          } else {
+            if (rtl) goNext(); else goPrev();
+          }
         }
       }, { passive: true });
     }

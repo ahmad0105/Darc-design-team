@@ -506,7 +506,7 @@ app.use('/api/*', async (c, next) => {
     if (path === '/api/documents' || path === '/api/documents/') return c.json({ documents: demoData.documents });
     if (path.startsWith('/api/documents/')) {
       const id = path.split('/')[3];
-      const d = demoData.documents.find(x => x.id === id) || demoData.documents.find(x => x.originalName === id) || demoData.documents[0];
+      const d = demoData.documents.find(x => x.id === id) || demoData.documents.find(x => x.originalName === id);
       if (!d) return c.json({ error: 'المستند غير موجود' }, 404);
       const isDownload = c.req.query('download') === '1' || c.req.query('export') === 'download';
       const isStream = c.req.query('stream') === '1';

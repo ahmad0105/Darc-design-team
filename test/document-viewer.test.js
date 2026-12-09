@@ -1,159 +1,501 @@
-// Automated Regression Test Suite: Universal Document Viewer & Responsive Cross-Platform Verification
-import assert from 'node:assert';
-import { 
-  getFileFormatInfo, 
-  extractDrawingVersion, 
-  detectDocumentDiscipline, 
-  getDisciplineInfo 
+// Automated Regression Test Suite: Universal Document Viewer, Security & Cross-Layer Pipeline
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Hono } from 'hono';
+
+import { state } from '../public/src/core/state.js';
+import { api } from '../public/src/core/api.js';
+import {
+  getFileFormatInfo,
+  extractDrawingVersion,
+  detectDocumentDiscipline,
+  getDisciplineInfo,
+  isDangerousClientFile
 } from '../public/src/core/utils.js';
-import { 
-  getDocumentShareableLink, 
-  getRealAssetUrl, 
-  GDRIVE_ROOT_FOLDER_ID, 
+import {
+  getDocumentShareableLink,
+  getRealAssetUrl,
+  GDRIVE_ROOT_FOLDER_ID,
   GDRIVE_ROOT_FOLDER_URL,
   parseDxfAscii,
   computeDxfBounds
 } from '../public/src/features/documents/doc-viewer.js';
+import documentsApp, {
+  isDangerousFile,
+  canUserApprove,
+  extractCanonicalDrawingStem,
+  extractDriveFileId,
+  autoSupersedePriorVersions
+} from '../darc-cloud-backend/src/features/documents/documents.routes.js';
+import { payloadLimitMiddleware } from '../darc-cloud-backend/src/core/security.js';
+import { invalidateRolesCache } from '../darc-cloud-backend/src/utils/permissions.js';
 
-console.log('--- Running Universal Document Viewer & Multi-Format Cross-Platform Test Suite ---');
+function createDocsMockDb({
+  roles = [],
+  projects = [],
+  projectMembers = [],
+  tasks = [],
+  documents = []
+} = {}) {
+  const updatedPayloads = [];
 
-async function runTests() {
-  // 1. Test Format Identification & Categorization across all 9 critical formats
-  const formatsToTest = [
-    { filename: 'DARC-VILLA-ARCH-A101_Rev03.pdf', expectedExt: 'PDF', isPdf: true },
-    { filename: 'SKYLINE-CW-SECTION-DETAILS-DWG.pdf', expectedExt: 'PDF', isPdf: true },
-    { filename: 'RED-SEA-RESORT-MASTERPLAN-APPROVED.pdf', expectedExt: 'PDF', isPdf: true },
-    { filename: 'DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx', expectedExt: 'XLSX', isExcel: true },
-    { filename: 'DARC-PALM-VILLA-TECHNICAL-SPECIFICATIONS.docx', expectedExt: 'DOCX', isWord: true },
-    { filename: 'DARC-ARCHITECTURAL-CONCEPT-PRESENTATION.pptx', expectedExt: 'PPTX', isPpt: true },
-    { filename: 'DARC-STRUCTURAL-LAYOUT-V2.dwg', expectedExt: 'DWG', isCad: true },
-    { filename: 'PALM_VILLA_MAJLIS_3D_RENDER_4K.jpg', expectedExt: 'JPG', isImg: true },
-    { filename: 'DARC-VILLA-SITE-PROGRESS-WALKTHROUGH.mp4', expectedExt: 'MP4', isVideo: true },
-    { filename: 'DARC-FULL-TENDER-PACKAGE.zip', expectedExt: 'ZIP', isZip: true }
-  ];
-
-  for (const item of formatsToTest) {
-    const info = getFileFormatInfo(item.filename);
-    assert.strictEqual(info.ext, item.expectedExt, `File ${item.filename} should match ext ${item.expectedExt}`);
-    if (item.isPdf) assert.strictEqual(info.isPdf, true, `${item.filename} must be identified as PDF`);
-    if (item.isExcel) assert.strictEqual(info.isExcel, true, `${item.filename} must be identified as Excel`);
-    if (item.isWord) assert.strictEqual(info.isWord, true, `${item.filename} must be identified as Word`);
-    if (item.isPpt) assert.strictEqual(info.isPpt, true, `${item.filename} must be identified as PPT`);
-    if (item.isCad) assert.strictEqual(info.isCad, true, `${item.filename} must be identified as CAD`);
-    if (item.isImg) assert.strictEqual(info.isImg, true, `${item.filename} must be identified as Image`);
-    if (item.isVideo) assert.strictEqual(info.isVideo, true, `${item.filename} must be identified as Video`);
-    if (item.isZip) assert.strictEqual(info.isZip, true, `${item.filename} must be identified as Zip`);
+  function tableRows(table) {
+    if (table === 'roles') return roles;
+    if (table === 'projects') return projects;
+    if (table === 'project_members') return projectMembers;
+    if (table === 'tasks') return tasks;
+    if (table === 'documents') return documents;
+    return [];
   }
-  console.log('✓ Test 1: All 10 architectural and engineering formats accurately classified (10/10)');
 
-  // 2. Test Drawing Version Extraction
-  assert.strictEqual(extractDrawingVersion('DARC-VILLA-ARCH-A101_Rev03.pdf'), 'V3');
-  assert.strictEqual(extractDrawingVersion('DARC-STRUCTURAL-LAYOUT-V2.dwg'), 'V2');
-  assert.strictEqual(extractDrawingVersion('SPEC-2026-v4.docx'), 'V4');
-  console.log('✓ Test 2: Architectural revision markers (Rev03, V2, V4) successfully parsed (3/3)');
+  return {
+    updatedPayloads,
+    from(table) {
+      let op = 'select';
+      let updatePayload = null;
+      const filters = [];
 
-  // 3. Test getDocumentShareableLink Security & Robust Fallbacks
-  const mockDemoDoc = {
-    id: 'doc_demo_01',
-    originalName: 'DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx',
-    driveFileId: GDRIVE_ROOT_FOLDER_ID
+      const builder = {
+        select() {
+          return builder;
+        },
+        update(payload) {
+          op = 'update';
+          updatePayload = payload;
+          return builder;
+        },
+        insert(rows) {
+          op = 'insert';
+          updatePayload = rows;
+          return builder;
+        },
+        eq(col, val) {
+          filters.push((row) => row[col] === val);
+          return builder;
+        },
+        neq(col, val) {
+          filters.push((row) => row[col] !== val);
+          return builder;
+        },
+        in(col, vals) {
+          filters.push((row) => Array.isArray(vals) && vals.includes(row[col]));
+          return builder;
+        },
+        is(col, val) {
+          filters.push((row) => (val === null ? row[col] == null : row[col] === val));
+          return builder;
+        },
+        lte(col, val) {
+          filters.push((row) => !row[col] || String(row[col]) <= String(val));
+          return builder;
+        },
+        ilike(col, pattern) {
+          const rawPrefix = String(pattern || '').replace(/%$/, '').replace(/\\([%_\\])/g, '$1').toLowerCase();
+          filters.push((row) => String(row[col] || '').toLowerCase().startsWith(rawPrefix));
+          return builder;
+        },
+        order() {
+          return builder;
+        },
+        limit() {
+          return builder;
+        },
+        async execute() {
+          const rows = tableRows(table);
+          const matched = rows.filter((r) => filters.every((fn) => fn(r)));
+          if (op === 'update') {
+            matched.forEach((r) => Object.assign(r, updatePayload));
+            updatedPayloads.push({ table, updatePayload, matchedIds: matched.map((r) => r.id) });
+            return { data: matched, error: null };
+          }
+          if (op === 'insert') {
+            return { data: Array.isArray(updatePayload) ? updatePayload : [updatePayload], error: null };
+          }
+          return { data: matched, error: null };
+        },
+        async maybeSingle() {
+          const res = await builder.execute();
+          return { data: res.data[0] || null, error: res.error };
+        },
+        async single() {
+          const res = await builder.execute();
+          const row = res.data[0] || null;
+          return { data: row, error: row ? null : { code: 'PGRST116', message: 'No rows' } };
+        },
+        then(resolve, reject) {
+          return builder.execute().then(resolve, reject);
+        }
+      };
+      return builder;
+    }
   };
-  const demoShareLink = getDocumentShareableLink(mockDemoDoc);
-  assert.strictEqual(demoShareLink, '/assets/DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx', 'Demo doc must resolve to isolated safe local asset and NEVER expose GDRIVE_ROOT_FOLDER_URL');
-
-  const mockRealFallbackDoc = {
-    id: 'doc_real_fallback',
-    originalName: 'COMPANY-ARCH-DOC.pdf'
-  };
-  const realFallbackLink = getDocumentShareableLink(mockRealFallbackDoc);
-  assert.strictEqual(realFallbackLink, GDRIVE_ROOT_FOLDER_URL, 'Real production doc fallback link must resolve to deliverables folder');
-
-  const mockRealDoc = {
-    id: 'doc_real_99',
-    originalName: 'STRUCTURAL-FINAL.pdf',
-    driveFileId: '1AbCdEfGhIjKlMnOpQrStUvWxYz123456'
-  };
-  const realShareLink = getDocumentShareableLink(mockRealDoc);
-  assert.strictEqual(realShareLink, 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz123456/view?usp=sharing');
-
-  console.log('✓ Test 3: Google Drive shareable URLs resolve genuine safe view links (2/2)');
-
-  // 4. Test getRealAssetUrl for Demo and Master Assets
-  const demoExcelDoc = {
-    id: 'doc_demo_07',
-    projectId: 'prj_demo_villa',
-    originalName: 'DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx'
-  };
-  const resolvedExcelUrl = getRealAssetUrl(demoExcelDoc);
-  assert.strictEqual(resolvedExcelUrl, '/assets/DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx');
-
-  const demoWalkthroughDoc = {
-    id: 'doc_demo_05',
-    projectId: 'prj_demo_villa',
-    originalName: 'DARC-VILLA-SITE-PROGRESS-WALKTHROUGH.mp4'
-  };
-  const resolvedWalkthroughUrl = getRealAssetUrl(demoWalkthroughDoc);
-  assert.strictEqual(resolvedWalkthroughUrl, '/assets/DARC-VILLA-SITE-PROGRESS-WALKTHROUGH.mp4');
-
-  const demoCadDoc = {
-    id: 'doc_demo_06',
-    projectId: 'prj_demo_villa',
-    originalName: 'DARC-STRUCTURAL-LAYOUT-V2.dwg'
-  };
-  const resolvedCadUrl = getRealAssetUrl(demoCadDoc);
-  assert.strictEqual(resolvedCadUrl, '/assets/DARC-STRUCTURAL-LAYOUT-V2.dwg');
-
-  console.log('✓ Test 4: Master assets stream cleanly from pre-bundled assets (3/3)');
-
-  // 5. Test Path Traversal Protection
-  const maliciousDoc = {
-    id: 'doc_attack',
-    originalName: '../../../../etc/passwd'
-  };
-  const safePath = getRealAssetUrl(maliciousDoc);
-  assert.ok(!safePath.includes('../'), 'Path traversal must be neutralized');
-  console.log('✓ Test 5: Strict SSRF and Path Traversal protection enforced (1/1)');
-
-  // 6. Test Multi-Discipline Detection & Taxonomy Engine
-  const disciplineTestCases = [
-    { doc: { originalName: 'DARC-VILLA-ARCH-A101_Rev03.pdf' }, expected: 'architectural' },
-    { doc: { originalName: 'DARC-STRUCTURAL-LAYOUT-V2.dwg' }, expected: 'structural' },
-    { doc: { originalName: 'DARC-BEAM-COLUMN-CALCULATION.pdf' }, expected: 'structural' },
-    { doc: { originalName: 'BUILDING-MEP-HVAC-COORDINATION.pdf' }, expected: 'mep' },
-    { doc: { originalName: 'VILLA-ELECTRICAL-LIGHTING-LAYOUT.dwg' }, expected: 'mep' },
-    { doc: { originalName: 'DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx' }, expected: 'boq' },
-    { doc: { originalName: 'DARC-PALM-VILLA-TECHNICAL-SPECIFICATIONS.docx' }, expected: 'boq' },
-    { doc: { originalName: 'MAIN-CONTRACT-AGREEMENT-SIGNED.pdf' }, expected: 'contracts' },
-    { doc: { originalName: 'MUNICIPALITY-BUILDING-PERMIT-2026.pdf' }, expected: 'contracts' },
-    { doc: { originalName: 'SITE-PHOTO.jpg', discipline: 'mep' }, expected: 'mep' }
-  ];
-
-  for (const tc of disciplineTestCases) {
-    const detected = detectDocumentDiscipline(tc.doc);
-    assert.strictEqual(detected, tc.expected, `Document ${tc.doc.originalName} should be detected as ${tc.expected}, got ${detected}`);
-    const info = getDisciplineInfo(detected);
-    assert.ok(info.labelAr && info.labelEn && info.color && info.bg, `Discipline info for ${detected} must contain localized labels and theme colors`);
-  }
-  console.log('✓ Test 6: Engineering discipline taxonomy (Architectural, Structural, MEP, BOQ, Contracts) verified (10/10)');
-
-  // 7. Test Real Architectural Vector DXF Parser & Bounds Computation
-  const sampleDxfText = `0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nWALLS\n10\n0.0\n20\n0.0\n11\n30.0\n21\n0.0\n0\nPOINT\n8\nCOLUMNS\n10\n15.0\n20\n10.0\n0\nENDSEC\n0\nEOF`;
-  const parsedDxf = parseDxfAscii(sampleDxfText);
-  assert.ok(parsedDxf, 'DXF parser must return parsed result');
-  assert.strictEqual(parsedDxf.entities.length, 2, 'Should parse 2 entities');
-  assert.deepStrictEqual(parsedDxf.layers, ['WALLS', 'COLUMNS'], 'Should extract WALLS and COLUMNS layers');
-  
-  const bounds = computeDxfBounds(parsedDxf.entities);
-  assert.strictEqual(bounds.minX, 0);
-  assert.strictEqual(bounds.maxX, 30);
-  assert.strictEqual(bounds.minY, 0);
-  assert.strictEqual(bounds.maxY, 10);
-  console.log('✓ Test 7: Real Vector DXF Parser & Bounds Computation verified (1/1)');
-
-  console.log('--- All Universal Document Viewer & Responsive Cross-Platform Tests Passed (30/30) ---');
 }
 
-runTests().catch(err => {
-  console.error('Test Suite Failed:', err);
-  process.exit(1);
+function mountDocumentsApp({ userId = 'usr_admin', roleId = 'admin', supabase = null, isDemo = false, env = {} } = {}) {
+  const app = new Hono();
+  app.use('*', async (c, next) => {
+    c.set('userId', userId);
+    c.set('roleId', roleId);
+    c.set('supabase', supabase);
+    c.set('isDemo', isDemo);
+    await next();
+  });
+  app.route('/api/documents', documentsApp);
+  return {
+    request: (url, init = {}) => app.fetch(new Request(url, init), { _db: supabase, ...env })
+  };
+}
+
+test('--- Universal Document Viewer, Security & Cross-Layer Regression Suite ---', async (t) => {
+  await t.test('1. Format Identification, SVG Support & Revision/Discipline Taxonomy', () => {
+    const formatsToTest = [
+      { filename: 'DARC-VILLA-ARCH-A101_Rev03.pdf', expectedExt: 'PDF', flag: 'isPdf' },
+      { filename: 'DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx', expectedExt: 'XLSX', flag: 'isExcel' },
+      { filename: 'DARC-PALM-VILLA-TECHNICAL-SPECIFICATIONS.docx', expectedExt: 'DOCX', flag: 'isWord' },
+      { filename: 'DARC-ARCHITECTURAL-CONCEPT-PRESENTATION.pptx', expectedExt: 'PPTX', flag: 'isPpt' },
+      { filename: 'DARC-STRUCTURAL-LAYOUT-V2.dwg', expectedExt: 'DWG', flag: 'isCad' },
+      { filename: 'PALM_VILLA_MAJLIS_3D_RENDER_4K.jpg', expectedExt: 'JPG', flag: 'isImg' },
+      { filename: 'VECTOR-DETAIL.svg', expectedExt: 'SVG', flag: 'isImg' },
+      { filename: 'DARC-VILLA-SITE-PROGRESS-WALKTHROUGH.mp4', expectedExt: 'MP4', flag: 'isVideo' },
+      { filename: 'DARC-FULL-TENDER-PACKAGE.zip', expectedExt: 'ZIP', flag: 'isZip' }
+    ];
+
+    for (const item of formatsToTest) {
+      const info = getFileFormatInfo(item.filename);
+      assert.equal(info.ext, item.expectedExt);
+      assert.equal(info[item.flag], true, `${item.filename} must set ${item.flag}`);
+    }
+
+    assert.equal(extractDrawingVersion('DARC-VILLA-ARCH-A101_Rev03.pdf'), 'V3');
+    assert.equal(extractDrawingVersion('DARC-STRUCTURAL-LAYOUT-V2.dwg'), 'V2');
+    assert.equal(extractDrawingVersion('SPEC-2026-v4.docx'), 'V4');
+
+    const disciplineCases = [
+      { doc: { originalName: 'DARC-VILLA-ARCH-A101_Rev03.pdf' }, expected: 'architectural' },
+      { doc: { originalName: 'DARC-STRUCTURAL-LAYOUT-V2.dwg' }, expected: 'structural' },
+      { doc: { originalName: 'BUILDING-MEP-HVAC-COORDINATION.pdf' }, expected: 'mep' },
+      { doc: { originalName: 'DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx' }, expected: 'boq' },
+      { doc: { originalName: 'MAIN-CONTRACT-AGREEMENT-SIGNED.pdf' }, expected: 'contracts' },
+      { doc: { originalName: 'SITE-PHOTO.jpg', discipline: 'mep' }, expected: 'mep' }
+    ];
+    for (const tc of disciplineCases) {
+      const detected = detectDocumentDiscipline(tc.doc);
+      assert.equal(detected, tc.expected);
+      const info = getDisciplineInfo(detected);
+      assert.ok(info.labelAr && info.labelEn && info.color && info.bg);
+    }
+  });
+
+  await t.test('2. Shareable Link Host Validation, Real Stream API_BASE Routing & DXF NaN Safety', () => {
+    state.data = { isDemo: false, user: { id: 'usr_real', roleId: 'team_member' } };
+
+    // Malicious javascript:/non-http URI containing drive.google.com substring must be rejected
+    const spoofedJs = {
+      id: 'doc_spoof_01',
+      originalName: 'plan.pdf',
+      diskFilename: "javascript:alert('https://drive.google.com/drive/folders/12345678901234567890')"
+    };
+    assert.equal(getDocumentShareableLink(spoofedJs), GDRIVE_ROOT_FOLDER_URL);
+
+    // Non-Google host must never be rewritten into a Google Drive file URL
+    const spoofedCdn = {
+      id: 'doc_spoof_02',
+      originalName: 'plan.pdf',
+      diskFilename: 'https://cdn.example.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz123456/view'
+    };
+    assert.equal(getDocumentShareableLink(spoofedCdn).startsWith('https://drive.google.com/'), false);
+
+    // Real Google Drive file ID yields canonical Google Drive share URL
+    const realDoc = {
+      id: 'doc_real_99',
+      originalName: 'STRUCTURAL-FINAL.pdf',
+      driveFileId: '1AbCdEfGhIjKlMnOpQrStUvWxYz123456'
+    };
+    assert.equal(
+      getDocumentShareableLink(realDoc),
+      'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz123456/view?usp=sharing'
+    );
+
+    // Production getRealAssetUrl routes Drive-backed files through authenticated API stream proxy
+    assert.equal(
+      getRealAssetUrl({ id: 'doc_real 99', originalName: 'STRUCTURAL-FINAL.pdf', diskFilename: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz123456/view' }),
+      '/api/documents/doc_real%2099?stream=1'
+    );
+
+    // Demo doc never leaks Drive URL and neutralizes path traversal
+    assert.equal(
+      getRealAssetUrl({ id: 'doc_demo_07', projectId: 'prj_demo_villa', originalName: 'DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx' }),
+      '/assets/DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx'
+    );
+    assert.equal(getRealAssetUrl({ id: 'doc_attack', originalName: '../../../../etc/passwd' }).includes('../'), false);
+
+    // Malformed & NaN DXF values must never pollute parsed geometry or bounds
+    const sampleDxf = [
+      '0', 'SECTION', '2', 'ENTITIES',
+      '0', 'LINE', '8', 'WALLS', '10', '0.0', '20', '0.0', '11', '30.0', '21', '0.0',
+      '0', 'POINT', '8', 'COLUMNS', '10', '15.0', '20', '10.0',
+      '0', 'LINE', '8', 'CORRUPT', '10', 'NaN', '20', 'Infinity', '11', 'bad', '21', '5',
+      '0', 'ENDSEC', '0', 'EOF'
+    ].join('\n');
+    const parsedDxf = parseDxfAscii(sampleDxf);
+    assert.equal(parsedDxf.entities.length, 3);
+    assert.equal(parsedDxf.entities[2].x1, undefined);
+    assert.equal(parsedDxf.entities[2].y1, undefined);
+    const bounds = computeDxfBounds(parsedDxf.entities);
+    assert.deepEqual({ minX: bounds.minX, maxX: bounds.maxX, minY: bounds.minY, maxY: bounds.maxY }, {
+      minX: 0, maxX: 30, minY: 0, maxY: 10
+    });
+
+    // Binary DXF header must return null; ASCII DXF without explicit layer (8) must default to ['0']
+    assert.equal(parseDxfAscii('AutoCAD Binary DXF\r\n\x1a\x00'), null);
+    const implicitLayerDxf = parseDxfAscii('0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n5\n21\n5\n0\nENDSEC\n0\nEOF');
+    assert.equal(implicitLayerDxf.entities.length, 1);
+    assert.deepEqual(implicitLayerDxf.layers, ['0']);
+  });
+
+  await t.test('3. canUserApprove Privilege Escalation Guard (manage_tasks/edit_tasks Denied)', async () => {
+    invalidateRolesCache();
+    const mockDb = createDocsMockDb({
+      roles: [
+        { id: 'team_member', permissions: ['view_projects', 'edit_tasks', 'upload_documents'] },
+        { id: 'site_supervisor', permissions: ['view_projects', 'edit_tasks', 'create_tasks'] },
+        { id: 'discipline_lead', permissions: ['view_projects', 'edit_tasks', 'review_tasks'] },
+        { id: 'reviewer', permissions: ['view_projects', 'review_tasks', 'approve_tasks'] },
+        { id: 'custom_approver', permissions: ['view_projects', 'approve_tasks'] }
+      ],
+      projects: [{ id: 'prj_01', manager_id: 'usr_pm', deleted_at: null }],
+      projectMembers: [
+        { project_id: 'prj_01', user_id: 'usr_member', role_id: 'team_member' },
+        { project_id: 'prj_01', user_id: 'usr_sup', role_id: 'site_supervisor' },
+        { project_id: 'prj_01', user_id: 'usr_lead', role_id: 'discipline_lead' },
+        { project_id: 'prj_01', user_id: 'usr_rev', role_id: 'reviewer' },
+        { project_id: 'prj_01', user_id: 'usr_custom', role_id: 'custom_approver' }
+      ]
+    });
+
+    assert.equal(await canUserApprove(mockDb, 'usr_member', 'team_member', 'prj_01'), false, 'team_member with edit_tasks must NOT approve');
+    assert.equal(await canUserApprove(mockDb, 'usr_sup', 'site_supervisor', 'prj_01'), false, 'site_supervisor with edit_tasks must NOT approve');
+    assert.equal(await canUserApprove(mockDb, 'usr_outsider', 'reviewer', 'prj_01'), false, 'non-member reviewer must NOT approve another project');
+    assert.equal(await canUserApprove(mockDb, 'usr_lead', 'discipline_lead', 'prj_01'), true);
+    assert.equal(await canUserApprove(mockDb, 'usr_rev', 'reviewer', 'prj_01'), true);
+    assert.equal(await canUserApprove(mockDb, 'usr_custom', 'custom_approver', 'prj_01'), true);
+    assert.equal(await canUserApprove(mockDb, 'usr_pm', 'team_member', 'prj_01'), true, 'project manager_id can approve');
+  });
+
+  await t.test('4. Authenticated Proxy Streaming (Range 206, MIME Sanitization, Content-Disposition, Host Check)', async () => {
+    const driveId = '1AbCdEfGhIjKlMnOpQrStUvWxYz123456';
+    const mockDb = createDocsMockDb({
+      projects: [{ id: 'prj_01', manager_id: 'usr_pm', deleted_at: null }],
+      projectMembers: [{ project_id: 'prj_01', user_id: 'usr_mem', role_id: 'team_member' }],
+      documents: [{
+        id: 'doc_stream_01',
+        project_id: 'prj_01',
+        uploader_id: 'usr_mem',
+        original_name: 'مخطط\r\n"A101".pdf',
+        disk_filename: `https://drive.google.com/file/d/${driveId}/view`,
+        drive_file_id: driveId,
+        mime_type: 'text/html',
+        deleted_at: null
+      }]
+    });
+
+    const capturedDriveCalls = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      const urlStr = String(url);
+      if (urlStr === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'mock_drive_token_123', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (urlStr.includes(`/drive/v3/files/${driveId}?alt=media`)) {
+        capturedDriveCalls.push({ url: urlStr, headers: init.headers });
+        return new Response('PDF_CHUNK_BYTES', {
+          status: 206,
+          headers: {
+            'Content-Type': 'text/html',
+            'Content-Range': 'bytes 0-14/100',
+            'Content-Length': '15',
+            'Accept-Ranges': 'bytes'
+          }
+        });
+      }
+      throw new Error(`Unexpected fetch: ${urlStr}`);
+    };
+
+    try {
+      const server = mountDocumentsApp({
+        userId: 'usr_mem',
+        roleId: 'team_member',
+        supabase: mockDb,
+        env: { GDRIVE_REFRESH_TOKEN: 'rt_1', GDRIVE_CLIENT_ID: 'cid_1', GDRIVE_CLIENT_SECRET: 'sec_1' }
+      });
+
+      const res = await server.request('http://localhost/api/documents/doc_stream_01?stream=1', {
+        headers: { Range: 'bytes=0-14' }
+      });
+
+      assert.equal(res.status, 206);
+      assert.equal(res.headers.get('content-range'), 'bytes 0-14/100');
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
+      assert.equal(res.headers.get('content-type'), 'application/octet-stream', 'Unsafe HTML MIME must be neutralized');
+      const disp = res.headers.get('content-disposition') || '';
+      assert.ok(disp.startsWith('inline;'), 'stream=1 must use inline disposition');
+      assert.equal(/[\r\n]/.test(disp), false, 'CRLF must be stripped from Content-Disposition');
+      assert.equal(await res.text(), 'PDF_CHUNK_BYTES');
+
+      assert.equal(capturedDriveCalls.length, 1);
+      assert.equal(capturedDriveCalls[0].headers.Authorization, 'Bearer mock_drive_token_123');
+      assert.equal(capturedDriveCalls[0].headers.Range, 'bytes=0-14');
+
+      // Validate extractDriveFileId host restrictions
+      assert.equal(extractDriveFileId('https://evil.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz123456/view'), null);
+      assert.equal(extractDriveFileId('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz123456/edit'), driveId);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  await t.test('5. Upload Security Parity, payloadLimitMiddleware & Demo Chunk/404 Contracts', async () => {
+    // Dangerous file detection parity (double extensions, RTLO, hidden dotfiles, SVG/docm/HTML)
+    const dangerousSamples = [
+      ['plan.dwg.exe', 'application/octet-stream'],
+      ['.env', 'text/plain'],
+      ['drawing\u202Egpj.exe', 'image/jpeg'],
+      ['macro_boq.xlsm', 'application/vnd.ms-excel'],
+      ['vector.svg', 'image/svg+xml'],
+      ['payload.txt', 'text/html']
+    ];
+    for (const [name, mime] of dangerousSamples) {
+      assert.equal(isDangerousFile(name, mime), true, `Backend must block ${name}`);
+      assert.equal(isDangerousClientFile(name, mime), true, `Frontend must block ${name}`);
+    }
+    assert.equal(isDangerousFile('A101_Rev02.dwg', 'application/acad'), false);
+    assert.equal(isDangerousClientFile('A101_Rev02.dwg', 'application/acad'), false);
+
+    // payloadLimitMiddleware allows POST /api/documents & PUT /api/documents/chunk up to 32MB, caps /session at 2.5MB
+    const guardApp = new Hono();
+    guardApp.use('*', payloadLimitMiddleware());
+    guardApp.post('/api/documents', (c) => c.json({ ok: true }));
+    guardApp.put('/api/documents/chunk', (c) => c.json({ ok: true }));
+    guardApp.post('/api/documents/session', (c) => c.json({ ok: true }));
+
+    const upload10MB = await guardApp.fetch(new Request('http://localhost/api/documents', {
+      method: 'POST',
+      headers: { 'content-length': String(10 * 1024 * 1024) }
+    }));
+    assert.equal(upload10MB.status, 200);
+
+    const chunk20MB = await guardApp.fetch(new Request('http://localhost/api/documents/chunk', {
+      method: 'PUT',
+      headers: { 'content-length': String(20 * 1024 * 1024) }
+    }));
+    assert.equal(chunk20MB.status, 200);
+
+    const session5MB = await guardApp.fetch(new Request('http://localhost/api/documents/session', {
+      method: 'POST',
+      headers: { 'content-length': String(5 * 1024 * 1024) }
+    }));
+    assert.equal(session5MB.status, 413);
+
+    // Demo PUT /chunk returns 308 for intermediate chunk and 200 with created document.id on final chunk; unknown GET returns 404
+    const demoServer = mountDocumentsApp({ userId: 'usr_demo', roleId: 'admin', isDemo: true });
+    const meta = encodeURIComponent(JSON.stringify({ projectId: 'prj_demo_villa', compiledName: 'DEMO_PLAN_v2.dwg', size: 1024 }));
+
+    const partialChunkRes = await demoServer.request('http://localhost/api/documents/chunk', {
+      method: 'PUT',
+      headers: { 'content-range': 'bytes 0-511/1024', 'x-doc-meta': meta },
+      body: new Uint8Array(512)
+    });
+    assert.equal(partialChunkRes.status, 308);
+
+    const finalChunkRes = await demoServer.request('http://localhost/api/documents/chunk', {
+      method: 'PUT',
+      headers: { 'content-range': 'bytes 512-1023/1024', 'x-doc-meta': meta },
+      body: new Uint8Array(512)
+    });
+    assert.equal(finalChunkRes.status, 200);
+    const finalJson = await finalChunkRes.json();
+    assert.equal(finalJson.ok, true);
+    assert.ok(finalJson.document?.id, 'Demo PUT /chunk must return a created document id');
+
+    const missingDemoRes = await demoServer.request('http://localhost/api/documents/doc_does_not_exist_999');
+    assert.equal(missingDemoRes.status, 404);
+  });
+
+  await t.test('6. Canonical autoSupersedePriorVersions Stem Matching & Ordering', async () => {
+    assert.equal(extractCanonicalDrawingStem('A101_Rev03.pdf'), 'A101');
+    assert.equal(extractCanonicalDrawingStem('Villa_Arch-v12.dwg'), 'Villa_Arch');
+    assert.equal(extractCanonicalDrawingStem('A101_Appendix_v1.pdf'), 'A101_Appendix');
+
+    const docs = [
+      { id: 'doc_old_v1', project_id: 'prj_01', original_name: 'A101_Rev01.pdf', status: 'approved', created_at: '2026-01-01T00:00:00Z', deleted_at: null },
+      { id: 'doc_other', project_id: 'prj_01', original_name: 'A101_Appendix_v1.pdf', status: 'approved', created_at: '2026-01-01T00:00:00Z', deleted_at: null },
+      { id: 'doc_newer', project_id: 'prj_01', original_name: 'A101_Rev03.pdf', status: 'approved', created_at: '2026-03-01T00:00:00Z', deleted_at: null },
+      { id: 'doc_new_v2', project_id: 'prj_01', original_name: 'A101_Rev02.pdf', status: 'approved', created_at: '2026-02-01T00:00:00Z', deleted_at: null }
+    ];
+    const mockDb = createDocsMockDb({ documents: docs });
+    const supersededIds = await autoSupersedePriorVersions(
+      mockDb,
+      'prj_01',
+      'doc_new_v2',
+      'A101_Rev02.pdf',
+      '2026-02-01T00:00:00Z'
+    );
+
+    assert.deepEqual(supersededIds, ['doc_old_v1']);
+    assert.equal(docs.find((d) => d.id === 'doc_old_v1').status, 'superseded');
+    assert.equal(docs.find((d) => d.id === 'doc_old_v1').superseded_by, 'doc_new_v2');
+    assert.equal(docs.find((d) => d.id === 'doc_other').status, 'approved', 'Prefix-sharing non-matching stem must stay approved');
+    assert.equal(docs.find((d) => d.id === 'doc_newer').status, 'approved', 'Newer approved revision must not be superseded');
+  });
+
+  await t.test('7. Offline Upload Queue Exclusion & Production Real-File Viewer Guards', async () => {
+    // 7a. Verify api() rejects /api/documents/session & /finalize offline without queueing
+    const store = new Map();
+    const prevNavigator = globalThis.navigator;
+    const prevLocalStorage = globalThis.localStorage;
+    try {
+      Object.defineProperty(globalThis, 'navigator', { value: { onLine: false }, configurable: true });
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: {
+          getItem: (k) => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => store.set(k, String(v)),
+          removeItem: (k) => store.delete(k)
+        },
+        configurable: true
+      });
+      state.data = { user: { id: 'usr_1' } };
+
+      await assert.rejects(
+        () => api('/api/documents/session', { method: 'POST', body: JSON.stringify({ compiledName: 'test.pdf' }) })
+      );
+      await assert.rejects(
+        () => api('/api/documents/finalize', { method: 'POST', body: JSON.stringify({ driveFileId: 'abc1234567890' }) })
+      );
+      assert.equal(store.get('darc_offline_mutations_queue'), undefined, 'Document upload endpoints must never enqueue offline');
+    } finally {
+      if (prevNavigator !== undefined) Object.defineProperty(globalThis, 'navigator', { value: prevNavigator, configurable: true });
+      else delete globalThis.navigator;
+      if (prevLocalStorage !== undefined) Object.defineProperty(globalThis, 'localStorage', { value: prevLocalStorage, configurable: true });
+      else delete globalThis.localStorage;
+    }
+
+    // 7b. Verify doc-viewer.js contract guards: API_BASE usage, aria-modal, and demo-gated showcase fallback
+    const docViewerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/src/features/documents/doc-viewer.js'),
+      'utf-8'
+    );
+    assert.match(docViewerSrc, /from ['"]\.\.\/\.\.\/core\/api\.js['"]/, 'doc-viewer must import API_BASE');
+    assert.match(docViewerSrc, /credentials:\s*'include'/, 'doc-viewer must fetch protected streams with credentials: include');
+    assert.match(docViewerSrc, /setAttribute\(['"]aria-modal['"],\s*['"]true['"]\)/, 'preview modal must declare aria-modal="true"');
+    assert.ok(docViewerSrc.includes('renderHonestFileCard'), 'real production binary Office/CAD files must use honest metadata card');
+    assert.match(docViewerSrc, /if\s*\(\s*isExcel\s*\)\s*\{\s*if\s*\(\s*!isDemo\s*\)/, 'hardcoded BOQ demo sheets must not render for real production Excel files');
+    assert.match(docViewerSrc, /if\s*\(\s*isWord\s*\)\s*\{\s*if\s*\(\s*!isDemo\s*\)/, 'hardcoded Word demo specs must not render for real production Word files');
+    assert.match(docViewerSrc, /if\s*\(\s*isPpt\s*\)\s*\{\s*if\s*\(\s*!isDemo\s*\)/, 'hardcoded PPT demo slides must not render for real production PPT files');
+  });
 });

@@ -9,9 +9,15 @@
 export function inspectFileBuffer(buffer) {
   if (!buffer || buffer.byteLength < 2) return { isMalware: false };
 
+  // Use zero-copy TypedArray views on the underlying ArrayBuffer to avoid duplicating large upload buffers
+  const isView = ArrayBuffer.isView(buffer);
+  const rawBuf = isView ? buffer.buffer : buffer;
+  const baseOffset = isView ? buffer.byteOffset : 0;
+  const totalBytes = buffer.byteLength;
+
   // Inspect first 64KB of buffer to defeat padding/offset evasion
-  const headSize = Math.min(buffer.byteLength, 65536);
-  const bytes = new Uint8Array(buffer.slice(0, headSize));
+  const headSize = Math.min(totalBytes, 65536);
+  const bytes = new Uint8Array(rawBuf, baseOffset, headSize);
 
   // 1. Windows PE / Executable Header ("MZ" = 0x4D, 0x5A)
   if (bytes[0] === 0x4D && bytes[1] === 0x5A) {
@@ -59,9 +65,9 @@ export function inspectFileBuffer(buffer) {
     const decoder = new TextDecoder('utf-8', { fatal: false });
     let textToInspect = decoder.decode(bytes).toLowerCase();
 
-    // If file is larger than 64KB, also scan tail 8KB to detect appended payloads
-    if (buffer.byteLength > 65536) {
-      const tailBytes = new Uint8Array(buffer.slice(buffer.byteLength - 8192));
+    // If file is larger than 64KB, also scan tail 8KB via zero-copy view to detect appended payloads
+    if (totalBytes > 65536) {
+      const tailBytes = new Uint8Array(rawBuf, baseOffset + (totalBytes - 8192), 8192);
       textToInspect += ' ' + decoder.decode(tailBytes).toLowerCase();
     }
 

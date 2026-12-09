@@ -209,15 +209,30 @@ CREATE TABLE IF NOT EXISTS documents (
     uploader_id VARCHAR(50) REFERENCES users(id),
     original_name TEXT NOT NULL,
     disk_filename TEXT NOT NULL,
+    drive_file_id TEXT,
     mime_type VARCHAR(100),
     size BIGINT DEFAULT 0,
     status VARCHAR(50) DEFAULT 'draft' CHECK (status IN ('draft', 'review', 'approved', 'superseded')),
-    superseded_by VARCHAR(50) REFERENCES documents(id),
+    superseded_by VARCHAR(64) REFERENCES documents(id) ON DELETE SET NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     deleted_at TIMESTAMP WITH TIME ZONE
 );
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS superseded_by VARCHAR(50) REFERENCES documents(id);
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS drive_file_id TEXT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS superseded_by VARCHAR(64) REFERENCES documents(id) ON DELETE SET NULL;
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'documents_superseded_by_fkey'
+  ) THEN
+    ALTER TABLE documents DROP CONSTRAINT documents_superseded_by_fkey;
+  END IF;
+  ALTER TABLE documents
+    ADD CONSTRAINT documents_superseded_by_fkey
+    FOREIGN KEY (superseded_by) REFERENCES documents(id) ON DELETE SET NULL;
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END $$;
 
 -- 3.9 Comments & Architectural Collaborations
 CREATE TABLE IF NOT EXISTS comments (
@@ -466,6 +481,8 @@ CREATE INDEX IF NOT EXISTS idx_active_tasks_proj_status ON tasks(project_id, sta
 CREATE INDEX IF NOT EXISTS idx_tasks_active_proj_status_sort ON tasks(project_id, status, sort_order) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_active_tasks_due_date ON tasks(due_date) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_active_docs_proj_status ON documents(project_id, status) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_documents_active_proj_name ON documents(project_id, original_name) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_documents_drive_file_id ON documents(drive_file_id) WHERE drive_file_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_active_projects_lifecycle ON projects(lifecycle) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_active_reminders ON reminders(remind_at) WHERE sent_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_reminders_pending_due ON reminders(remind_at) WHERE is_sent = FALSE;

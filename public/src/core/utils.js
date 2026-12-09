@@ -381,7 +381,7 @@ export function getFileFormatInfo(filename, mimeType = '') {
   if (['pptx', 'ppt', 'key'].includes(ext)) {
     return { ext: ext.toUpperCase(), label: 'PowerPoint Deck', color: '#d24726', bg: 'rgba(210,71,38,0.12)', border: 'rgba(210,71,38,0.3)', isPpt: true };
   }
-  if (['png', 'jpg', 'jpeg', 'webp', 'heic'].includes(ext)) {
+  if (['png', 'jpg', 'jpeg', 'webp', 'heic', 'gif', 'svg'].includes(ext)) {
     return { ext: ext.toUpperCase(), label: 'Image', color: '#059669', bg: 'rgba(5,150,105,0.12)', border: 'rgba(5,150,105,0.3)', isImg: true };
   }
   if (['mp4', 'webm', 'mov', 'm4v', 'ogv'].includes(ext)) {
@@ -769,6 +769,14 @@ export const PERMISSION_ALIASES = {
   delete_task: 'delete_tasks',
   delete_tasks: 'delete_task',
   manage_tasks: 'edit_tasks',
+  upload_document: 'upload_documents',
+  upload_documents: 'upload_document',
+  delete_document: 'delete_documents',
+  delete_documents: 'delete_document',
+  review_task: 'review_tasks',
+  review_tasks: 'review_task',
+  approve_task: 'approve_tasks',
+  approve_tasks: 'approve_task',
   manage_roles: 'manage_role',
   manage_role: 'manage_roles',
   manage_template: 'manage_templates',
@@ -776,6 +784,56 @@ export const PERMISSION_ALIASES = {
   manage_company: 'manage_settings',
   manage_settings: 'manage_company'
 };
+
+const DANGEROUS_CLIENT_EXTS = new Set([
+  'exe', 'bat', 'cmd', 'sh', 'bash', 'ps1', 'vbs', 'js', 'mjs', 'cjs',
+  'py', 'php', 'phtml', 'php3', 'php4', 'php5', 'phps', 'html', 'htm',
+  'xhtml', 'jar', 'msi', 'dll', 'com', 'scr', 'hta', 'svg', 'apk', 'app',
+  'deb', 'rpm', 'vbe', 'wsf', 'wsh', 'jsp', 'asp', 'aspx', 'cgi', 'pl',
+  'elf', 'bin', 'reg', 'gadget', 'docm', 'xlsm', 'pptm', 'dotm', 'xltm',
+  'inf', 'ins', 'sct', 'wsc', 'cpl', 'msc', 'msp', 'mst', 'pif', 'application'
+]);
+
+/**
+ * Validates file name/extension and MIME type against executable/script uploads (parity with backend isDangerousFile).
+ * Accepts either a File object or (filename, mimeType).
+ */
+export function isDangerousClientFile(fileOrName, mimeType = '') {
+  const rawName = typeof fileOrName === 'string' ? fileOrName : fileOrName?.name;
+  if (!rawName || typeof rawName !== 'string') return true;
+  const trimmed = rawName.trim();
+  if (!trimmed) return true;
+
+  if (/[\u202A-\u202E\u2066-\u2069\x00-\x1f\x7f-\x9f]/.test(trimmed)) return true;
+  if (trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\') || /%2e%2e|%2f|%5c|%00/i.test(trimmed)) return true;
+  if (trimmed.startsWith('.')) return true;
+
+  const parts = trimmed.toLowerCase().split('.');
+  if (parts.length >= 2) {
+    for (const part of parts.slice(1)) {
+      if (DANGEROUS_CLIENT_EXTS.has(part.trim())) return true;
+    }
+  }
+
+  const resolvedMime = (mimeType || (typeof fileOrName === 'object' ? fileOrName?.type : '') || '').toLowerCase();
+  if (
+    resolvedMime.includes('javascript') ||
+    resolvedMime.includes('ecmascript') ||
+    resolvedMime.includes('vbscript') ||
+    resolvedMime.includes('html') ||
+    resolvedMime.includes('svg+xml') ||
+    resolvedMime.includes('x-msdownload') ||
+    resolvedMime.includes('x-sh') ||
+    resolvedMime.includes('x-php') ||
+    resolvedMime.includes('x-httpd-php') ||
+    resolvedMime.includes('x-executable') ||
+    resolvedMime.includes('application/x-bat') ||
+    resolvedMime.includes('application/x-msdos-program')
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export function can(permission) {
   if (isAdmin()) return true;

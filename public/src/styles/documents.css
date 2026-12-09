@@ -24,7 +24,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1 1 220px;
+  flex: 1 1 190px;
 }
 .documents-filter-label {
   font-size: 12px;
@@ -37,14 +37,14 @@
 }
 .documents-select {
   flex: 1 1 auto;
-  min-width: 180px;
+  min-width: 140px;
   height: 38px;
 }
 
 /* Documents Hub & Blueprint Cards Engine */
 .documents-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(295px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 16px;
   margin-top: 14px;
 }
@@ -114,6 +114,23 @@
   .documents-filter-group {
     flex: 1 1 100% !important;
   }
+  .documents-select {
+    min-width: 0;
+    width: 100%;
+  }
+  .doc-modal-header {
+    padding: 8px 10px !important;
+    gap: 6px !important;
+  }
+  #close-doc-preview-btn {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+}
+[dir="rtl"] #video-playback-rate,
+[dir="rtl"] .doc-viewer-select {
+  padding-inline: 10px 28px !important;
+  background-position: left 8px center !important;
 }
 .report-tabs { display: flex; gap: 4px; margin-bottom: 20px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .report-tabs::-webkit-scrollbar { display: none; }

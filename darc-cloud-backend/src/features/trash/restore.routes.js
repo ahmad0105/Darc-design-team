@@ -10,6 +10,32 @@ app.use('*', async (c, next) => {
   await next();
 });
 
+function extractCanonicalDrawingStem(filename) {
+  const noExt = String(filename || '').trim().replace(/\.[^.]+$/, '');
+  return noExt.replace(/(?:[_\-\s]*(?:v|rev|r)\d+)$/i, '').trim();
+}
+
+async function resolveRestoredDocStatus(supabase, doc) {
+  if (!doc || doc.status !== 'approved' || !doc.project_id) {
+    return doc?.status || 'draft';
+  }
+  const stem = extractCanonicalDrawingStem(doc.original_name).toLowerCase();
+  if (stem.length < 3) return doc.status;
+
+  const { data: activeApproved } = await supabase
+    .from('documents')
+    .select('id, original_name')
+    .eq('project_id', doc.project_id)
+    .eq('status', 'approved')
+    .is('deleted_at', null)
+    .neq('id', doc.id);
+
+  const hasExistingApproved = (activeApproved || []).some(
+    other => extractCanonicalDrawingStem(other.original_name).toLowerCase() === stem
+  );
+  return hasExistingApproved ? 'review' : doc.status;
+}
+
 // POST /api/restore/:type/:id
 app.post('/:type/:id', async (c) => {
   const userId = c.get('userId');
@@ -27,7 +53,7 @@ app.post('/:type/:id', async (c) => {
 
   if (c.get('isDemo')) {
     const restored = restoreDemoItem(type, id);
-    if (!restored) return c.json({ error: 'العنصر غير موجود في سلة المحذوفات' }, 404);
+    if (!restored) return c.json({ error: 'العنصر غير موجود في سلة المحذوفات أو يتبع لمشروع محذوف' }, 404);
     return c.json({ ok: true, isDemo: true, message: 'تمت الاستعادة بنجاح في بيئة العرض التجريبية.' });
   }
 
@@ -49,18 +75,31 @@ app.post('/:type/:id', async (c) => {
       return c.json({ error: 'المستند غير محذوف بالفعل' }, 400);
     }
 
+    let proj = null;
+    if (doc.project_id) {
+      const { data: pRow } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', doc.project_id).maybeSingle();
+      proj = pRow;
+    }
+
     if (!isGlobalAdmin && !hasManageTrash) {
-      // Must belong to the project (or be standalone), and be uploader, deleter, or project manager
-      const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').limit(1).maybeSingle();
+      // Must belong to the project (or be standalone), and be uploader, latest deleter, or project manager
+      const { data: audit } = await supabase
+        .from('audit_logs')
+        .select('user_id')
+        .eq('entity_id', id)
+        .eq('action', 'delete')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
       let isMember = false;
-      let proj = null;
       if (doc.project_id) {
-        const [memberRes, projRes] = await Promise.all([
-          supabase.from('project_members').select('project_id').eq('project_id', doc.project_id).eq('user_id', userId).maybeSingle(),
-          supabase.from('projects').select('manager_id').eq('id', doc.project_id).maybeSingle()
-        ]);
-        proj = projRes.data;
-        isMember = !!memberRes.data || proj?.manager_id === userId;
+        const { data: memberData } = await supabase
+          .from('project_members')
+          .select('project_id')
+          .eq('project_id', doc.project_id)
+          .eq('user_id', userId)
+          .maybeSingle();
+        isMember = !!memberData || proj?.manager_id === userId;
       } else {
         isMember = doc.uploader_id === userId || audit?.user_id === userId;
       }
@@ -72,29 +111,60 @@ app.post('/:type/:id', async (c) => {
     }
 
     // Ensure parent project is active if it was deleted
-    if (doc.project_id) {
-      const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', doc.project_id).maybeSingle();
-      if (proj && proj.deleted_at) {
-        if (!isGlobalAdmin && proj.manager_id !== userId) {
-          return c.json({ error: 'المشروع التابع له هذا المستند محذوف حالياً. يجب استعادة المشروع أولاً من قِبل مدير المشروع أو المشرف.' }, 400);
-        }
-        await supabase.from('projects').update({ lifecycle: 'active', deleted_at: null, updated_at: now }).eq('id', doc.project_id);
+    if (doc.project_id && proj && proj.deleted_at) {
+      if (!isGlobalAdmin && !hasManageTrash && proj.manager_id !== userId) {
+        return c.json({ error: 'المشروع التابع له هذا المستند محذوف حالياً. يجب استعادة المشروع أولاً من قِبل مدير المشروع أو المشرف.' }, 400);
       }
+      const { error: pRestoreErr } = await supabase.from('projects').update({ lifecycle: 'active', deleted_at: null, updated_at: now }).eq('id', doc.project_id);
+      if (pRestoreErr) throw pRestoreErr;
     }
 
-    // Ensure parent task is active if it was deleted
+    // Check parent task if it was soft-deleted: enforce explicit task-restore RBAC before restoring it
     if (doc.task_id) {
-      const { data: task } = await supabase.from('tasks').select('deleted_at').eq('id', doc.task_id).maybeSingle();
+      const { data: task } = await supabase
+        .from('tasks')
+        .select('id, project_id, assignee_id, deleted_at, custom_fields')
+        .eq('id', doc.task_id)
+        .maybeSingle();
       if (task && task.deleted_at) {
-        await supabase.from('tasks').update({ deleted_at: null, status: 'not_started', progress: 0, updated_at: now }).eq('id', doc.task_id);
+        if (!isGlobalAdmin && !hasManageTrash) {
+          const { data: taskAudit } = await supabase
+            .from('audit_logs')
+            .select('user_id')
+            .eq('entity_id', task.id)
+            .eq('action', 'delete')
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          const canRestoreParentTask = task.assignee_id === userId ||
+            proj?.manager_id === userId ||
+            taskAudit?.user_id === userId;
+          if (!canRestoreParentTask) {
+            return c.json({ error: 'المهمة المرتبطة بهذا المستند محذوفة حالياً ولا تملك صلاحية استعادتها.' }, 403);
+          }
+        }
+        const taskCF = (task.custom_fields && typeof task.custom_fields === 'object') ? { ...task.custom_fields, completedAt: null } : { completedAt: null };
+        const { error: tRestoreErr } = await supabase
+          .from('tasks')
+          .update({ deleted_at: null, status: 'not_started', progress: 0, custom_fields: taskCF, updated_at: now })
+          .eq('id', doc.task_id);
+        if (tRestoreErr) throw tRestoreErr;
       }
     }
 
-    const { error: dErr } = await supabase.from('documents').update({ deleted_at: null, updated_at: now }).eq('id', id);
+    const restoredStatus = await resolveRestoredDocStatus(supabase, doc);
+    const { error: dErr } = await supabase
+      .from('documents')
+      .update({ deleted_at: null, status: restoredStatus, updated_at: now })
+      .eq('id', id);
     if (dErr) throw dErr;
 
     invalidateBootstrapCache();
-    return c.json({ ok: true, message: 'تم استعادة المستند بنجاح.' });
+    return c.json({
+      ok: true,
+      demotedFromApproved: doc.status === 'approved' && restoredStatus !== 'approved',
+      message: 'تم استعادة المستند بنجاح.'
+    });
 
   } else if (type === 'project') {
     const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', id).maybeSingle();
@@ -114,16 +184,18 @@ app.post('/:type/:id', async (c) => {
 
     // Only reactivate tasks and documents that were cascade-deleted WITH (or after) this project
     const cascadeCutoff = new Date(new Date(proj.deleted_at).getTime() - 5000).toISOString();
-    await Promise.all([
+    const [tRes, dRes] = await Promise.all([
       supabase.from('tasks').update({ deleted_at: null, updated_at: now }).eq('project_id', id).gte('deleted_at', cascadeCutoff),
       supabase.from('documents').update({ deleted_at: null, updated_at: now }).eq('project_id', id).gte('deleted_at', cascadeCutoff)
     ]);
+    if (tRes.error) throw tRes.error;
+    if (dRes.error) throw dRes.error;
 
     invalidateBootstrapCache();
     return c.json({ ok: true, message: 'تم استعادة المشروع ومهامه ومستنداته بنجاح.' });
 
   } else if (type === 'task') {
-    const { data: task } = await supabase.from('tasks').select('project_id, assignee_id, deleted_at').eq('id', id).maybeSingle();
+    const { data: task } = await supabase.from('tasks').select('project_id, assignee_id, deleted_at, custom_fields').eq('id', id).maybeSingle();
     if (!task) return c.json({ error: 'المهمة غير موجودة' }, 404);
     if (!task.deleted_at) {
       return c.json({ error: 'المهمة غير محذوفة بالفعل' }, 400);
@@ -132,7 +204,14 @@ app.post('/:type/:id', async (c) => {
     if (!isGlobalAdmin && !hasManageTrash) {
       const { data: member } = await supabase.from('project_members').select('project_id').eq('project_id', task.project_id).eq('user_id', userId).maybeSingle();
       const { data: proj } = await supabase.from('projects').select('manager_id').eq('id', task.project_id).maybeSingle();
-      const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').limit(1).maybeSingle();
+      const { data: audit } = await supabase
+        .from('audit_logs')
+        .select('user_id')
+        .eq('entity_id', id)
+        .eq('action', 'delete')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
       const isMember = !!member || proj?.manager_id === userId;
       const isAuthorized = task.assignee_id === userId || audit?.user_id === userId || proj?.manager_id === userId;
@@ -146,19 +225,38 @@ app.post('/:type/:id', async (c) => {
       // Ensure parent project is active if it was deleted
       const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', task.project_id).maybeSingle();
       if (proj && proj.deleted_at) {
-        if (!isGlobalAdmin && proj.manager_id !== userId) {
+        if (!isGlobalAdmin && !hasManageTrash && proj.manager_id !== userId) {
           return c.json({ error: 'المشروع التابع له هذه المهمة محذوف حالياً. يجب استعادة المشروع أولاً من قِبل مدير المشروع أو المشرف.' }, 400);
         }
-        await supabase.from('projects').update({ lifecycle: 'active', deleted_at: null, updated_at: now }).eq('id', task.project_id);
+        const { error: pErr } = await supabase.from('projects').update({ lifecycle: 'active', deleted_at: null, updated_at: now }).eq('id', task.project_id);
+        if (pErr) throw pErr;
       }
     }
 
-    const { error: tErr } = await supabase.from('tasks').update({ deleted_at: null, status: 'not_started', progress: 0, updated_at: now }).eq('id', id);
+    const nextCF = (task.custom_fields && typeof task.custom_fields === 'object') ? { ...task.custom_fields, completedAt: null } : { completedAt: null };
+    const { error: tErr } = await supabase
+      .from('tasks')
+      .update({ deleted_at: null, status: 'not_started', progress: 0, custom_fields: nextCF, updated_at: now })
+      .eq('id', id);
     if (tErr) throw tErr;
 
-    // Also restore documents cascade-deleted WITH this task
+    // Also restore documents cascade-deleted WITH this task, demoting duplicate 'approved' revisions
     const taskCascadeCutoff = new Date(new Date(task.deleted_at).getTime() - 5000).toISOString();
-    await supabase.from('documents').update({ deleted_at: null, updated_at: now }).eq('task_id', id).gte('deleted_at', taskCascadeCutoff);
+    const { data: cascadeDocs, error: cdFetchErr } = await supabase
+      .from('documents')
+      .select('id, project_id, original_name, status')
+      .eq('task_id', id)
+      .gte('deleted_at', taskCascadeCutoff);
+    if (cdFetchErr) throw cdFetchErr;
+
+    for (const cDoc of (cascadeDocs || [])) {
+      const nextDocStatus = await resolveRestoredDocStatus(supabase, cDoc);
+      const { error: cdErr } = await supabase
+        .from('documents')
+        .update({ deleted_at: null, status: nextDocStatus, updated_at: now })
+        .eq('id', cDoc.id);
+      if (cdErr) throw cdErr;
+    }
 
     invalidateBootstrapCache();
     return c.json({ ok: true, message: 'تم استعادة المهمة ومستنداتها بنجاح.' });

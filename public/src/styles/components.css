@@ -67,8 +67,10 @@
 .btn svg { width: 16px; height: 16px; }
 .btn-primary { color: #fff; background: var(--teal); box-shadow: 0 8px 18px rgba(13, 98, 105, .16); }
 .btn-primary:hover { background: var(--teal-dark); box-shadow: 0 10px 24px rgba(13, 98, 105, .22); }
-.btn-soft { color: var(--teal); border-color: #cfe8e4; background: #eff9f7; }
-.btn-soft:hover { background: #e3f4f0; }
+.btn-soft,
+.btn-secondary { color: var(--teal); border-color: #cfe8e4; background: #eff9f7; }
+.btn-soft:hover,
+.btn-secondary:hover { background: #e3f4f0; }
 .btn-ghost { color: var(--ink-soft); border-color: transparent; background: transparent; }
 .btn-ghost:hover { color: var(--ink); background: var(--surface-soft); }
 .btn-danger { color: var(--red); border-color: #f1d6d3; background: #fff8f7; }

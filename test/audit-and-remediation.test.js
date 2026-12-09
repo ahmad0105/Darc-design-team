@@ -88,14 +88,14 @@ test('--- Codebase Audit & Remediation Verification Suite ---', async (t) => {
       'utf-8'
     );
     assert.strictEqual(
-      restoreRoutesSource.includes(".from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').single()"),
+      /\.from\('audit_logs'\)[\s\S]*?\.single\(\)/.test(restoreRoutesSource),
       false,
       'Audit log lookups must not use single() which throws when 0 rows match'
     );
     assert.strictEqual(
-      restoreRoutesSource.includes(".from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').limit(1).maybeSingle()"),
+      /\.from\('audit_logs'\)[\s\S]*?\.order\('created_at',\s*\{\s*ascending:\s*false\s*\}\)\s*\.limit\(1\)\s*\.maybeSingle\(\)/.test(restoreRoutesSource),
       true,
-      'Audit log lookups must use limit(1).maybeSingle()'
+      'Audit log lookups must order by latest and use limit(1).maybeSingle()'
     );
   });
 

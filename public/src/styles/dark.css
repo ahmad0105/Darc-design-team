@@ -129,11 +129,13 @@
 [data-theme="dark"] .nav-item:hover,
 [data-theme="dark"] .metric-card,
 [data-theme="dark"] .btn-soft,
+[data-theme="dark"] .btn-secondary,
 [data-theme="dark"] .template-sidebar {
   background: var(--surface-soft) !important;
 }
 
-[data-theme="dark"] .btn-soft {
+[data-theme="dark"] .btn-soft,
+[data-theme="dark"] .btn-secondary {
   border-color: var(--line) !important;
 }
 
@@ -844,4 +846,42 @@
   background: rgba(16, 185, 129, 0.18);
   color: #34d399;
   border-color: rgba(52, 211, 153, 0.32);
+}
+
+/* --- Documents Hub & Viewer Dark Theme Contrast --- */
+[data-theme="dark"] .version-badge {
+  background: rgba(74, 199, 209, 0.16) !important;
+  color: #7dd3fc !important;
+  border-color: rgba(74, 199, 209, 0.34) !important;
+}
+
+[data-theme="dark"] .doc-blueprint-grid {
+  background-image:
+    linear-gradient(rgba(74, 199, 209, 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(74, 199, 209, 0.12) 1px, transparent 1px) !important;
+}
+
+[data-theme="dark"] .doc-blueprint-card {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+}
+
+[data-theme="dark"] .doc-card-actions {
+  background: var(--surface-soft) !important;
+  border-top-color: var(--line) !important;
+}
+
+[data-theme="dark"] .doc-modal-container {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+}
+
+[data-theme="dark"] .doc-modal-header {
+  background: var(--surface) !important;
+  border-bottom-color: var(--line) !important;
+}
+
+[data-theme="dark"] .doc-viewer-engine-switch {
+  background: var(--surface-soft) !important;
+  border-color: var(--line) !important;
 }

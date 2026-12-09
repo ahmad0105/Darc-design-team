@@ -54,13 +54,19 @@ export async function api(path, options = {}) {
   }
 
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const isDocumentUploadEndpoint = typeof path === 'string' && (
+    path === '/api/documents' ||
+    path.startsWith('/api/documents/session') ||
+    path.startsWith('/api/documents/chunk') ||
+    path.startsWith('/api/documents/finalize')
+  );
 
   // Check if browser is actively offline before hitting network for mutations
   if (typeof navigator !== 'undefined' && !navigator.onLine && isMutation && !isAuth) {
     if (isReplay) {
       throw new Error(choose('تعذر الاتصال بالخادم، ما زال النظام دون اتصال.', 'Unable to connect to server. System is still offline.'));
     }
-    if (isFormData) {
+    if (isFormData || isDocumentUploadEndpoint) {
       const uploadError = choose(
         'لا يمكن رفع المخططات أو الملفات في وضع عدم الاتصال. يرجى الاتصال بالإنترنت لإتمام الرفع.',
         'File and drawing uploads are not supported offline. Please reconnect to upload.'
@@ -134,7 +140,7 @@ export async function api(path, options = {}) {
     }
   } catch (networkError) {
     if (isMutation && !isAuth && !isReplay) {
-      if (isFormData) {
+      if (isFormData || isDocumentUploadEndpoint) {
         const uploadError = choose(
           'انقطع الاتصال بالإنترنت أثناء الرفع. يرجى إعادة المحاولة عند استقرار الشبكة.',
           'Internet disconnected during file upload. Please retry once reconnected.'

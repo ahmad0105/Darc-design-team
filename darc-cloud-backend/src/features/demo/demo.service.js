@@ -606,58 +606,155 @@ export function createDemoTask(taskData = {}) {
   return res.task;
 }
 
-export function addDemoDocument(docData = {}) {
+const VALID_DEMO_DOC_STATUSES = ['draft', 'review', 'approved', 'superseded'];
+const DEMO_APPROVER_ROLES = new Set(['admin', 'owner', 'superadmin', 'reviewer', 'project_manager', 'portfolio_manager', 'discipline_lead', 'account_permissions_manager']);
+
+function extractDemoCanonicalDrawingStem(filename) {
+  const noExt = String(filename || '').trim().replace(/\.[^.]+$/, '');
+  return noExt.replace(/(?:[_\-\s]*(?:v|rev|r)\d+)$/i, '').trim();
+}
+
+function canDemoRoleApprove(roleId) {
+  if (!roleId) return true;
+  if (DEMO_APPROVER_ROLES.has(roleId)) return true;
+  const role = (_demoStore.roles || []).find(r => r.id === roleId);
+  return Boolean(role?.permissions?.includes('*') || role?.permissions?.includes('approve_tasks'));
+}
+
+function applyDemoAutoSupersede(projectId, docId, filename) {
+  const stem = extractDemoCanonicalDrawingStem(filename).toLowerCase();
+  if (!projectId || stem.length < 3) return [];
+  const now = new Date().toISOString();
+  const supersededIds = [];
+  for (const d of (_demoStore.documents || [])) {
+    if (
+      d.id !== docId &&
+      d.projectId === projectId &&
+      d.status === 'approved' &&
+      extractDemoCanonicalDrawingStem(d.originalName).toLowerCase() === stem
+    ) {
+      d.status = 'superseded';
+      d.supersededBy = docId;
+      d.updatedAt = now;
+      supersededIds.push(d.id);
+    }
+  }
+  return supersededIds;
+}
+
+export function addDemoDocument(docData = {}, options = {}) {
   checkAndAutoReset();
-  const originalName = docData.originalName || docData.compiledName || docData.name || 'DARC-VILLA-ARCH-A101_Rev03.pdf';
+  const rawName = docData.originalName || docData.compiledName || docData.name || 'DARC-VILLA-ARCH-A101_Rev03.pdf';
+  const originalName = sanitizeString(String(rawName || 'DARC-VILLA-ARCH-A101_Rev03.pdf')).slice(0, 255) || 'document';
+  let status = VALID_DEMO_DOC_STATUSES.includes(docData.status) ? docData.status : 'review';
+  if (status === 'approved' && options.roleId && !canDemoRoleApprove(options.roleId)) {
+    status = 'review';
+  }
+  if (status === 'superseded' && !docData.supersededBy) {
+    status = 'review';
+  }
+  const driveFileId = (typeof docData.driveFileId === 'string' && docData.driveFileId.trim())
+    ? docData.driveFileId.trim()
+    : ('demo_file_' + Math.random().toString(36).substring(2, 6));
+  const now = new Date().toISOString();
+  const projectId = docData.projectId || 'prj_demo_villa';
+
   const newDoc = {
     id: 'doc_demo_' + Math.random().toString(36).substr(2, 6),
-    projectId: docData.projectId || 'prj_demo_villa',
+    projectId,
     taskId: docData.taskId || null,
-    uploaderId: 'usr_demo',
+    uploaderId: options.userId || 'usr_demo',
     originalName,
     diskFilename: `/assets/${encodeURIComponent(originalName)}`,
     viewLink: `/assets/${encodeURIComponent(originalName)}`,
-    driveFileId: 'demo_file_' + Math.random().toString(36).substring(2, 6),
+    driveFileId,
     mimeType: docData.mimeType || 'application/pdf',
-    size: Number(docData.size) || 1024 * 512,
-    status: 'review',
-    createdAt: new Date().toISOString()
+    size: Math.max(0, Number(docData.size) || 1024 * 512),
+    status,
+    supersededBy: null,
+    createdAt: now,
+    updatedAt: now
   };
   _demoStore.documents.unshift(newDoc);
+  if (status === 'approved' && projectId) {
+    applyDemoAutoSupersede(projectId, newDoc.id, originalName);
+  }
   bumpDemoVersion();
   return newDoc;
 }
 
-export function updateDemoDocument(docId, updates = {}) {
+export function updateDemoDocumentStrict(docId, updates = {}, options = {}) {
   checkAndAutoReset();
-  const doc = _demoStore.documents.find(d => d.id === docId);
-  if (doc) {
-    const clean = sanitizeDemoPatch(updates);
-    if (clean.status) doc.status = clean.status;
-    if (clean.originalName) {
-      doc.originalName = clean.originalName;
-      doc.diskFilename = `/assets/${encodeURIComponent(clean.originalName)}`;
-      doc.viewLink = doc.diskFilename;
-    }
-    doc.updatedAt = new Date().toISOString();
-    bumpDemoVersion();
-    return doc;
+  const doc = (_demoStore.documents || []).find(d => d.id === docId);
+  if (!doc) return { document: null, error: 'المستند غير موجود', status: 404 };
+
+  const clean = sanitizeDemoPatch(updates);
+  const canApprove = options.roleId ? canDemoRoleApprove(options.roleId) : true;
+
+  if (doc.status === 'approved' && options.roleId && !canApprove) {
+    return { document: null, error: 'غير مصرح لك بتعديل مستند معتمد', status: 403 };
   }
-  return null;
+
+  if (clean.status !== undefined) {
+    if (!VALID_DEMO_DOC_STATUSES.includes(clean.status)) {
+      return { document: null, error: 'حالة المستند غير صالحة', status: 400 };
+    }
+    if (clean.status === 'approved' && !canApprove) {
+      return { document: null, error: 'غير مصرح لك باعتماد هذا المخطط (صلاحية مدير أو قائد مشروع فقط)', status: 403 };
+    }
+    if (clean.status === 'superseded' && !clean.supersededBy && !doc.supersededBy) {
+      return { document: null, error: 'لا يمكن تعيين الحالة إلى مستبدل دون تحديد المستند البديل', status: 400 };
+    }
+  }
+
+  if (clean.originalName !== undefined) {
+    const cleanedName = sanitizeString(String(clean.originalName || '')).slice(0, 255);
+    if (!cleanedName) {
+      return { document: null, error: 'اسم المستند غير صالح', status: 400 };
+    }
+    doc.originalName = cleanedName;
+    doc.diskFilename = `/assets/${encodeURIComponent(cleanedName)}`;
+    doc.viewLink = doc.diskFilename;
+  }
+
+  if (clean.status !== undefined) {
+    doc.status = clean.status;
+  }
+  doc.updatedAt = new Date().toISOString();
+
+  let supersededIds = [];
+  if (doc.status === 'approved' && doc.projectId) {
+    supersededIds = applyDemoAutoSupersede(doc.projectId, doc.id, doc.originalName);
+  }
+  bumpDemoVersion();
+  return { document: doc, supersededIds, status: 200 };
 }
 
-export function deleteDemoDocument(docId) {
+export function updateDemoDocument(docId, updates = {}) {
+  const res = updateDemoDocumentStrict(docId, updates);
+  return res.document || null;
+}
+
+export function deleteDemoDocument(docId, options = {}) {
   checkAndAutoReset();
   const idx = _demoStore.documents.findIndex(d => d.id === docId);
-  if (idx !== -1) {
-    const [doc] = _demoStore.documents.splice(idx, 1);
-    const trashed = { ...doc, type: 'document', deletedAt: new Date().toISOString() };
-    if (!_demoStore.trash) _demoStore.trash = [];
-    _demoStore.trash.unshift(trashed);
-    bumpDemoVersion();
-    return true;
+  if (idx === -1) {
+    return options.detailed ? { ok: false, error: 'المستند غير موجود أو محذوف مسبقاً', status: 404 } : false;
   }
-  return false;
+  const doc = _demoStore.documents[idx];
+  if (options.roleId && doc.status === 'approved' && !canDemoRoleApprove(options.roleId)) {
+    const role = (_demoStore.roles || []).find(r => r.id === options.roleId);
+    const hasDeleteDocs = role?.permissions?.includes('*') || role?.permissions?.includes('delete_documents');
+    if (!hasDeleteDocs) {
+      return options.detailed ? { ok: false, error: 'غير مصرح لك بحذف مستند معتمد', status: 403 } : false;
+    }
+  }
+  _demoStore.documents.splice(idx, 1);
+  const trashed = { ...doc, type: 'document', deletedAt: new Date().toISOString() };
+  if (!_demoStore.trash) _demoStore.trash = [];
+  _demoStore.trash.unshift(trashed);
+  bumpDemoVersion();
+  return options.detailed ? { ok: true, doc, status: 200 } : true;
 }
 
 export function deleteDemoTask(taskId) {
@@ -807,6 +904,14 @@ export function restoreDemoItem(type, id) {
   if (resolvedType === 'task' && targetEntry.projectId && !(_demoStore.projects || []).some(p => p.id === targetEntry.projectId)) {
     return false;
   }
+  if (resolvedType === 'document') {
+    if (targetEntry.projectId && !(_demoStore.projects || []).some(p => p.id === targetEntry.projectId)) {
+      return false;
+    }
+    if (targetEntry.taskId && !(_demoStore.tasks || []).some(t => t.id === targetEntry.taskId)) {
+      return false;
+    }
+  }
 
   const [item] = _demoStore.trash.splice(idx, 1);
   const deletedAtMs = item.deletedAt ? new Date(item.deletedAt).getTime() : 0;
@@ -870,6 +975,17 @@ export function restoreDemoItem(type, id) {
     recalculateDemoProjectProgress(item.projectId);
   } else if (type === 'document' || item.type === 'document') {
     delete item.type;
+    if (item.status === 'approved' && item.projectId) {
+      const stem = extractDemoCanonicalDrawingStem(item.originalName).toLowerCase();
+      const hasNewerApproved = stem.length >= 3 && (_demoStore.documents || []).some(d =>
+        d.projectId === item.projectId &&
+        d.status === 'approved' &&
+        extractDemoCanonicalDrawingStem(d.originalName).toLowerCase() === stem
+      );
+      if (hasNewerApproved) {
+        item.status = 'review';
+      }
+    }
     _demoStore.documents.unshift(item);
   }
   bumpDemoVersion();

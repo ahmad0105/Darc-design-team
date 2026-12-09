@@ -35,15 +35,20 @@ export function renderDocuments() {
 
   const currentUserId = state.data?.user?.id;
   const userIsAdmin = isAdmin();
-  const canManageStatus = userIsAdmin || can('review_tasks') || can('approve_tasks') || can('edit_tasks');
+  const canApprove = userIsAdmin || can('approve_tasks');
+  const canManageStatus = canApprove || can('review_tasks') || can('edit_tasks');
   const canUpload = can('upload_documents') || userIsAdmin;
 
-  const activeTaskIds = new Set(tasks.filter(t => !t.deletedAt).map(t => t.id));
-  const activeProjectIds = new Set(projects.filter(p => !p.deletedAt).map(p => p.id));
+  const projectMap = new Map(projects.map(p => [p.id, p]));
+  const taskMap = new Map(tasks.map(t => [t.id, t]));
+  const docMap = new Map(documents.map(d => [d.id, d]));
+
+  const activeTaskIds = new Set(tasks.filter(t => !t.deletedAt && !t.deleted_at).map(t => t.id));
+  const activeProjectIds = new Set(projects.filter(p => !p.deletedAt && !p.deleted_at).map(p => p.id));
 
   // 1. Filter out soft-deleted documents AND orphan documents from deleted projects
   const filteredDocs = documents.filter((doc) => {
-    if (doc.deletedAt) return false;
+    if (doc.deletedAt || doc.deleted_at) return false;
     if (doc.projectId && !activeProjectIds.has(doc.projectId)) return false;
     if (!doc.projectId && doc.taskId && !activeTaskIds.has(doc.taskId)) return false;
 
@@ -66,7 +71,7 @@ export function renderDocuments() {
     if (searchQuery) {
       const q = normalizeArabic(searchQuery);
       const name = normalizeArabic(doc.originalName || doc.name || '');
-      const proj = projects.find(p => p.id === doc.projectId);
+      const proj = projectMap.get(doc.projectId);
       const projCode = normalizeArabic(proj?.code || '');
       const projName = normalizeArabic(choose(proj?.nameAr, proj?.nameEn || ''));
       const version = normalizeArabic(extractDrawingVersion(doc.originalName) || '');
@@ -108,7 +113,7 @@ export function renderDocuments() {
       : Math.round(totalSize / 1024) + ' KB';
 
   const approvedCount = filteredDocs.filter(d => d.status === 'approved').length;
-  const reviewCount = filteredDocs.filter(d => d.status === 'review' || !d.status).length;
+  const reviewCount = filteredDocs.filter(d => (d.status || 'draft') === 'review').length;
 
   return `
     <!-- Header -->
@@ -125,7 +130,7 @@ export function renderDocuments() {
             <span>${choose('رفع مخطط / ملف جديد', 'Upload Drawing / File')}</span>
           </button>
         ` : ''}
-        <button class="btn btn-secondary btn-sm" data-action="go-to-trash" style="display:inline-flex;align-items:center;gap:6px;" title="${choose('الانتقال لسلة المحذوفات لاستعراض واستعادة الملفات والمشاريع المحذوفة', 'Go to trash bin to review and restore deleted files and projects')}">
+        <button class="btn btn-soft btn-sm" data-action="go-to-trash" style="display:inline-flex;align-items:center;gap:6px;" title="${choose('الانتقال لسلة المحذوفات لاستعراض واستعادة الملفات والمشاريع المحذوفة', 'Go to trash bin to review and restore deleted files and projects')}">
           ${icon('trash', 15)}
           <span>${choose('سلة المهملات', 'Trash')}</span>
         </button>
@@ -149,7 +154,7 @@ export function renderDocuments() {
       </div>
       <div class="mini-badge" style="padding:6px 12px;background:var(--surface);border:1px solid var(--line);font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:6px;">
         ${icon('folder', 12)}
-        <span>${choose('المشاريع النشطة:', 'Active Projects:')} <strong>${projects.filter(p => !p.deletedAt).length}</strong></span>
+        <span>${choose('المشاريع النشطة:', 'Active Projects:')} <strong>${projects.filter(p => !p.deletedAt && !p.deleted_at).length}</strong></span>
       </div>
     </div>
 
@@ -253,24 +258,73 @@ export function renderDocuments() {
 /**
  * World-Class Visual Blueprint Grid Renderer
  */
+export function renderDocStatusControl(doc, canManageStatus, canApprove, compact = false) {
+  const docStatus = doc.status || 'draft';
+  if (!canManageStatus) {
+    return `
+      <span class="status-badge ${esc(docStatus)}" style="font-size:11px;display:inline-block;padding:3px 8px;border-radius:6px;">
+        ${esc(statusText(docStatus))}
+      </span>
+    `;
+  }
+  const styleAttr = compact
+    ? 'font-size:11px;font-weight:700;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface);cursor:pointer;'
+    : 'width:100%;font-size:11.5px;font-weight:700;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);cursor:pointer;';
+
+  const showApproved = canApprove || docStatus === 'approved';
+  const showSuperseded = canApprove || docStatus === 'superseded';
+
+  return `
+    <select class="select-compact doc-status-select" data-action="change-doc-status" data-doc-id="${esc(doc.id)}" style="${styleAttr}">
+      <option value="draft" ${docStatus === 'draft' ? 'selected' : ''}>${compact ? choose('مسودة عمل', 'Draft') : choose('مسودة عمل (Draft)', 'Draft')}</option>
+      <option value="review" ${docStatus === 'review' ? 'selected' : ''}>${compact ? choose('قيد المراجعة', 'Review') : choose('قيد المراجعة الفنية (Under Review)', 'Under Review')}</option>
+      ${showApproved ? `<option value="approved" ${docStatus === 'approved' ? 'selected' : ''} ${!canApprove ? 'disabled' : ''}>${compact ? choose('معتمد للتنفيذ', 'Approved') : choose('معتمد للتنفيذ (Approved)', 'Approved')}</option>` : ''}
+      ${showSuperseded ? `<option value="superseded" ${docStatus === 'superseded' ? 'selected' : ''} ${!canApprove ? 'disabled' : ''}>${compact ? choose('مستبدل بنسخة أحدث', 'Superseded') : choose('مستبدل بنسخة أحدث (Superseded)', 'Superseded')}</option>` : ''}
+    </select>
+  `;
+}
+
+export function renderSupersededNotice(doc, docMap) {
+  const repId = doc.supersededBy || doc.superseded_by;
+  if (!repId && doc.status !== 'superseded') return '';
+  const rep = repId ? docMap.get(repId) : null;
+  if (rep) {
+    return `
+      <div style="margin-top:4px;font-size:11px;color:var(--amber, #d97706);display:flex;align-items:center;gap:4px;">
+        <span style="flex-shrink:0;">${choose('استُبدل بـ:', 'Superseded by:')}</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-action="preview-doc" data-doc-id="${esc(rep.id)}" style="padding:0 4px;min-height:auto;font-size:11px;font-weight:700;color:var(--teal);text-decoration:underline;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px;">
+          ${esc(rep.originalName || rep.id)}
+        </button>
+      </div>
+    `;
+  }
+  return '';
+}
+
 function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin, currentUserId) {
   if (!docs.length) {
     return renderEmptyDocumentsState();
   }
 
+  const projectMap = new Map(projects.map(p => [p.id, p]));
+  const taskMap = new Map(tasks.map(t => [t.id, t]));
+  const docMap = new Map(docs.map(d => [d.id, d]));
+  const canApprove = userIsAdmin || can('approve_tasks');
+
   return `
-    <div class="documents-grid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(295px, 1fr));gap:16px;margin-top:14px;">
+    <div class="documents-grid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(260px, 1fr));gap:16px;margin-top:14px;">
       ${docs.map(doc => {
-        const proj = projects.find(p => p.id === doc.projectId);
-        const task = tasks.find(t => t.id === doc.taskId);
+        const proj = projectMap.get(doc.projectId);
+        const task = taskMap.get(doc.taskId);
         const fmt = getFileFormatInfo(doc.originalName, doc.mimeType);
         const version = extractDrawingVersion(doc.originalName) || 'V1';
         const discKey = detectDocumentDiscipline(doc);
         const disc = getDisciplineInfo(discKey);
-        const sizeFormatted = doc.size > 1024 * 1024 
-          ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB' 
+        const sizeFormatted = doc.size > 1024 * 1024
+          ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB'
           : Math.round((doc.size || 0) / 1024) + ' KB';
         const canDeleteDoc = userIsAdmin || can('delete_documents') || doc.uploaderId === currentUserId;
+        const canRenameDoc = userIsAdmin || can('upload_documents') || can('edit_tasks') || doc.uploaderId === currentUserId;
         const realAssetUrl = getRealAssetUrl(doc);
         const shareLink = getDocumentShareableLink(doc);
 
@@ -293,7 +347,7 @@ function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin
                 </div>
               ` : `
                 <!-- Architectural Blueprint Vector Grid Backdrop -->
-                <div style="position:absolute;inset:0;background-image:linear-gradient(rgba(13,98,105,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(13,98,105,0.05) 1px, transparent 1px);background-size:14px 14px;pointer-events:none;"></div>
+                <div class="doc-blueprint-grid" style="position:absolute;inset:0;background-image:linear-gradient(rgba(13,98,105,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(13,98,105,0.05) 1px, transparent 1px);background-size:14px 14px;pointer-events:none;"></div>
                 <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;z-index:2;">
                   <span style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};font-size:13px;font-weight:900;padding:6px 16px;border-radius:8px;letter-spacing:0.8px;box-shadow:0 4px 12px rgba(0,0,0,0.04);">
                     ${fmt.ext}
@@ -338,30 +392,32 @@ function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin
                   <span>•</span>
                   <span>${dateLabel(doc.createdAt, true)}</span>
                 </div>
+                ${renderSupersededNotice(doc, docMap)}
               </div>
 
               <!-- Project & Task Attribution Tags -->
               <div style="display:flex;flex-direction:column;gap:5px;font-size:11.5px;">
-                <div style="display:flex;align-items:center;gap:6px;color:var(--ink-soft);">
+                <div style="display:flex;align-items:center;gap:6px;color:var(--ink-soft);min-width:0;">
                   ${icon('building', 12)}
                   ${proj ? `
                     <span 
                       data-action="open-project" 
                       data-project-id="${esc(proj.id)}" 
-                      style="font-weight:700;color:var(--teal);cursor:pointer;text-decoration:none;"
+                      style="font-weight:700;color:var(--teal);cursor:pointer;text-decoration:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;"
+                      title="${esc(proj.code)} - ${esc(choose(proj.nameAr, proj.nameEn))}"
                     >
                       ${esc(proj.code)} - ${esc(choose(proj.nameAr, proj.nameEn))}
                     </span>
                   ` : '<span style="color:var(--muted);">—</span>'}
                 </div>
 
-                <div style="display:flex;align-items:center;gap:6px;color:var(--muted);">
+                <div style="display:flex;align-items:center;gap:6px;color:var(--muted);min-width:0;">
                   ${icon('checklist', 12)}
                   ${task ? `
                     <span 
                       data-action="open-task" 
                       data-task-id="${esc(task.id)}" 
-                      style="cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);"
+                      style="cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);min-width:0;"
                     >
                       ${esc(choose(task.titleAr, task.titleEn))}
                     </span>
@@ -371,23 +427,7 @@ function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin
 
               <!-- Approval Status Selector / Badge -->
               <div style="margin-top:auto;padding-top:6px;">
-                ${canManageStatus ? `
-                  <select 
-                    class="select-compact doc-status-select" 
-                    data-action="change-doc-status" 
-                    data-doc-id="${esc(doc.id)}" 
-                    style="width:100%;font-size:11.5px;font-weight:700;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);cursor:pointer;"
-                  >
-                    <option value="draft" ${doc.status === 'draft' ? 'selected' : ''}>${choose('مسودة عمل (Draft)', 'Draft')}</option>
-                    <option value="review" ${doc.status === 'review' ? 'selected' : ''}>${choose('قيد المراجعة الفنية (Under Review)', 'Under Review')}</option>
-                    <option value="approved" ${doc.status === 'approved' ? 'selected' : ''}>${choose('معتمد للتنفيذ (Approved)', 'Approved')}</option>
-                    <option value="superseded" ${doc.status === 'superseded' ? 'selected' : ''}>${choose('مستبدل بنسخة أحدث (Superseded)', 'Superseded')}</option>
-                  </select>
-                ` : `
-                  <span class="status-badge ${esc(doc.status || 'draft')}" style="font-size:11px;display:inline-block;padding:3px 8px;border-radius:6px;">
-                    ${esc(statusText(doc.status || 'draft'))}
-                  </span>
-                `}
+                ${renderDocStatusControl(doc, canManageStatus, canApprove, false)}
               </div>
 
             </div>
@@ -421,6 +461,19 @@ function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin
               </div>
 
               <div style="display:inline-flex;align-items:center;gap:4px;">
+                ${canRenameDoc ? `
+                  <button 
+                    type="button" 
+                    class="btn btn-sm btn-ghost" 
+                    data-action="rename-doc" 
+                    data-doc-id="${esc(doc.id)}" 
+                    style="padding:5px;color:var(--ink-soft);" 
+                    title="${choose('إعادة تسمية الملف', 'Rename')}"
+                  >
+                    ${icon('edit', 14)}
+                  </button>
+                ` : ''}
+
                 <button 
                   type="button" 
                   class="btn btn-sm btn-ghost" 
@@ -462,6 +515,11 @@ function renderDocumentsTable(docs, projects, tasks, canManageStatus, userIsAdmi
     return renderEmptyDocumentsState();
   }
 
+  const projectMap = new Map(projects.map(p => [p.id, p]));
+  const taskMap = new Map(tasks.map(t => [t.id, t]));
+  const docMap = new Map(docs.map(d => [d.id, d]));
+  const canApprove = userIsAdmin || can('approve_tasks');
+
   return `
     <div class="panel" style="margin-top:14px;">
       <div class="table-wrap">
@@ -481,16 +539,17 @@ function renderDocumentsTable(docs, projects, tasks, canManageStatus, userIsAdmi
           </thead>
           <tbody>
             ${docs.map((doc) => {
-              const proj = projects.find(p => p.id === doc.projectId);
-              const task = tasks.find(t => t.id === doc.taskId);
+              const proj = projectMap.get(doc.projectId);
+              const task = taskMap.get(doc.taskId);
               const fmt = getFileFormatInfo(doc.originalName, doc.mimeType);
               const version = extractDrawingVersion(doc.originalName) || 'V1';
               const discKey = detectDocumentDiscipline(doc);
               const disc = getDisciplineInfo(discKey);
-              const sizeMB = doc.size > 1024 * 1024 
-                ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB' 
+              const sizeMB = doc.size > 1024 * 1024
+                ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB'
                 : Math.round((doc.size || 0) / 1024) + ' KB';
               const canDeleteDoc = userIsAdmin || can('delete_documents') || doc.uploaderId === currentUserId;
+              const canRenameDoc = userIsAdmin || can('upload_documents') || can('edit_tasks') || doc.uploaderId === currentUserId;
               const shareLink = getDocumentShareableLink(doc);
 
               return `
@@ -505,6 +564,7 @@ function renderDocumentsTable(docs, projects, tasks, canManageStatus, userIsAdmi
                           ${esc(doc.originalName)}
                         </strong>
                         <span style="font-size:11px;color:var(--muted);">${fmt.label}</span>
+                        ${renderSupersededNotice(doc, docMap)}
                       </div>
                     </div>
                   </td>
@@ -526,18 +586,7 @@ function renderDocumentsTable(docs, projects, tasks, canManageStatus, userIsAdmi
                   </td>
                   <td>
                     <div class="doc-status-cell">
-                      ${canManageStatus ? `
-                        <select class="select-compact doc-status-select" data-action="change-doc-status" data-doc-id="${esc(doc.id)}" style="font-size:11px;font-weight:700;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface);cursor:pointer;">
-                          <option value="draft" ${doc.status === 'draft' ? 'selected' : ''}>${choose('مسودة عمل', 'Draft')}</option>
-                          <option value="review" ${doc.status === 'review' ? 'selected' : ''}>${choose('قيد المراجعة', 'Review')}</option>
-                          <option value="approved" ${doc.status === 'approved' ? 'selected' : ''}>${choose('معتمد للتنفيذ', 'Approved')}</option>
-                          <option value="superseded" ${doc.status === 'superseded' ? 'selected' : ''}>${choose('مستبدل بنسخة أحدث', 'Superseded')}</option>
-                        </select>
-                      ` : `
-                        <span class="status-badge ${esc(doc.status || 'draft')}" style="font-size:11px;">
-                          ${esc(statusText(doc.status || 'draft'))}
-                        </span>
-                      `}
+                      ${renderDocStatusControl(doc, canManageStatus, canApprove, true)}
                     </div>
                   </td>
                   <td style="font-size:12px;color:var(--ink-soft);">${sizeMB}</td>
@@ -550,6 +599,11 @@ function renderDocumentsTable(docs, projects, tasks, canManageStatus, userIsAdmi
                       <a href="${esc(shareLink)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm" style="padding:5px;color:var(--teal);text-decoration:none;" title="${choose('فتح في Google Drive', 'Open in Google Drive')}">
                         ${icon('external', 13)}
                       </a>
+                      ${canRenameDoc ? `
+                        <button class="btn btn-ghost btn-sm" data-action="rename-doc" data-doc-id="${esc(doc.id)}" style="padding:5px;color:var(--ink-soft);" title="${choose('إعادة تسمية الملف', 'Rename')}">
+                          ${icon('edit', 14)}
+                        </button>
+                      ` : ''}
                       <button class="btn btn-ghost btn-sm" data-action="download-doc" data-doc-id="${esc(doc.id)}" style="padding:5px;color:var(--blue);" title="${choose('تحميل المخطط', 'Download')}">
                         ${icon('download', 14)}
                       </button>
@@ -598,20 +652,29 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
   const projects = (state.data?.projects || []).filter(p => !p.deletedAt && !p.deleted_at);
   const selectedProjId = preselectedProjectId || projects[0]?.id || '';
   const filteredTasks = state.data?.tasks?.filter(t => t.projectId === selectedProjId && !t.deletedAt && !t.deleted_at) || [];
+  const canApproveUpload = isAdmin() || can('approve_tasks');
+  const canReviewUpload = canApproveUpload || can('review_tasks');
 
   const formBody = `
     <form id="upload-drawing-form" style="padding:16px 20px 20px;display:grid;gap:16px;">
+      ${!projects.length ? `
+        <div style="padding:10px 14px;border-radius:10px;background:rgba(217,119,6,0.1);border:1px solid rgba(217,119,6,0.3);color:var(--amber, #d97706);font-size:12px;font-weight:700;">
+          ${choose('لا توجد مشاريع نشطة متاحة للرفع. أنشئ مشروعاً أولاً ثم ارفع المخططات.', 'No active projects available for upload. Create a project first.')}
+        </div>
+      ` : ''}
       <div class="form-grid" style="gap:14px;">
         <div class="field">
           <label style="font-size:12px;font-weight:700;">${choose('المشروع المستهدف *', 'Target Project *')}</label>
-          <select id="drawing-upload-project" required>
-            ${projects.map(p => `<option value="${esc(p.id)}" ${p.id === selectedProjId ? 'selected' : ''}>${esc(p.code)} - ${esc(choose(p.nameAr, p.nameEn))}</option>`).join('')}
+          <select id="drawing-upload-project" required ${!projects.length ? 'disabled' : ''}>
+            ${projects.length
+              ? projects.map(p => `<option value="${esc(p.id)}" ${p.id === selectedProjId ? 'selected' : ''}>${esc(p.code)} - ${esc(choose(p.nameAr, p.nameEn))}</option>`).join('')
+              : `<option value="">${choose('— لا توجد مشاريع نشطة —', '— No active projects —')}</option>`}
           </select>
         </div>
 
         <div class="field">
           <label style="font-size:12px;font-weight:700;">${choose('المهمة الهندسية (اختياري)', 'Engineering Task (Optional)')}</label>
-          <select id="drawing-upload-task">
+          <select id="drawing-upload-task" ${!projects.length ? 'disabled' : ''}>
             <option value="">${choose('— مخطط عام لكامل المشروع —', '— General Project Drawing —')}</option>
             ${filteredTasks.map(t => `<option value="${esc(t.id)}">${esc(choose(t.titleAr, t.titleEn))}</option>`).join('')}
           </select>
@@ -634,9 +697,9 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
         <div class="field">
           <label style="font-size:12px;font-weight:700;">${choose('الحالة الهندسية المبدئية', 'Initial Approval Status')}</label>
           <select id="drawing-upload-status">
-            <option value="draft">${choose('مسودة عمل (Draft)', 'Draft')}</option>
-            <option value="review" selected>${choose('قيد المراجعة الفنية (Under Review)', 'Under Review')}</option>
-            <option value="approved">${choose('معتمد للتنفيذ (Approved for Construction)', 'Approved for Construction')}</option>
+            <option value="draft" ${!canReviewUpload ? 'selected' : ''}>${choose('مسودة عمل (Draft)', 'Draft')}</option>
+            <option value="review" ${canReviewUpload ? 'selected' : ''}>${choose('قيد المراجعة الفنية (Under Review)', 'Under Review')}</option>
+            ${canApproveUpload ? `<option value="approved">${choose('معتمد للتنفيذ (Approved for Construction)', 'Approved for Construction')}</option>` : ''}
           </select>
         </div>
       </div>
@@ -650,11 +713,11 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
           <p style="margin:0;font-size:11px;color:var(--muted);">${choose('يدعم ملفات هندسية عملاقة: DWG, DXF, RVT, IFC, SKP, PDF, ZIP (حتى 100GB برفع مستأنف فائق السرعة)', 'Supports massive engineering files: DWG, DXF, RVT, IFC, SKP, PDF, ZIP (Up to 100GB with resumable chunks)')}</p>
           <input type="file" multiple id="drawing-file-input" style="display:none;" />
         </div>
-        <div id="drawing-selected-files-list" style="margin-top:10px;display:grid;gap:6px;"></div>
+        <div id="drawing-selected-files-list" style="margin-top:10px;display:grid;gap:6px;max-width:100%;"></div>
       </div>
 
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:10px;">
-        <button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">${choose('إلغاء', 'Cancel')}</button>
+        <button type="button" class="btn btn-soft btn-sm" data-action="close-modal">${choose('إلغاء', 'Cancel')}</button>
         <button type="submit" class="btn btn-primary btn-sm" id="start-drawing-upload-btn" style="font-weight:700;" disabled>
           ${icon('upload', 14)} <span>${choose('بدء الرفع المباشر', 'Start Resumable Upload')}</span>
         </button>
@@ -678,7 +741,7 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
     if (projSelect && taskSelect) {
       projSelect.addEventListener('change', () => {
         const pId = projSelect.value;
-        const pTasks = state.data?.tasks?.filter(t => t.projectId === pId && !t.deletedAt) || [];
+        const pTasks = state.data?.tasks?.filter(t => t.projectId === pId && !t.deletedAt && !t.deleted_at) || [];
         taskSelect.innerHTML = `<option value="">${choose('— مخطط عام لكامل المشروع —', '— General Project Drawing —')}</option>` +
           pTasks.map(t => `<option value="${esc(t.id)}">${esc(choose(t.titleAr, t.titleEn))}</option>`).join('');
       });
@@ -698,18 +761,18 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
         submitBtn.disabled = true;
         return;
       }
-      submitBtn.disabled = false;
+      submitBtn.disabled = !projects.length || !projSelect?.value;
       listContainer.innerHTML = _selectedFiles.map((file, i) => {
         const fmt = getFileFormatInfo(file.name, file.type);
         const sz = file.size > 1024 * 1024 ? (file.size / (1024 * 1024)).toFixed(1) + ' MB' : Math.round(file.size / 1024) + ' KB';
         return `
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--surface);border:1px solid var(--line);border-radius:8px;font-size:12px;">
-            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-              <span class="file-format-badge" style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;">${fmt.ext}</span>
-              <span style="font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px;">${esc(file.name)}</span>
-              <span style="color:var(--muted);font-size:11px;">(${sz})</span>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:var(--surface);border:1px solid var(--line);border-radius:8px;font-size:12px;max-width:100%;min-width:0;box-sizing:border-box;">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+              <span class="file-format-badge" style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;flex-shrink:0;">${fmt.ext}</span>
+              <span style="font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">${esc(file.name)}</span>
+              <span style="color:var(--muted);font-size:11px;flex-shrink:0;">(${sz})</span>
             </div>
-            <button type="button" data-file-remove="${i}" style="background:transparent;border:0;color:var(--red);cursor:pointer;font-size:16px;">&times;</button>
+            <button type="button" data-file-remove="${i}" style="background:transparent;border:0;color:var(--red);cursor:pointer;font-size:16px;flex-shrink:0;" title="${choose('إزالة الملف', 'Remove file')}">&times;</button>
           </div>
         `;
       }).join('');
@@ -718,6 +781,7 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
         btn.addEventListener('click', () => {
           const idx = parseInt(btn.dataset.fileRemove, 10);
           _selectedFiles.splice(idx, 1);
+          if (fileInput) fileInput.value = '';
           renderSelectedFiles();
         });
       });

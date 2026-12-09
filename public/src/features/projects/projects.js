@@ -5,6 +5,7 @@ import { choose, esc, icon, avatar, statusText, t, can, isAdmin, roleName, sanit
 import { showToast, modalShell, closeModal } from '../../shared/ui.js';
 import { refreshView } from '../../core/router.js';
 import { renderTaskSortSelect, getSavedTaskSort, renderTimeline, renderBoard } from '../tasks/tasks.js';
+import { renderDocStatusControl, renderSupersededNotice } from '../documents/documents.js';
 
 export function renderAuditForProject(projectId) {
   const logs = (state.data?.auditLogs || []).filter((log) => log.details?.projectId === projectId || (log.entityType === 'project' && log.entityId === projectId));
@@ -599,6 +600,12 @@ export function renderProjectDetail() {
     const projectDocs = (state.data?.documents || []).filter(d => (d.projectId === project.id || d.project_id === project.id) && !d.deletedAt && !d.deleted_at);
     const drawingTasks = allTasks.filter((task) => task.typeAr === 'مخطط' || task.typeEn === 'Drawing' || task.templateId);
     const docTaskFilter = state.docTaskFilter || 'all';
+    const currentUserId = state.data?.user?.id;
+    const userIsAdmin = isAdmin();
+    const canApproveDocs = userIsAdmin || can('approve_tasks');
+    const canManageDocStatus = canApproveDocs || can('review_tasks') || can('edit_tasks');
+    const taskMap = new Map(allTasks.map(t => [t.id, t]));
+    const docMap = new Map(projectDocs.map(d => [d.id, d]));
 
     const filteredDocs = docTaskFilter === 'all'
       ? projectDocs
@@ -647,23 +654,26 @@ export function renderProjectDetail() {
               </thead>
               <tbody>
                 ${filteredDocs.length > 0 ? filteredDocs.map((doc) => {
-      const task = allTasks.find(t => t.id === (doc.taskId || doc.task_id));
+      const task = taskMap.get(doc.taskId || doc.task_id);
       const sizeMB = doc.size > 1024 * 1024
         ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB'
         : Math.round((doc.size || 0) / 1024) + ' KB';
+      const canDeleteDoc = userIsAdmin || can('delete_documents') || doc.uploaderId === currentUserId;
+      const canRenameDoc = userIsAdmin || can('upload_documents') || can('edit_tasks') || doc.uploaderId === currentUserId;
 
       return `
                     <tr data-doc-id="${esc(doc.id)}">
                       <td>
                         <div style="display:flex;align-items:center;gap:10px;cursor:pointer;" data-action="preview-doc" data-doc-id="${esc(doc.id)}">
-                          <span style="color:var(--teal);background:var(--teal-soft);padding:6px;border-radius:6px;display:flex;">
+                          <span style="color:var(--teal);background:var(--teal-soft);padding:6px;border-radius:6px;display:flex;flex-shrink:0;">
                             ${icon('document', 15)}
                           </span>
-                          <div>
+                          <div style="min-width:0;">
                             <strong style="display:block;font-size:13px;color:var(--ink);max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(doc.originalName)}">
                               ${esc(doc.originalName)}
                             </strong>
                             <span style="font-size:11px;color:var(--muted);">${esc(doc.mimeType || 'application/octet-stream')}</span>
+                            ${renderSupersededNotice(doc, docMap)}
                           </div>
                         </div>
                       </td>
@@ -671,9 +681,9 @@ export function renderProjectDetail() {
                         ${task ? `<span style="font-size:12px;color:var(--ink);cursor:pointer;" data-action="open-task" data-task-id="${esc(task.id)}">${esc(choose(task.titleAr, task.titleEn))}</span>` : '—'}
                       </td>
                       <td>
-                        <span class="status-badge ${esc(doc.status || 'draft')}" style="font-size:11px;">
-                          ${esc(statusText(doc.status || 'draft'))}
-                        </span>
+                        <div class="doc-status-cell">
+                          ${renderDocStatusControl(doc, canManageDocStatus, canApproveDocs, true)}
+                        </div>
                       </td>
                       <td style="font-size:12px;color:var(--ink-soft);">${sizeMB}</td>
                       <td style="font-size:12px;color:var(--ink-soft);">${dateLabel(doc.createdAt, true)}</td>
@@ -685,9 +695,19 @@ export function renderProjectDetail() {
                           <button class="btn btn-ghost btn-sm" data-action="copy-doc-link" data-doc-id="${esc(doc.id)}" style="padding:5px;color:var(--teal);" title="${choose('نسخ رابط Google Drive', 'Copy Drive Link')}">
                             ${icon('link', 14)}
                           </button>
+                          ${canRenameDoc ? `
+                            <button class="btn btn-ghost btn-sm" data-action="rename-doc" data-doc-id="${esc(doc.id)}" style="padding:5px;color:var(--ink-soft);" title="${choose('إعادة تسمية الملف', 'Rename')}">
+                              ${icon('edit', 14)}
+                            </button>
+                          ` : ''}
                           <button class="btn btn-ghost btn-sm" data-action="download-doc" data-doc-id="${esc(doc.id)}" style="padding:5px;color:var(--blue);" title="${choose('تحميل المخطط', 'Download')}">
                             ${icon('download', 14)}
                           </button>
+                          ${canDeleteDoc ? `
+                            <button class="btn btn-ghost btn-sm" data-action="delete-doc" data-doc-id="${esc(doc.id)}" style="padding:5px;color:var(--red);" title="${choose('نقل لسلة المهملات', 'Move to trash')}">
+                              ${icon('trash', 14)}
+                            </button>
+                          ` : ''}
                         </div>
                       </td>
                     </tr>

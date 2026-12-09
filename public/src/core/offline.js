@@ -292,6 +292,16 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
           emitQueueChange();
           return { id: 'compacted', compacted: true };
         }
+      } else if (path.startsWith('/api/documents/')) {
+        const docId = decodeURIComponent(path.split('/')[3] || '');
+        if (docId) {
+          const scrubbed = queue.filter(m => !(
+            m.method === 'PATCH' &&
+            (m.path === `/api/documents/${docId}` || m.path === `/api/documents/${encodeURIComponent(docId)}`)
+          ));
+          queue.length = 0;
+          queue.push(...scrubbed);
+        }
       }
     }
 
@@ -616,6 +626,35 @@ export function simulateOfflineMutation(path, method, body, state) {
           t._isOfflinePending = true;
         }
       });
+      saveOfflineBootstrap(state.data);
+    }
+    return { ok: true, queued: true, offline: true };
+  }
+
+  // 9. Document Update: PATCH /api/documents/:id
+  if (method === 'PATCH' && path.startsWith('/api/documents/') && body) {
+    const docId = decodeURIComponent(path.split('/')[3] || '');
+    const docIndex = (state.data.documents || []).findIndex(d => d.id === docId);
+    if (docIndex !== -1) {
+      const current = state.data.documents[docIndex];
+      const updated = {
+        ...current,
+        ...(body.originalName !== undefined ? { originalName: body.originalName } : {}),
+        ...(body.status !== undefined ? { status: body.status } : {}),
+        updatedAt: now,
+        _isOfflinePending: true
+      };
+      state.data.documents[docIndex] = updated;
+      saveOfflineBootstrap(state.data);
+      return { ok: true, queued: true, offline: true, document: updated };
+    }
+  }
+
+  // 10. Document Soft Delete: DELETE /api/documents/:id
+  if (method === 'DELETE' && path.startsWith('/api/documents/')) {
+    const docId = decodeURIComponent(path.split('/')[3] || '');
+    if (state.data.documents) {
+      state.data.documents = state.data.documents.filter(d => d.id !== docId);
       saveOfflineBootstrap(state.data);
     }
     return { ok: true, queued: true, offline: true };

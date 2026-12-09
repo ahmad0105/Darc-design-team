@@ -4,6 +4,8 @@ import { singleFlight } from './cache.js';
 
 let _cachedOAuthToken = null;
 let _cachedOAuthExpiry = 0;
+let _cachedSAToken = null;
+let _cachedSAExpiry = 0;
 
 let _devVars = null;
 async function resolveEnv(env, key) {
@@ -46,66 +48,89 @@ export async function getAccessToken(env) {
     if (_cachedOAuthToken && now < _cachedOAuthExpiry - 60) {
       return _cachedOAuthToken;
     }
-    try {
-      const res = await fetch('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          client_id: clientId,
-          client_secret: clientSecret,
-          refresh_token: refreshToken,
-          grant_type: 'refresh_token'
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.access_token) {
-        _cachedOAuthToken = data.access_token;
-        _cachedOAuthExpiry = now + (data.expires_in || 3600);
+    const oauthToken = await singleFlight('gdrive_oauth_token', async () => {
+      const innerNow = Math.floor(Date.now() / 1000);
+      if (_cachedOAuthToken && innerNow < _cachedOAuthExpiry - 60) {
         return _cachedOAuthToken;
       }
-      console.warn('[GDrive] OAuth token refresh failed, falling back to Service Account:', data);
-    } catch (e) {
-      console.warn('[GDrive] OAuth refresh error:', e.message);
-    }
+      try {
+        const res = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            refresh_token: refreshToken,
+            grant_type: 'refresh_token'
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.access_token) {
+          _cachedOAuthToken = data.access_token;
+          _cachedOAuthExpiry = innerNow + (Number(data.expires_in) || 3600);
+          return _cachedOAuthToken;
+        }
+        console.warn('[GDrive] OAuth token refresh failed, falling back to Service Account:', data);
+      } catch (e) {
+        console.warn('[GDrive] OAuth refresh error:', e.message);
+      }
+      return null;
+    });
+    if (oauthToken) return oauthToken;
   }
 
-  // 2. Fallback to Service Account
+  // 2. Fallback to Service Account (cached until exp - 60s and coalesced via singleFlight)
+  if (_cachedSAToken && now < _cachedSAExpiry - 60) {
+    return _cachedSAToken;
+  }
+
   const clientEmail = await resolveEnv(env, 'GDRIVE_CLIENT_EMAIL');
   let privateKey = await resolveEnv(env, 'GDRIVE_PRIVATE_KEY');
-  if (!privateKey) throw new Error("GDRIVE credentials (OAuth or Service Account) are missing");
-  
+  if (!clientEmail || !privateKey) throw new Error("GDRIVE credentials (OAuth or Service Account) are missing");
+
   privateKey = privateKey.replace(/\\n/g, '\n');
 
-  const payload = {
-    iss: clientEmail,
-    sub: clientEmail,
-    aud: 'https://oauth2.googleapis.com/token',
-    iat: now,
-    exp: now + 3600,
-    scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.metadata https://www.googleapis.com/auth/drive'
-  };
+  return singleFlight('gdrive_sa_token', async () => {
+    const innerNow = Math.floor(Date.now() / 1000);
+    if (_cachedSAToken && innerNow < _cachedSAExpiry - 60) {
+      return _cachedSAToken;
+    }
 
-  const header = { alg: 'RS256', typ: 'JWT' };
-  const encodedHeader = Buffer.from(JSON.stringify(header)).toString('base64url');
-  const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const unsignedToken = `${encodedHeader}.${encodedPayload}`;
+    const payload = {
+      iss: clientEmail,
+      sub: clientEmail,
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: innerNow,
+      exp: innerNow + 3600,
+      scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.metadata https://www.googleapis.com/auth/drive'
+    };
 
-  const sign = crypto.createSign('RSA-SHA256');
-  sign.update(unsignedToken);
-  const signature = sign.sign(privateKey, 'base64url');
+    const header = { alg: 'RS256', typ: 'JWT' };
+    const encodedHeader = Buffer.from(JSON.stringify(header)).toString('base64url');
+    const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const unsignedToken = `${encodedHeader}.${encodedPayload}`;
 
-  const jwt = `${unsignedToken}.${signature}`;
+    const sign = crypto.createSign('RSA-SHA256');
+    sign.update(unsignedToken);
+    const signature = sign.sign(privateKey, 'base64url');
 
-  const response = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`
+    const jwt = `${unsignedToken}.${signature}`;
+
+    const response = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.access_token) {
+      throw new Error(data.error_description || 'Failed to get GDrive access token');
+    }
+
+    _cachedSAToken = data.access_token;
+    _cachedSAExpiry = innerNow + (Number(data.expires_in) || 3600);
+    return _cachedSAToken;
   });
-  
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error_description || 'Failed to get GDrive access token');
-  
-  return data.access_token;
 }
 
 /**
@@ -138,22 +163,10 @@ export async function uploadToGoogleDrive(env, fileBuffer, fileName, mimeType, p
 
   const data = await res.json();
   if (!res.ok) throw new Error(data.error?.message || 'Upload failed');
-  
-  // Make it readable to anyone with the link
-  await fetch(`https://www.googleapis.com/drive/v3/files/${data.id}/permissions`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      role: 'reader',
-      type: 'anyone'
-    })
-  });
 
-  // Get WebViewLink
-  const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${data.id}?fields=webViewLink,webContentLink`, {
+  // Private by default: never grant public type='anyone' permissions on confidential drawings.
+  // Get WebViewLink / metadata for internal reference
+  const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(data.id)}?fields=webViewLink,webContentLink`, {
     headers: { 'Authorization': `Bearer ${token}` }
   });
   const fileInfo = await fileRes.json().catch(() => ({}));
@@ -163,6 +176,27 @@ export async function uploadToGoogleDrive(env, fileBuffer, fileName, mimeType, p
     webViewLink: fileInfo.webViewLink,
     webContentLink: fileInfo.webContentLink
   };
+}
+
+/**
+ * Streams a private Google Drive file directly using authenticated Bearer credentials.
+ * Supports HTTP Range forwarding for PDF/video/audio seeking.
+ */
+export async function streamDriveFile(env, fileId, rangeHeader = null) {
+  if (!fileId || typeof fileId !== 'string') {
+    throw new Error('Invalid Google Drive file ID');
+  }
+  const token = await getAccessToken(env);
+  const headers = {
+    'Authorization': `Bearer ${token}`
+  };
+  if (rangeHeader && typeof rangeHeader === 'string') {
+    headers['Range'] = rangeHeader;
+  }
+  return await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+    { headers }
+  );
 }
 
 export async function deleteFromGoogleDrive(env, fileId) {
@@ -179,6 +213,19 @@ export async function deleteFromGoogleDrive(env, fileId) {
 
 // In-memory cache for folder IDs: key = `${parentId}:${folderName}`, value = folderId
 const _folderCache = new Map();
+
+export function invalidateFolderCache(folderId = null) {
+  if (!folderId) {
+    _folderCache.clear();
+    return;
+  }
+  const cleanId = String(folderId).split('?')[0];
+  for (const [k, v] of _folderCache.entries()) {
+    if (v === cleanId || k.startsWith(`${cleanId}:`)) {
+      _folderCache.delete(k);
+    }
+  }
+}
 
 /**
  * Finds or creates a folder on Google Drive under parentId.
@@ -266,6 +313,7 @@ export async function resolveTargetFolder(env, supabase, { projectId, taskId } =
         .from('projects')
         .select('name_ar, name_en, code')
         .eq('id', projectId)
+        .is('deleted_at', null)
         .maybeSingle();
 
       if (project) {
@@ -285,6 +333,7 @@ export async function resolveTargetFolder(env, supabase, { projectId, taskId } =
         .from('tasks')
         .select('title_ar, title_en')
         .eq('id', taskId)
+        .is('deleted_at', null)
         .maybeSingle();
 
       if (task) {
@@ -342,21 +391,12 @@ export async function createResumableSession(env, fileName, mimeType, origin = n
 }
 
 /**
- * Applies public readable permissions to a GDrive file and fetches the view links.
+ * Fetches Google Drive file metadata (view/content links, size, checksum) without granting public access.
  */
 export async function finalizeGoogleDrivePermissions(env, fileId) {
   const token = await getAccessToken(env);
-  
-  await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}/permissions`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({ role: 'reader', type: 'anyone' })
-  });
 
-  const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?fields=webViewLink,webContentLink,size,md5Checksum`, {
+  const fileRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=webViewLink,webContentLink,size,md5Checksum`, {
     headers: { 'Authorization': `Bearer ${token}` }
   });
   const fileInfo = await fileRes.json().catch(() => ({}));

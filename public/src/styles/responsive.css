@@ -1650,6 +1650,20 @@ html, body {
   }
 }
 
+/* Tablet / Compact Desktop (1024px - 1280px) Documents Toolbar */
+@media (max-width: 1280px) and (min-width: 769px) {
+  .documents-toolbar-start {
+    gap: 8px;
+  }
+  .documents-search-box {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .documents-filter-group {
+    flex: 1 1 180px;
+  }
+}
+
 /* Compact Mobile (<= 380px) */
 @media (max-width: 380px) {
   .analytics-timeframe-grid {
@@ -1657,6 +1671,10 @@ html, body {
   }
   .analytics-devices-grid {
     grid-template-columns: 1fr;
+  }
+  #drawing-selected-files-list > div {
+    max-width: 100%;
+    min-width: 0;
   }
 }
 
