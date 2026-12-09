@@ -29,11 +29,16 @@ import documentsApp, {
   extractCanonicalDrawingStem,
   extractDriveFileId,
   autoSupersedePriorVersions,
-  inferSafeMimeType
+  inferSafeMimeType,
+  reconcileOrphanedDocument,
+  syncDocumentsWithDrive
 } from '../darc-cloud-backend/src/features/documents/documents.routes.js';
 import {
   fetchDriveThumbnail,
-  invalidateAccessToken
+  invalidateAccessToken,
+  trashGoogleDriveFile,
+  untrashGoogleDriveFile,
+  getDriveFileStatus
 } from '../darc-cloud-backend/src/core/gdrive.js';
 import { payloadLimitMiddleware, securityHeadersMiddleware } from '../darc-cloud-backend/src/core/security.js';
 import { invalidateRolesCache } from '../darc-cloud-backend/src/utils/permissions.js';
@@ -690,5 +695,115 @@ test('--- Universal Document Viewer, Security & Cross-Layer Regression Suite ---
     assert.equal(isCacheablePreviewBlob('photo.heic', 'image/heic', 1024), false);
     assert.equal(isCacheablePreviewBlob('clip.mov', 'video/quicktime', 1024), false);
     assert.equal(isCacheablePreviewBlob('huge.mp4', 'video/mp4', 30 * 1024 * 1024), false);
+  });
+
+  await t.test('10. Bidirectional Google Drive Sync: Trash/Untrash, Status Classification & Orphan Reconciliation', async () => {
+    const origFetch = globalThis.fetch;
+    const fakeEnv = {
+      GDRIVE_REFRESH_TOKEN: 'rt_sync',
+      GDRIVE_CLIENT_ID: 'cid_sync',
+      GDRIVE_CLIENT_SECRET: 'sec_sync'
+    };
+    invalidateAccessToken();
+
+    globalThis.fetch = async (url, init = {}) => {
+      const urlStr = String(url);
+      if (urlStr === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok_sync', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (init.method === 'PATCH') {
+        const parsedBody = JSON.parse(init.body || '{}');
+        if (urlStr.includes('missing_file_id_123')) {
+          return new Response('Not Found', { status: 404 });
+        }
+        return new Response(JSON.stringify({ id: 'ok_file_id_1234', trashed: parsedBody.trashed }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (urlStr.includes('fields=id,trashed')) {
+        if (urlStr.includes('drive_exists_12345')) {
+          return new Response(JSON.stringify({ id: 'drive_exists_12345', trashed: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        if (urlStr.includes('drive_trashed_1234')) {
+          return new Response(JSON.stringify({ id: 'drive_trashed_1234', trashed: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        if (urlStr.includes('drive_missing_1234')) {
+          return new Response('Not Found', { status: 404 });
+        }
+        if (urlStr.includes('drive_ratelim_1234')) {
+          return new Response('Rate Limit', { status: 429 });
+        }
+      }
+      throw new Error(`Unexpected sync fetch: ${init.method || 'GET'} ${urlStr}`);
+    };
+
+    try {
+      const trashOk = await trashGoogleDriveFile(fakeEnv, 'ok_file_id_1234');
+      assert.equal(trashOk.ok, true);
+      assert.equal(trashOk.trashed, true);
+
+      const trashMissing = await trashGoogleDriveFile(fakeEnv, 'missing_file_id_123');
+      assert.equal(trashMissing.ok, true, 'Trashing an already-deleted file must be idempotently ok');
+      assert.equal(trashMissing.notFound, true);
+
+      const untrashMissing = await untrashGoogleDriveFile(fakeEnv, 'missing_file_id_123');
+      assert.equal(untrashMissing.ok, false, 'Untrashing a permanently deleted file must fail with notFound');
+      assert.equal(untrashMissing.notFound, true);
+
+      const untrashOk = await untrashGoogleDriveFile(fakeEnv, 'ok_file_id_1234');
+      assert.equal(untrashOk.ok, true);
+      assert.equal(untrashOk.trashed, false);
+
+      assert.equal((await getDriveFileStatus(fakeEnv, 'drive_exists_12345')).status, 'exists');
+      assert.equal((await getDriveFileStatus(fakeEnv, 'drive_trashed_1234')).status, 'trashed');
+      assert.equal((await getDriveFileStatus(fakeEnv, 'drive_missing_1234')).status, 'not_found');
+      assert.equal((await getDriveFileStatus(fakeEnv, 'drive_ratelim_1234')).status, 'error');
+
+      const syncDocs = [
+        { id: 'doc_ok', original_name: 'ok.pdf', project_id: 'prj_1', task_id: null, drive_file_id: 'drive_exists_12345', deleted_at: null },
+        { id: 'doc_tr', original_name: 'tr.heic', project_id: 'prj_1', task_id: null, drive_file_id: 'drive_trashed_1234', deleted_at: null },
+        { id: 'doc_ms', original_name: 'ms.mp4', project_id: 'prj_1', task_id: null, drive_file_id: 'drive_missing_1234', deleted_at: null },
+        { id: 'doc_rl', original_name: 'rl.jpg', project_id: 'prj_1', task_id: null, drive_file_id: 'drive_ratelim_1234', deleted_at: null }
+      ];
+      const syncDb = createDocsMockDb({ documents: syncDocs });
+
+      const summary = await syncDocumentsWithDrive(syncDb, fakeEnv);
+      assert.equal(summary.ok, true);
+      assert.equal(summary.checked, 4);
+      assert.equal(summary.healthy, 1);
+      assert.equal(summary.removed, 2);
+      assert.equal(summary.errors, 1);
+      assert.deepEqual(summary.removedIds.sort(), ['doc_ms', 'doc_tr']);
+      assert.equal(syncDocs.find(d => d.id === 'doc_ok').deleted_at, null);
+      assert.equal(syncDocs.find(d => d.id === 'doc_rl').deleted_at, null, 'Transient 429 must never delete DB row');
+      assert.ok(syncDocs.find(d => d.id === 'doc_tr').deleted_at, 'Trashed Drive file must be soft-deleted in DB');
+      assert.ok(syncDocs.find(d => d.id === 'doc_ms').deleted_at, 'Missing Drive file must be soft-deleted in DB');
+
+      const noopRes = await reconcileOrphanedDocument(syncDb, fakeEnv, syncDocs.find(d => d.id === 'doc_ok'));
+      assert.equal(noopRes.reconciled, false);
+      assert.equal(noopRes.status, 'exists');
+    } finally {
+      globalThis.fetch = origFetch;
+      invalidateAccessToken();
+    }
+
+    const restoreSrc = fs.readFileSync(path.resolve(process.cwd(), 'darc-cloud-backend/src/features/trash/restore.routes.js'), 'utf-8');
+    const indexSrc = fs.readFileSync(path.resolve(process.cwd(), 'darc-cloud-backend/src/index.js'), 'utf-8');
+    const docsRouteSrc = fs.readFileSync(path.resolve(process.cwd(), 'darc-cloud-backend/src/features/documents/documents.routes.js'), 'utf-8');
+    assert.match(restoreSrc, /untrashGoogleDriveFile/);
+    assert.match(restoreSrc, /DRIVE_FILE_MISSING/);
+    assert.match(indexSrc, /syncDocumentsWithDrive/);
+    assert.match(docsRouteSrc, /trashGoogleDriveFile/);
+    assert.match(docsRouteSrc, /\/sync-drive/);
   });
 });

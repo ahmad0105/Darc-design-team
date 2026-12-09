@@ -278,6 +278,17 @@ export async function downloadDocument(docId) {
       try {
         const needsCreds = downloadEndpoint.includes('/api/');
         const res = await fetch(downloadEndpoint, needsCreds ? { credentials: 'include' } : undefined);
+        if (res.status === 410) {
+          if (Array.isArray(state.data?.documents)) {
+            state.data.documents = state.data.documents.filter(d => d.id !== doc.id);
+          }
+          showToast(choose(
+            'تم حذف هذا الملف من Google Drive وتمت مزامنة القائمة تلقائياً.',
+            'This file was deleted from Google Drive and the list has been synced.'
+          ), true);
+          if (typeof window.render === 'function') window.render();
+          return;
+        }
         if (res.ok) {
           blob = await res.blob();
         }
@@ -382,6 +393,22 @@ async function fetchDocumentStreamBlob(doc, signal = null) {
     ...(signal ? { signal } : {})
   });
   if (!res.ok) {
+    if (res.status === 410) {
+      if (doc?.id && Array.isArray(state.data?.documents)) {
+        state.data.documents = state.data.documents.filter(d => d.id !== doc.id);
+      }
+      showToast(choose(
+        'تم حذف هذا الملف من Google Drive وتمت مزامنة القائمة تلقائياً.',
+        'This file was deleted from Google Drive and the list has been synced.'
+      ), true);
+      if (typeof window.render === 'function') window.render();
+      return {
+        ok: false,
+        status: 410,
+        missingInDrive: true,
+        error: choose('تم حذف هذا الملف من Google Drive', 'File deleted from Google Drive')
+      };
+    }
     return { ok: false, status: res.status, error: `HTTP ${res.status}` };
   }
   const rawBlob = await res.blob();

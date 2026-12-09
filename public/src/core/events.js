@@ -1150,6 +1150,46 @@ export async function handleClick(event) {
     openUploadDrawingModal(target.dataset.projectId || null);
     return;
   }
+  if (action === 'sync-drive-documents') {
+    const lockKey = 'sync_drive_documents';
+    if (_inFlightTaskActions.has(lockKey)) return;
+    _inFlightTaskActions.add(lockKey);
+    const origHtml = target.innerHTML;
+    target.disabled = true;
+    target.style.opacity = '0.65';
+    target.innerHTML = `${icon('refresh', 14)} <span>${choose('جاري المزامنة...', 'Syncing...')}</span>`;
+    try {
+      const res = await api('/api/documents/sync-drive', { method: 'POST' });
+      const checked = Number(res?.checked || 0);
+      const removed = Number(res?.removed || 0);
+      if (removed > 0) {
+        const removedSet = new Set(res?.removedIds || []);
+        if (Array.isArray(state.data?.documents)) {
+          state.data.documents = state.data.documents.filter(d => !removedSet.has(d.id));
+        }
+        showToast(choose(
+          `تمت المزامنة: تم فحص ${checked} ملف وإزالة ${removed} سجل محذوف من Google Drive.`,
+          `Synced: checked ${checked} files and removed ${removed} deleted Drive records.`
+        ));
+        renderApp();
+      } else {
+        showToast(choose(
+          `جميع الملفات متزامنة (${checked} ملف سليم في Google Drive).`,
+          `All files are in sync (${checked} healthy files in Google Drive).`
+        ));
+      }
+    } catch (err) {
+      showToast(err?.message || choose('تعذر إتمام المزامنة مع Google Drive', 'Google Drive sync failed'), true);
+    } finally {
+      _inFlightTaskActions.delete(lockKey);
+      if (target && target.isConnected) {
+        target.disabled = false;
+        target.style.opacity = '';
+        target.innerHTML = origHtml;
+      }
+    }
+    return;
+  }
   if (action === 'new-project') {
     const existing = document.querySelector('.modal[data-modal="project"], #project-form');
     if (existing) closeModal();

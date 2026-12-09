@@ -6,6 +6,7 @@ import { createNotification, createBatchNotifications } from '../notifications/n
 import { invalidateBootstrapCache, getCachedRoles } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
 import { runInBackground } from '../../core/security.js';
+import { trashGoogleDriveFile, extractDriveFileId } from '../../core/gdrive.js';
 import {
   applyDemoTasksReorder,
   createDemoTaskStrict,
@@ -1129,14 +1130,24 @@ app.delete('/:id', async (c) => {
   }
 
   const now = new Date().toISOString();
-  const [delRes] = await Promise.all([
+  const [delRes, docDelRes] = await Promise.all([
     supabase.from('tasks').update({ status: 'canceled', updated_at: now, deleted_at: now }).eq('id', taskId).is('deleted_at', null),
-    supabase.from('documents').update({ deleted_at: now, updated_at: now }).eq('task_id', taskId).is('deleted_at', null),
+    supabase.from('documents').update({ deleted_at: now, updated_at: now }).eq('task_id', taskId).is('deleted_at', null).select('id, drive_file_id, disk_filename'),
     supabase.from('reminders').delete().eq('task_id', taskId).eq('is_sent', false),
     supabase.from('audit_logs').insert([{ user_id: userId, action: 'delete', entity_type: 'task', entity_id: taskId }])
   ]);
 
   if (delRes.error) throw delRes.error;
+
+  const trashedDocs = docDelRes?.data || [];
+  if (trashedDocs.length > 0) {
+    runInBackground(c, Promise.allSettled(
+      trashedDocs.map(d => {
+        const fid = extractDriveFileId(d);
+        return fid ? trashGoogleDriveFile(c.env, fid) : Promise.resolve();
+      })
+    ));
+  }
 
   invalidateBootstrapCache();
 

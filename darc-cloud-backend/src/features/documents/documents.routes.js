@@ -3,6 +3,8 @@ import { getDB } from '../../core/db.js';
 import {
   uploadToGoogleDrive,
   deleteFromGoogleDrive,
+  trashGoogleDriveFile,
+  getDriveFileStatus,
   createResumableSession,
   finalizeGoogleDrivePermissions,
   resolveTargetFolder,
@@ -425,6 +427,155 @@ async function notifyReviewersOfDocument(supabase, { docId, docName, projectId, 
   }
 }
 
+/**
+ * Broadcasts a document removal event to connected Supabase Realtime subscribers.
+ */
+async function broadcastDocumentDeletion(env, doc) {
+  if (!env?.SUPABASE_URL || !env?.SUPABASE_SERVICE_ROLE_KEY || !doc?.id) return;
+  try {
+    const baseUrl = String(env.SUPABASE_URL).replace(/\/+$/, '');
+    const cleanServiceKey = String(env.SUPABASE_SERVICE_ROLE_KEY).trim().replace(/^["']|["']$/g, '');
+    await fetch(`${baseUrl}/realtime/v1/api/broadcast`, {
+      method: 'POST',
+      headers: {
+        'apikey': cleanServiceKey,
+        'Authorization': `Bearer ${cleanServiceKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messages: [{
+          topic: 'darc_live',
+          event: 'STATE_MUTATION',
+          payload: {
+            path: `/api/documents/${doc.id}`,
+            method: 'DELETE',
+            entityId: doc.id,
+            delta: {
+              table: 'documents',
+              action: 'DELETE',
+              record: { id: doc.id, projectId: doc.project_id || null, taskId: doc.task_id || null }
+            },
+            timestamp: Date.now()
+          }
+        }]
+      })
+    });
+  } catch (err) {
+    console.warn('[Documents] Drive sync realtime broadcast warning:', err?.message);
+  }
+}
+
+/**
+ * Authoritatively verifies that a document is missing or trashed in Google Drive,
+ * then soft-deletes the orphaned DB record and notifies connected clients.
+ * Never mutates the DB on transient Drive/network/rate-limit errors.
+ */
+export async function reconcileOrphanedDocument(supabase, env, doc, { preverifiedStatus = null } = {}) {
+  if (!supabase || !env || !doc?.id) return { reconciled: false, status: 'invalid' };
+  const driveFileId = extractDriveFileId(doc);
+  if (!driveFileId) return { reconciled: false, status: 'no_drive_id' };
+
+  let status = preverifiedStatus;
+  if (status !== 'not_found' && status !== 'trashed') {
+    const check = await getDriveFileStatus(env, driveFileId);
+    status = check.status;
+  }
+
+  if (status !== 'not_found' && status !== 'trashed') {
+    return { reconciled: false, status };
+  }
+
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('documents')
+    .update({ deleted_at: now, updated_at: now })
+    .eq('id', doc.id)
+    .is('deleted_at', null);
+
+  if (error) {
+    console.warn('[Documents] Failed to reconcile orphaned document:', doc.id, error.message);
+    return { reconciled: false, status: 'db_error' };
+  }
+
+  try {
+    await supabase.from('audit_logs').insert([{
+      user_id: null,
+      action: 'drive_sync_orphan',
+      entity_type: 'document',
+      entity_id: doc.id,
+      details: {
+        name: doc.original_name,
+        driveFileId,
+        driveStatus: status,
+        project_id: doc.project_id || null,
+        task_id: doc.task_id || null
+      }
+    }]);
+  } catch (_) {}
+
+  invalidateBootstrapCache();
+  await broadcastDocumentDeletion(env, doc);
+  return { reconciled: true, status };
+}
+
+/**
+ * Periodic & on-demand reconciliation: checks active Drive-backed documents in batches
+ * and soft-deletes any record whose backing Google Drive file was deleted or trashed externally.
+ */
+export async function syncDocumentsWithDrive(supabase, env, { limit = 200, concurrency = 5 } = {}) {
+  if (!supabase || !env) {
+    return { ok: false, checked: 0, healthy: 0, removed: 0, errors: 0, removedIds: [] };
+  }
+  const { data: docs, error } = await supabase
+    .from('documents')
+    .select('id, original_name, project_id, task_id, disk_filename, drive_file_id')
+    .is('deleted_at', null)
+    .order('created_at', { ascending: false })
+    .limit(Math.max(1, Math.min(500, Number(limit) || 200)));
+
+  if (error) {
+    console.warn('[Documents] Drive sync query error:', error.message);
+    return { ok: false, checked: 0, healthy: 0, removed: 0, errors: 1, removedIds: [] };
+  }
+
+  const driveDocs = (docs || []).filter(d => Boolean(extractDriveFileId(d)));
+  let checked = 0;
+  let healthy = 0;
+  let removed = 0;
+  let errors = 0;
+  const removedIds = [];
+  const step = Math.max(1, Math.min(10, Number(concurrency) || 5));
+
+  for (let i = 0; i < driveDocs.length; i += step) {
+    const batch = driveDocs.slice(i, i + step);
+    const results = await Promise.allSettled(batch.map(async (doc) => {
+      const driveFileId = extractDriveFileId(doc);
+      const check = await getDriveFileStatus(env, driveFileId);
+      checked += 1;
+      if (check.status === 'exists') {
+        healthy += 1;
+        return;
+      }
+      if (check.status === 'not_found' || check.status === 'trashed') {
+        const res = await reconcileOrphanedDocument(supabase, env, doc, { preverifiedStatus: check.status });
+        if (res.reconciled) {
+          removed += 1;
+          removedIds.push(doc.id);
+        } else {
+          errors += 1;
+        }
+        return;
+      }
+      errors += 1;
+    }));
+    for (const r of results) {
+      if (r.status === 'rejected') errors += 1;
+    }
+  }
+
+  return { ok: true, checked, healthy, removed, errors, removedIds };
+}
+
 const app = new Hono();
 
 app.use('*', async (c, next) => {
@@ -499,6 +650,31 @@ app.get('/', async (c) => {
   });
 
   return c.json({ documents: toCamelCase(safeDocs) });
+});
+
+// POST /api/documents/sync-drive -> Admin on-demand reconciliation with Google Drive
+app.post('/sync-drive', async (c) => {
+  const userId = c.get('userId');
+  const roleId = c.get('roleId');
+  if (c.get('isDemo')) {
+    return c.json({ ok: true, isDemo: true, checked: 0, healthy: 0, removed: 0, errors: 0, removedIds: [] });
+  }
+  const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
+
+  const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
+  let canSync = isGlobalAdmin;
+  if (!canSync && roleId) {
+    const roles = await getCachedRoles(supabase);
+    const userRole = (roles || []).find(r => r.id === roleId);
+    canSync = Boolean(userRole?.permissions?.includes('*') || userRole?.permissions?.includes('manage_trash'));
+  }
+  if (!canSync) {
+    return c.json({ error: 'غير مصرح لك بتشغيل مزامنة Google Drive' }, 403);
+  }
+
+  const summary = await syncDocumentsWithDrive(supabase, c.env);
+  return c.json(summary);
 });
 
 // GET /api/documents/:id -> Fetch metadata, thumbnail, or stream/download authenticated file content
@@ -607,8 +783,30 @@ app.get('/:id', async (c) => {
             if (len) headers.set('Content-Length', len);
             return new Response(upstream.body, { status: 200, headers });
           }
+          if (upstream && upstream.status === 404) {
+            const verify = await getDriveFileStatus(c.env, driveFileId);
+            if (verify.status === 'not_found' || verify.status === 'trashed') {
+              runInBackground(c, reconcileOrphanedDocument(supabase, c.env, doc, { preverifiedStatus: verify.status }));
+              return c.json({
+                error: 'تم حذف هذا الملف من Google Drive وتمت مزامنة القائمة تلقائياً',
+                code: 'DRIVE_FILE_MISSING',
+                docId
+              }, 410);
+            }
+          }
         } catch (fallbackErr) {
           console.warn('[Documents] Thumbnail stream fallback error:', fallbackErr.message);
+        }
+      } else {
+        // For non-web images or videos where thumbnailLink failed, check if Drive file itself was deleted
+        const verify = await getDriveFileStatus(c.env, driveFileId);
+        if (verify.status === 'not_found' || verify.status === 'trashed') {
+          runInBackground(c, reconcileOrphanedDocument(supabase, c.env, doc, { preverifiedStatus: verify.status }));
+          return c.json({
+            error: 'تم حذف هذا الملف من Google Drive وتمت مزامنة القائمة تلقائياً',
+            code: 'DRIVE_FILE_MISSING',
+            docId
+          }, 410);
         }
       }
     }
@@ -624,6 +822,15 @@ app.get('/:id', async (c) => {
         const upstream = await streamDriveFile(c.env, driveFileId, upstreamRange);
         if (!upstream || (!upstream.ok && upstream.status !== 206)) {
           if (upstream?.status === 404) {
+            const verify = await getDriveFileStatus(c.env, driveFileId);
+            if (verify.status === 'not_found' || verify.status === 'trashed') {
+              runInBackground(c, reconcileOrphanedDocument(supabase, c.env, doc, { preverifiedStatus: verify.status }));
+              return c.json({
+                error: 'تم حذف هذا الملف من Google Drive وتمت مزامنة القائمة تلقائياً',
+                code: 'DRIVE_FILE_MISSING',
+                docId
+              }, 410);
+            }
             return c.json({ error: 'الملف غير موجود في التخزين السحابي' }, 404);
           }
           return c.json({ error: 'تعذر جلب الملف من التخزين السحابي' }, 502);
@@ -1489,6 +1696,12 @@ app.delete('/:id', async (c) => {
   const now = new Date().toISOString();
   const { error } = await supabase.from('documents').update({ deleted_at: now, updated_at: now }).eq('id', docId);
   if (error) throw error;
+
+  // Bidirectional sync (Portal -> Drive): move backing Drive file to Drive Trash (reversible for 30 days)
+  const driveFileId = extractDriveFileId(doc);
+  if (driveFileId) {
+    runInBackground(c, trashGoogleDriveFile(c.env, driveFileId).catch(() => {}));
+  }
 
   runInBackground(c, Promise.resolve(supabase.from('audit_logs').insert([{
     user_id: userId,

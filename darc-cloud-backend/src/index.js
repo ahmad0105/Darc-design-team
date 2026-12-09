@@ -14,7 +14,7 @@ import usersApp         from './features/users/users.routes.js';
 import rolesApp         from './features/roles/roles.routes.js';
 import companyApp       from './features/company/company.routes.js';
 import notificationsApp from './features/notifications/notifications.routes.js';
-import documentsApp     from './features/documents/documents.routes.js';
+import documentsApp, { syncDocumentsWithDrive } from './features/documents/documents.routes.js';
 import remindersApp     from './features/reminders/reminders.routes.js';
 import restoreApp       from './features/trash/restore.routes.js';
 import templatesApp     from './features/templates/templates.routes.js';
@@ -898,9 +898,14 @@ export default {
       // 2. Dispatch due reminders
       tasks.push(processDueReminders(supabase));
 
-      // 3. Daily automated maintenance: purge soft-deleted trash older than 30 days (runs at 7:00 AM AST / 04:00 UTC)
+      // 3. Hourly Google Drive <-> Supabase orphan reconciliation (detects external Drive deletions/trashes)
       const nowUtcHours = new Date().getUTCHours();
       const nowUtcMinutes = new Date().getUTCMinutes();
+      if (nowUtcMinutes < 16) {
+        tasks.push(syncDocumentsWithDrive(supabase, env));
+      }
+
+      // 4. Daily automated maintenance: purge soft-deleted trash older than 30 days (runs at 7:00 AM AST / 04:00 UTC)
       if (nowUtcHours === 4 && nowUtcMinutes < 16) {
         tasks.push(purgeExpiredTrash(supabase, env, 30));
       }

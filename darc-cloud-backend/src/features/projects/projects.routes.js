@@ -4,6 +4,8 @@ import { hasPermission, isProjectVisible } from '../../utils/permissions.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
+import { runInBackground } from '../../core/security.js';
+import { trashGoogleDriveFile, extractDriveFileId } from '../../core/gdrive.js';
 import { getDemoPayload, createDemoProject, updateDemoProject, deleteDemoProject } from '../demo/demo.service.js';
 
 function escapeLikePattern(val) {
@@ -373,14 +375,24 @@ app.delete('/:id', async (c) => {
   }
 
   const now = new Date().toISOString();
-  const [delRes] = await Promise.all([
+  const [delRes, , docDelRes] = await Promise.all([
     supabase.from('projects').update({ lifecycle: 'cancelled', updated_at: now, deleted_at: now }).eq('id', projectId).is('deleted_at', null),
     supabase.from('tasks').update({ deleted_at: now, updated_at: now }).eq('project_id', projectId).is('deleted_at', null),
-    supabase.from('documents').update({ deleted_at: now, updated_at: now }).eq('project_id', projectId).is('deleted_at', null),
+    supabase.from('documents').update({ deleted_at: now, updated_at: now }).eq('project_id', projectId).is('deleted_at', null).select('id, drive_file_id, disk_filename'),
     supabase.from('audit_logs').insert([{ user_id: userId, action: 'delete', entity_type: 'project', entity_id: projectId }])
   ]);
   
   if (delRes.error) throw delRes.error;
+
+  const trashedDocs = docDelRes?.data || [];
+  if (trashedDocs.length > 0) {
+    runInBackground(c, Promise.allSettled(
+      trashedDocs.map(d => {
+        const fid = extractDriveFileId(d);
+        return fid ? trashGoogleDriveFile(c.env, fid) : Promise.resolve();
+      })
+    ));
+  }
 
   invalidateBootstrapCache();
 

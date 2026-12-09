@@ -1,7 +1,36 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
+import { untrashGoogleDriveFile } from '../../core/gdrive.js';
+import { runInBackground } from '../../core/security.js';
 import { restoreDemoItem } from '../demo/demo.service.js';
+
+function extractDriveFileId(doc) {
+  const directId = doc?.drive_file_id || doc?.driveFileId;
+  if (typeof directId === 'string' && /^[a-zA-Z0-9_-]{10,128}$/.test(directId.trim())) {
+    return directId.trim();
+  }
+  const rawUrl = doc?.disk_filename;
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const u = new URL(rawUrl.trim());
+    const host = u.hostname.toLowerCase();
+    if (
+      host !== 'drive.google.com' &&
+      host !== 'docs.google.com' &&
+      host !== 'drive.usercontent.google.com' &&
+      host !== 'googleusercontent.com' &&
+      !host.endsWith('.googleusercontent.com')
+    ) {
+      return null;
+    }
+    const pathMatch = u.pathname.match(/\/(?:file\/d|document\/d|spreadsheets\/d|presentation\/d|d)\/([a-zA-Z0-9_-]{10,128})/);
+    if (pathMatch && pathMatch[1]) return pathMatch[1];
+    const queryId = u.searchParams.get('id');
+    if (queryId && /^[a-zA-Z0-9_-]{10,128}$/.test(queryId)) return queryId;
+  } catch (_) {}
+  return null;
+}
 
 const app = new Hono();
 
@@ -152,6 +181,18 @@ app.post('/:type/:id', async (c) => {
       }
     }
 
+    // Bidirectional sync (Portal -> Drive): untrash backing Drive file before restoring in DB
+    const driveFileId = extractDriveFileId(doc);
+    if (driveFileId) {
+      const untrashRes = await untrashGoogleDriveFile(c.env, driveFileId).catch(() => ({ ok: false }));
+      if (untrashRes && untrashRes.notFound) {
+        return c.json({
+          error: 'لا يمكن استعادة هذا المستند لأنه محذوف نهائياً من Google Drive.',
+          code: 'DRIVE_FILE_MISSING'
+        }, 410);
+      }
+    }
+
     const restoredStatus = await resolveRestoredDocStatus(supabase, doc);
     const { error: dErr } = await supabase
       .from('documents')
@@ -186,10 +227,20 @@ app.post('/:type/:id', async (c) => {
     const cascadeCutoff = new Date(new Date(proj.deleted_at).getTime() - 5000).toISOString();
     const [tRes, dRes] = await Promise.all([
       supabase.from('tasks').update({ deleted_at: null, updated_at: now }).eq('project_id', id).gte('deleted_at', cascadeCutoff),
-      supabase.from('documents').update({ deleted_at: null, updated_at: now }).eq('project_id', id).gte('deleted_at', cascadeCutoff)
+      supabase.from('documents').update({ deleted_at: null, updated_at: now }).eq('project_id', id).gte('deleted_at', cascadeCutoff).select('id, drive_file_id, disk_filename')
     ]);
     if (tRes.error) throw tRes.error;
     if (dRes.error) throw dRes.error;
+
+    const restoredProjectDocs = dRes.data || [];
+    if (restoredProjectDocs.length > 0) {
+      runInBackground(c, Promise.allSettled(
+        restoredProjectDocs.map(d => {
+          const fid = extractDriveFileId(d);
+          return fid ? untrashGoogleDriveFile(c.env, fid) : Promise.resolve();
+        })
+      ));
+    }
 
     invalidateBootstrapCache();
     return c.json({ ok: true, message: 'تم استعادة المشروع ومهامه ومستنداته بنجاح.' });
@@ -244,7 +295,7 @@ app.post('/:type/:id', async (c) => {
     const taskCascadeCutoff = new Date(new Date(task.deleted_at).getTime() - 5000).toISOString();
     const { data: cascadeDocs, error: cdFetchErr } = await supabase
       .from('documents')
-      .select('id, project_id, original_name, status')
+      .select('id, project_id, original_name, status, drive_file_id, disk_filename')
       .eq('task_id', id)
       .gte('deleted_at', taskCascadeCutoff);
     if (cdFetchErr) throw cdFetchErr;
@@ -256,6 +307,15 @@ app.post('/:type/:id', async (c) => {
         .update({ deleted_at: null, status: nextDocStatus, updated_at: now })
         .eq('id', cDoc.id);
       if (cdErr) throw cdErr;
+    }
+
+    if ((cascadeDocs || []).length > 0) {
+      runInBackground(c, Promise.allSettled(
+        cascadeDocs.map(d => {
+          const fid = extractDriveFileId(d);
+          return fid ? untrashGoogleDriveFile(c.env, fid) : Promise.resolve();
+        })
+      ));
     }
 
     invalidateBootstrapCache();

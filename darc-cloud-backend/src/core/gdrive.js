@@ -217,14 +217,146 @@ export async function streamDriveFile(env, fileId, rangeHeader = null, method = 
 }
 
 export async function deleteFromGoogleDrive(env, fileId) {
-  const token = await getAccessToken(env);
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+  if (!fileId || typeof fileId !== 'string') {
+    return { ok: true, status: 404, notFound: true };
+  }
+  const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`;
+  let token = await getAccessToken(env);
+  let res = await fetch(url, {
     method: 'DELETE',
     headers: { 'Authorization': `Bearer ${token}` }
   });
-  if (!res.ok && res.status !== 404) {
-    const err = await res.text();
-    console.warn("[GDrive] Failed to delete file:", err);
+  if (res.status === 401) {
+    invalidateAccessToken();
+    token = await getAccessToken(env);
+    res = await fetch(url, {
+      method: 'DELETE',
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+  }
+  if (res.ok || res.status === 404) {
+    return { ok: true, status: res.status, notFound: res.status === 404 };
+  }
+  const err = await res.text().catch(() => '');
+  console.warn('[GDrive] Failed to delete file:', res.status, err);
+  return { ok: false, status: res.status, error: err || `HTTP ${res.status}` };
+}
+
+/**
+ * Moves a Google Drive file to/from Drive Trash (reversible soft delete sync).
+ */
+export async function setGoogleDriveFileTrashed(env, fileId, trashed = true) {
+  if (!fileId || typeof fileId !== 'string') {
+    return { ok: false, status: 400, error: 'Invalid Google Drive file ID' };
+  }
+  const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,trashed`;
+  const body = JSON.stringify({ trashed: Boolean(trashed) });
+
+  let token = await getAccessToken(env);
+  let res = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body
+  });
+  if (res.status === 401) {
+    invalidateAccessToken();
+    token = await getAccessToken(env);
+    res = await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body
+    });
+  }
+
+  if (res.ok) {
+    return { ok: true, status: res.status, trashed: Boolean(trashed) };
+  }
+  if (res.status === 404) {
+    // Trashing an already-deleted file is idempotently ok; untrashing a permanently deleted file cannot succeed
+    return { ok: Boolean(trashed), status: 404, notFound: true };
+  }
+  const err = await res.text().catch(() => '');
+  console.warn(`[GDrive] Failed to set trashed=${Boolean(trashed)} for ${fileId}:`, res.status, err);
+  return { ok: false, status: res.status, error: err || `HTTP ${res.status}` };
+}
+
+export async function trashGoogleDriveFile(env, fileId) {
+  return setGoogleDriveFileTrashed(env, fileId, true);
+}
+
+export async function untrashGoogleDriveFile(env, fileId) {
+  return setGoogleDriveFileTrashed(env, fileId, false);
+}
+
+/**
+ * Extracts a Google Drive file ID from a document row (drive_file_id / driveFileId) or Google Drive URL.
+ */
+export function extractDriveFileId(docOrUrl) {
+  const directId = docOrUrl && typeof docOrUrl === 'object' ? (docOrUrl.drive_file_id || docOrUrl.driveFileId) : null;
+  if (typeof directId === 'string' && /^[a-zA-Z0-9_-]{10,128}$/.test(directId.trim())) {
+    return directId.trim();
+  }
+  const rawUrl = typeof docOrUrl === 'string' ? docOrUrl : docOrUrl?.disk_filename;
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const u = new URL(rawUrl.trim());
+    const host = u.hostname.toLowerCase();
+    const isGoogleHost = host === 'drive.google.com' ||
+      host === 'docs.google.com' ||
+      host === 'drive.usercontent.google.com' ||
+      host === 'googleusercontent.com' ||
+      host.endsWith('.googleusercontent.com');
+    if (!isGoogleHost) return null;
+    const pathMatch = u.pathname.match(/\/(?:file\/d|document\/d|spreadsheets\/d|presentation\/d|d)\/([a-zA-Z0-9_-]{10,128})/);
+    if (pathMatch && pathMatch[1]) return pathMatch[1];
+    const queryId = u.searchParams.get('id');
+    if (queryId && /^[a-zA-Z0-9_-]{10,128}$/.test(queryId)) return queryId;
+  } catch (_) {}
+  return null;
+}
+
+/**
+ * Authoritatively checks whether a Google Drive file still exists and is not trashed.
+ * Distinguishes confirmed missing/trashed states from transient network/auth/rate-limit errors.
+ */
+export async function getDriveFileStatus(env, fileId) {
+  if (!fileId || typeof fileId !== 'string') {
+    return { status: 'error', httpStatus: 400 };
+  }
+  const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,trashed,name,mimeType,size&supportsAllDrives=true`;
+  try {
+    let token = await getAccessToken(env);
+    let res = await fetch(url, {
+      method: 'GET',
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (res.status === 401) {
+      invalidateAccessToken();
+      token = await getAccessToken(env);
+      res = await fetch(url, {
+        method: 'GET',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+    }
+    if (res.status === 404) {
+      return { status: 'not_found', trashed: true, httpStatus: 404 };
+    }
+    if (!res.ok) {
+      return { status: 'error', httpStatus: res.status };
+    }
+    const meta = await res.json().catch(() => ({}));
+    if (meta.trashed === true) {
+      return { status: 'trashed', trashed: true, httpStatus: 200, meta };
+    }
+    return { status: 'exists', trashed: false, httpStatus: 200, meta };
+  } catch (err) {
+    return { status: 'error', httpStatus: 0, error: err?.message || 'Network error' };
   }
 }
 

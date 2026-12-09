@@ -215,6 +215,12 @@ export function renderDocuments() {
             <span>${choose('رفع مخطط / ملف جديد', 'Upload Drawing / File')}</span>
           </button>
         ` : ''}
+        ${(userIsAdmin || can('manage_trash')) ? `
+          <button class="btn btn-soft btn-sm" data-action="sync-drive-documents" style="display:inline-flex;align-items:center;gap:6px;" title="${choose('فحص ومزامنة المستندات مع Google Drive لإزالة أي ملفات محذوفة خارجياً', 'Check and sync documents with Google Drive to reconcile externally deleted files')}">
+            ${icon('refresh', 14)}
+            <span>${choose('مزامنة Drive', 'Sync Drive')}</span>
+          </button>
+        ` : ''}
         <button class="btn btn-soft btn-sm" data-action="go-to-trash" style="display:inline-flex;align-items:center;gap:6px;" title="${choose('الانتقال لسلة المحذوفات لاستعراض واستعادة الملفات والمشاريع المحذوفة', 'Go to trash bin to review and restore deleted files and projects')}">
           ${icon('trash', 15)}
           <span>${choose('سلة المهملات', 'Trash')}</span>
