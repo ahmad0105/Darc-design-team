@@ -3,7 +3,7 @@ import { state } from './state.js';
 import { api, API_BASE, invalidateBootstrapEtag } from './api.js';
 import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
-import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic, isDangerousClientFile } from './utils.js';
+import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
 import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
@@ -1100,8 +1100,15 @@ export async function handleClick(event) {
   if (action === 'preview-doc') {
     const docId = target.dataset.docId || target.closest('[data-doc-id]')?.dataset.docId;
     if (docId) {
-      const { openDocumentPreviewModal } = await import('../features/documents/doc-viewer.js');
-      openDocumentPreviewModal(docId);
+      const lockKey = `preview_doc_${docId}`;
+      if (_inFlightTaskActions.has(lockKey)) return;
+      _inFlightTaskActions.add(lockKey);
+      try {
+        const { openDocumentPreviewModal } = await getDocViewer();
+        await openDocumentPreviewModal(docId);
+      } finally {
+        _inFlightTaskActions.delete(lockKey);
+      }
     }
     return;
   }
@@ -1110,7 +1117,7 @@ export async function handleClick(event) {
     const doc = state.data?.documents?.find(d => d.id === docId);
     if (doc) {
       const btn = target.closest('button') || target;
-      const { handleCopyDocLink } = await import('../features/documents/doc-viewer.js');
+      const { handleCopyDocLink } = await getDocViewer();
       await handleCopyDocLink(doc, btn);
     }
     return;
@@ -1118,8 +1125,15 @@ export async function handleClick(event) {
   if (action === 'download-doc') {
     const docId = target.dataset.docId || target.closest('[data-doc-id]')?.dataset.docId;
     if (docId) {
-      const { downloadDocument } = await import('../features/documents/doc-viewer.js');
-      await downloadDocument(docId);
+      const lockKey = `download_doc_${docId}`;
+      if (_inFlightTaskActions.has(lockKey)) return;
+      _inFlightTaskActions.add(lockKey);
+      try {
+        const { downloadDocument } = await getDocViewer();
+        await downloadDocument(docId);
+      } finally {
+        _inFlightTaskActions.delete(lockKey);
+      }
     }
     return;
   }
@@ -2976,6 +2990,30 @@ export async function uploadTaskFiles(files, taskId) {
   });
 }
 
+function registerConfirmedUploadedDoc(savedDoc, file) {
+  if (!savedDoc || !savedDoc.id) return;
+  state.data = state.data || {};
+  state.data.documents = Array.isArray(state.data.documents) ? state.data.documents : [];
+  const existingIdx = state.data.documents.findIndex(d => d.id === savedDoc.id);
+  if (existingIdx !== -1) {
+    state.data.documents[existingIdx] = { ...state.data.documents[existingIdx], ...savedDoc };
+  } else {
+    state.data.documents.unshift(savedDoc);
+  }
+  invalidateBootstrapEtag();
+  if (typeof window !== 'undefined' && window.__docBlobCache && file) {
+    const fileName = file.name || savedDoc.originalName || '';
+    const fileType = file.type || savedDoc.mimeType || '';
+    const fileSize = file.size ?? savedDoc.size ?? 0;
+    if (isCacheablePreviewBlob(fileName, fileType, fileSize)) {
+      try {
+        const localBlobUrl = URL.createObjectURL(file);
+        window.__docBlobCache.set(savedDoc.id, localBlobUrl, fileSize);
+      } catch (_) {}
+    }
+  }
+}
+
 export async function uploadDirectFiles({ files, projectId = null, taskId = null, discipline = 'عام', status = 'draft', isTaskModal = false }) {
   if (!files || !files.length) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -3147,12 +3185,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
           throw new Error(choose('فشل حفظ المستند في بيئة العرض.', 'Failed to register demo document.'));
         }
         uploadedCount++;
-        if (typeof window !== 'undefined' && window.__docBlobCache) {
-          try {
-            const localBlobUrl = URL.createObjectURL(file);
-            window.__docBlobCache.set(demoDoc.id, localBlobUrl, file.size);
-          } catch (e) {}
-        }
+        registerConfirmedUploadedDoc(demoDoc, file);
         continue;
       }
 
@@ -3351,12 +3384,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
         throw new Error(choose('تعذر تأكيد حفظ المستند على الخادم.', 'Could not verify saved document record on server.'));
       }
       uploadedCount++;
-      if (typeof window !== 'undefined' && window.__docBlobCache) {
-        try {
-          const localBlobUrl = URL.createObjectURL(file);
-          window.__docBlobCache.set(uploadedDoc.id, localBlobUrl, file.size);
-        } catch (e) {}
-      }
+      registerConfirmedUploadedDoc(uploadedDoc, file);
     }
 
     if (uploadedCount === 0) {
@@ -3368,6 +3396,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
       return;
     }
 
+    invalidateBootstrapEtag();
     await refreshView(true);
     if (isSameTaskModalOpen() && taskId) {
       const updatedTask = state.data?.tasks?.find(t => t.id === taskId);

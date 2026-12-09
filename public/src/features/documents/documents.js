@@ -19,7 +19,92 @@ import {
   normalizeArabic 
 } from '../../core/utils.js';
 import { modalShell, closeModal } from '../../shared/ui.js';
-import { getRealAssetUrl, getDocumentShareableLink } from './doc-viewer.js';
+import { isDemoSession } from '../../core/realtime.js';
+import { buildApiDocumentUrl, getRealAssetUrl, getDocumentShareableLink } from './doc-viewer.js';
+
+export function renderDocThumbnail(doc, fmt = null, variant = 'card') {
+  const format = fmt || getFileFormatInfo(doc?.originalName, doc?.mimeType);
+  const isDemoDoc = isDemoSession() || Boolean(doc && (String(doc.id).startsWith('doc_demo') || doc.isDemo || doc.projectId?.startsWith('prj_demo_')));
+  const ext = (doc?.originalName || '').split('.').pop()?.toLowerCase() || '';
+  const isWebRaster = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext);
+  const isThumbCapable = format.isImg || format.isVideo || format.isPdf;
+  const realAssetUrl = doc ? getRealAssetUrl(doc) : '';
+
+  let thumbUrl = '';
+  let fallbackStreamUrl = '';
+  if (doc?.id && !isDemoDoc && isThumbCapable) {
+    thumbUrl = buildApiDocumentUrl(doc.id, `?thumbnail=1&size=${variant === 'card' ? 600 : 240}`);
+    fallbackStreamUrl = isWebRaster ? buildApiDocumentUrl(doc.id, '?stream=1') : '';
+  } else if (isDemoDoc && format.isImg && realAssetUrl) {
+    thumbUrl = realAssetUrl;
+  }
+
+  const useCreds = thumbUrl.includes('/api/') || fallbackStreamUrl.includes('/api/');
+  const onErrorHandler = "var f=this.getAttribute('data-fallback-src');if(f&&this.src!==f){this.setAttribute('data-fallback-src','');this.src=f;return;}this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';var p=this.parentElement&&this.parentElement.querySelector('.doc-video-play-chip');if(p)p.style.display='none';";
+
+  if (variant === 'card') {
+    const blueprintFallbackHtml = `
+      <div style="display:${thumbUrl ? 'none' : 'flex'};position:relative;width:100%;height:100%;align-items:center;justify-content:center;flex-direction:column;gap:8px;">
+        <div class="doc-blueprint-grid" style="position:absolute;inset:0;background-image:linear-gradient(rgba(13,98,105,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(13,98,105,0.05) 1px, transparent 1px);background-size:14px 14px;pointer-events:none;"></div>
+        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;z-index:2;">
+          <span style="background:${format.bg};color:${format.color};border:1px solid ${format.border};font-size:13px;font-weight:900;padding:6px 16px;border-radius:8px;letter-spacing:0.8px;box-shadow:0 4px 12px rgba(0,0,0,0.04);">
+            ${esc(format.ext)}
+          </span>
+          <span style="font-size:11px;font-weight:700;color:var(--muted);">${esc(format.label)}</span>
+        </div>
+      </div>
+    `;
+
+    if (!thumbUrl) return blueprintFallbackHtml;
+
+    const videoPlayChip = format.isVideo ? `
+      <div class="doc-video-play-chip" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:2;">
+        <span style="width:42px;height:42px;border-radius:50%;background:rgba(15,23,42,0.72);backdrop-filter:blur(4px);border:1.5px solid rgba(255,255,255,0.4);color:#ffffff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,0.35);">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7,4 20,12 7,20"/></svg>
+        </span>
+      </div>
+    ` : '';
+
+    return `
+      <img
+        src="${esc(thumbUrl)}"
+        ${useCreds ? 'crossorigin="use-credentials"' : ''}
+        ${fallbackStreamUrl ? `data-fallback-src="${esc(fallbackStreamUrl)}"` : ''}
+        alt="${esc(doc.originalName || '')}"
+        loading="lazy"
+        decoding="async"
+        style="width:100%;height:100%;object-fit:cover;transition:transform 0.3s ease;"
+        onerror="${onErrorHandler}"
+      />
+      ${blueprintFallbackHtml}
+      ${videoPlayChip}
+    `;
+  }
+
+  // Mini square thumbnail for Table / Project Drawings / Task Attachments
+  const miniFallback = `
+    <span class="file-format-badge" style="display:${thumbUrl ? 'none' : 'inline-flex'};align-items:center;justify-content:center;width:36px;height:36px;background:${format.bg};color:${format.color};border:1px solid ${format.border};font-size:10px;font-weight:900;border-radius:8px;flex-shrink:0;letter-spacing:0.4px;">
+      ${esc(format.ext)}
+    </span>
+  `;
+  if (!thumbUrl) return miniFallback;
+
+  return `
+    <span style="position:relative;display:inline-flex;width:36px;height:36px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface-soft);border:1px solid var(--line);align-items:center;justify-content:center;">
+      <img
+        src="${esc(thumbUrl)}"
+        ${useCreds ? 'crossorigin="use-credentials"' : ''}
+        ${fallbackStreamUrl ? `data-fallback-src="${esc(fallbackStreamUrl)}"` : ''}
+        alt="${esc(doc.originalName || '')}"
+        loading="lazy"
+        decoding="async"
+        style="width:100%;height:100%;object-fit:cover;"
+        onerror="${onErrorHandler}"
+      />
+      ${miniFallback}
+    </span>
+  `;
+}
 
 export function renderDocuments() {
   const documents = state.data?.documents || [];
@@ -325,7 +410,6 @@ function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin
           : Math.round((doc.size || 0) / 1024) + ' KB';
         const canDeleteDoc = userIsAdmin || can('delete_documents') || doc.uploaderId === currentUserId;
         const canRenameDoc = userIsAdmin || can('upload_documents') || can('edit_tasks') || doc.uploaderId === currentUserId;
-        const realAssetUrl = getRealAssetUrl(doc);
         const shareLink = getDocumentShareableLink(doc);
 
         return `
@@ -333,28 +417,7 @@ function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin
             
             <!-- Blueprint Thumbnail Banner -->
             <div class="doc-card-banner" data-action="preview-doc" data-doc-id="${esc(doc.id)}" style="height:148px;position:relative;background:var(--surface-soft);overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none;border-bottom:1px solid var(--line);">
-              ${fmt.isImg && realAssetUrl ? `
-                <img 
-                  src="${esc(realAssetUrl)}" 
-                  alt="${esc(doc.originalName)}" 
-                  loading="lazy" 
-                  decoding="async" 
-                  style="width:100%;height:100%;object-fit:cover;transition:transform 0.3s ease;" 
-                  onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"
-                />
-                <div style="display:none;width:100%;height:100%;align-items:center;justify-content:center;flex-direction:column;gap:8px;">
-                  <span style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};font-size:12px;font-weight:900;padding:6px 14px;border-radius:8px;">${fmt.ext}</span>
-                </div>
-              ` : `
-                <!-- Architectural Blueprint Vector Grid Backdrop -->
-                <div class="doc-blueprint-grid" style="position:absolute;inset:0;background-image:linear-gradient(rgba(13,98,105,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(13,98,105,0.05) 1px, transparent 1px);background-size:14px 14px;pointer-events:none;"></div>
-                <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;z-index:2;">
-                  <span style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};font-size:13px;font-weight:900;padding:6px 16px;border-radius:8px;letter-spacing:0.8px;box-shadow:0 4px 12px rgba(0,0,0,0.04);">
-                    ${fmt.ext}
-                  </span>
-                  <span style="font-size:11px;font-weight:700;color:var(--muted);">${fmt.label}</span>
-                </div>
-              `}
+              ${renderDocThumbnail(doc, fmt, 'card')}
 
               <!-- Top Floating Badges (Discipline & Version) -->
               <div style="position:absolute;top:10px;left:10px;right:10px;display:flex;align-items:center;justify-content:space-between;pointer-events:none;z-index:3;">
@@ -556,9 +619,7 @@ function renderDocumentsTable(docs, projects, tasks, canManageStatus, userIsAdmi
                 <tr data-doc-id="${esc(doc.id)}" class="doc-row">
                   <td>
                     <div style="display:flex;align-items:center;gap:10px;cursor:pointer;" data-action="preview-doc" data-doc-id="${esc(doc.id)}">
-                      <span class="file-format-badge" style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};font-size:10px;font-weight:900;padding:4px 7px;border-radius:6px;flex-shrink:0;letter-spacing:0.5px;">
-                        ${fmt.ext}
-                      </span>
+                      ${renderDocThumbnail(doc, fmt, 'mini')}
                       <div style="min-width:0;">
                         <strong style="display:block;font-size:13px;color:var(--ink);max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(doc.originalName)}">
                           ${esc(doc.originalName)}

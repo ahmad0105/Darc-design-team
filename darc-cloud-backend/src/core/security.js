@@ -23,15 +23,38 @@ export function securityHeadersMiddleware() {
   return async (c, next) => {
     await next();
 
-    c.res.headers.set('Content-Security-Policy', CSP_POLICY);
-    c.res.headers.set('X-Content-Type-Options', 'nosniff');
-    c.res.headers.set('X-Frame-Options', 'DENY');
-    c.res.headers.set('X-Permitted-Cross-Domain-Policies', 'none');
-    c.res.headers.set('Referrer-Policy', 'no-referrer');
-    c.res.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=()');
-    c.res.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
-    c.res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
-    c.res.headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+    const path = c.req.path;
+    const isMediaStream = path.startsWith('/api/documents/') && (
+      c.req.query('stream') === '1' ||
+      c.req.query('download') === '1' ||
+      c.req.query('export') === 'download' ||
+      c.req.query('thumbnail') === '1'
+    );
+
+    if (isMediaStream) {
+      c.res.headers.set(
+        'Content-Security-Policy',
+        "frame-ancestors 'self' https://*.darc-design.bond https://darc-design.bond https://darc-design-team.netlify.app https://*.darc-design-team.netlify.app https://darc-design-team.workers.dev https://darc-design-team.ahmad-hashmi-c.workers.dev http://localhost:* http://127.0.0.1:*"
+      );
+      c.res.headers.set('X-Content-Type-Options', 'nosniff');
+      c.res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+      c.res.headers.set('Referrer-Policy', 'no-referrer');
+      const existingVary = c.res.headers.get('Vary') || '';
+      const varyTokens = new Set(existingVary.split(',').map((s) => s.trim()).filter(Boolean));
+      varyTokens.add('Origin');
+      varyTokens.add('Cookie');
+      c.res.headers.set('Vary', Array.from(varyTokens).join(', '));
+    } else {
+      c.res.headers.set('Content-Security-Policy', CSP_POLICY);
+      c.res.headers.set('X-Content-Type-Options', 'nosniff');
+      c.res.headers.set('X-Frame-Options', 'DENY');
+      c.res.headers.set('X-Permitted-Cross-Domain-Policies', 'none');
+      c.res.headers.set('Referrer-Policy', 'no-referrer');
+      c.res.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=()');
+      c.res.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+      c.res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+      c.res.headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+    }
 
     // HSTS — force HTTPS for 2 years with preload
     if (c.req.url.startsWith('https://')) {
@@ -39,7 +62,6 @@ export function securityHeadersMiddleware() {
     }
 
     // No-cache for auth and sensitive mutation endpoints
-    const path = c.req.path;
     if (
       path.startsWith('/api/auth/') ||
       path.startsWith('/api/users/') ||

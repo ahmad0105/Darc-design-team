@@ -12,9 +12,43 @@ import { isDemoSession } from '../../core/realtime.js';
 export const GDRIVE_ROOT_FOLDER_ID = '1DsElwxs_mdPU16AsL4p5f2wB-a6V2LNH';
 export const GDRIVE_ROOT_FOLDER_URL = `https://drive.google.com/drive/folders/${GDRIVE_ROOT_FOLDER_ID}?usp=sharing`;
 
-function buildApiDocumentUrl(docId, query = '') {
+export function buildApiDocumentUrl(docId, query = '') {
   const base = (typeof API_BASE === 'string' ? API_BASE : '').replace(/\/+$/, '');
   return `${base}/api/documents/${encodeURIComponent(docId)}${query}`;
+}
+
+export function inferPlayableMimeType(filename, rawMime = '') {
+  const normalizedRaw = (rawMime || '').split(';')[0].trim().toLowerCase();
+  if (normalizedRaw && normalizedRaw !== 'application/octet-stream' && !normalizedRaw.includes('html') && !normalizedRaw.includes('javascript')) {
+    return normalizedRaw;
+  }
+  const ext = (filename || '').split('.').pop()?.toLowerCase() || '';
+  const mimeMap = {
+    pdf: 'application/pdf',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    bmp: 'image/bmp',
+    svg: 'image/svg+xml',
+    heic: 'image/heic',
+    heif: 'image/heif',
+    tif: 'image/tiff',
+    tiff: 'image/tiff',
+    mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    mov: 'video/mp4',
+    webm: 'video/webm',
+    ogv: 'video/ogg',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    m4a: 'audio/mp4',
+    ogg: 'audio/ogg',
+    aac: 'audio/aac',
+    flac: 'audio/flac'
+  };
+  return mimeMap[ext] || '';
 }
 
 function parseSafeHttpUrl(rawUrl) {
@@ -287,11 +321,11 @@ export async function downloadDocument(docId) {
       return;
     }
 
-    window.open(buildApiDocumentUrl(doc.id, '?download=1'), '_blank', 'noopener,noreferrer');
+    window.open(buildApiDocumentUrl(doc.id, '?download=1'), '_blank');
     showToast(choose(`تم بدء تنزيل "${doc.originalName}" بنجاح.`, `Downloaded "${doc.originalName}" successfully.`));
   } catch (err) {
     console.error('[DocViewer] Local download creation failed:', err);
-    window.open(buildApiDocumentUrl(doc.id, '?download=1'), '_blank', 'noopener,noreferrer');
+    window.open(buildApiDocumentUrl(doc.id, '?download=1'), '_blank');
   }
 }
 
@@ -350,14 +384,18 @@ async function fetchDocumentStreamBlob(doc, signal = null) {
   if (!res.ok) {
     return { ok: false, status: res.status, error: `HTTP ${res.status}` };
   }
-  const blob = await res.blob();
+  const rawBlob = await res.blob();
+  const headerMime = (res.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase();
+  const inferredMime = inferPlayableMimeType(doc.originalName, rawBlob.type || headerMime || doc.mimeType);
+  const needsRewrap = (!rawBlob.type || rawBlob.type === 'application/octet-stream') && Boolean(inferredMime);
+  const blob = needsRewrap ? new Blob([rawBlob], { type: inferredMime }) : rawBlob;
   const blobUrl = URL.createObjectURL(blob);
   if (cacheKey) {
     docBlobManager.set(cacheKey, blobUrl, blob.size);
   } else {
     registerActiveBlobUrl(blobUrl);
   }
-  return { ok: true, blobUrl, blob, mimeType: blob.type || res.headers.get('content-type') || '' };
+  return { ok: true, blobUrl, blob, mimeType: blob.type || inferredMime || headerMime || '' };
 }
 
 /**
@@ -677,10 +715,10 @@ export async function openDocumentPreviewModal(docId) {
   const isWord = ['docx', 'doc', 'rtf', 'odt'].includes(ext) || fmt.isWord;
   const isPpt = ['pptx', 'ppt', 'key'].includes(ext) || fmt.isPpt;
   const isZip = ['zip', 'rar', '7z', 'tar'].includes(ext) || fmt.isZip;
-  const isImg = ['jpg', 'jpeg', 'png', 'webp', 'svg', 'heic', 'gif', 'bmp'].includes(ext) || fmt.isImg;
+  const isImg = ['jpg', 'jpeg', 'png', 'webp', 'svg', 'heic', 'heif', 'gif', 'bmp', 'tif', 'tiff'].includes(ext) || fmt.isImg;
   const isVideo = ['mp4', 'webm', 'mov', 'm4v', 'ogv'].includes(ext) || (doc.mimeType && doc.mimeType.startsWith('video/'));
   const isAudio = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'].includes(ext) || (doc.mimeType && doc.mimeType.startsWith('audio/'));
-  const isText = ['txt', 'json', 'md', 'log', 'xml', 'yaml', 'yml'].includes(ext) || (doc.mimeType && doc.mimeType.startsWith('text/') && !isCsv);
+  const isText = ['txt', 'json', 'md', 'log', 'xml', 'yaml', 'yml', 'ics', 'vcf', 'sql', 'css', 'scss', 'ts', 'py', 'ini'].includes(ext) || (doc.mimeType && doc.mimeType.startsWith('text/') && !isCsv);
 
   const isDemo = isDemoSession() || (doc && (String(doc.id).startsWith('doc_demo') || doc.isDemo || doc.projectId?.startsWith('prj_demo_')));
   const shareLink = getDocumentShareableLink(doc);
@@ -905,6 +943,7 @@ export async function openDocumentPreviewModal(docId) {
   function renderHonestFileCard({ title, subtitle, headerBg, badgeText, noteText, primaryDownloadLabel }) {
     const uploadDate = dateLabel(doc.createdAt || doc.created_at || doc.uploadedAt);
     const statusKey = doc.status || 'draft';
+    const cardThumbSrc = (doc.id && !isDemo) ? buildApiDocumentUrl(doc.id, '?thumbnail=1&size=800') : '';
     viewport.innerHTML = `
       <div style="width:100%;height:100%;display:flex;flex-direction:column;background:var(--surface, #ffffff);color:var(--ink, #0f172a);overflow:hidden;">
         <div style="background:${headerBg};color:#ffffff;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
@@ -922,7 +961,8 @@ export async function openDocumentPreviewModal(docId) {
 
         <div style="flex:1;overflow-y:auto;display:flex;align-items:center;justify-content:center;padding:24px;" class="touch-scroll doc-custom-scrollbar">
           <div style="max-width:560px;width:100%;background:var(--surface-soft, #f8fafc);border:1px solid var(--line, #e2e8f0);border-radius:16px;padding:28px 24px;text-align:center;">
-            <div style="width:68px;height:68px;margin:0 auto 16px;border-radius:16px;background:${fmt.bg};color:${fmt.color};border:2px solid ${fmt.border};display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900;">
+            ${cardThumbSrc ? `<img id="honest-card-thumb" src="${esc(cardThumbSrc)}" crossorigin="use-credentials" alt="" style="display:none;max-width:100%;max-height:220px;margin:0 auto 16px;border-radius:10px;border:1px solid var(--line, #e2e8f0);object-fit:contain;background:#ffffff;" />` : ''}
+            <div id="honest-card-badge" style="width:68px;height:68px;margin:0 auto 16px;border-radius:16px;background:${fmt.bg};color:${fmt.color};border:2px solid ${fmt.border};display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900;">
               ${esc(fmt.ext)}
             </div>
             <h3 style="margin:0 0 8px;font-size:17px;font-weight:800;color:var(--ink, #0f172a);word-break:break-word;">${esc(title || doc.originalName)}</h3>
@@ -950,6 +990,15 @@ export async function openDocumentPreviewModal(docId) {
         </div>
       </div>
     `;
+    const honestThumb = document.getElementById('honest-card-thumb');
+    const honestBadge = document.getElementById('honest-card-badge');
+    if (honestThumb) {
+      honestThumb.addEventListener('load', () => {
+        honestThumb.style.display = 'block';
+        if (honestBadge) honestBadge.style.display = 'none';
+      });
+      honestThumb.addEventListener('error', () => honestThumb.remove());
+    }
     document.getElementById('honest-card-header-dl')?.addEventListener('click', () => downloadDocument(doc.id));
     document.getElementById('honest-card-cta-dl')?.addEventListener('click', () => downloadDocument(doc.id));
     document.getElementById('honest-card-drive-btn')?.addEventListener('click', () => setEngine('drive'));
@@ -1041,12 +1090,13 @@ export async function openDocumentPreviewModal(docId) {
     let resolvedPdfUrl = isDemo ? getRealAssetUrl(doc) : '';
     const openPdfNewTab = () => {
       if (!isDemo) {
-        window.open(buildApiDocumentUrl(doc.id, '?stream=1'), '_blank', 'noopener,noreferrer');
+        // Omit noreferrer for first-party api.darc-design.bond so Safari/Firefox send SameSite=Strict session cookie
+        window.open(buildApiDocumentUrl(doc.id, '?stream=1'), '_blank');
         return;
       }
       const target = resolvedPdfUrl || buildApiDocumentUrl(doc.id, '?stream=1');
       if (!target) return;
-      if (target.startsWith('blob:')) {
+      if (target.startsWith('blob:') || target.includes('/api/')) {
         window.open(target, '_blank');
       } else {
         window.open(target, '_blank', 'noopener,noreferrer');
@@ -1091,6 +1141,30 @@ export async function openDocumentPreviewModal(docId) {
       document.getElementById('pdf-mobile-dl-btn')?.addEventListener('click', () => downloadDocument(doc.id));
     };
 
+    const renderPdfFallback = () => {
+      const container = document.getElementById('pdf-frame-container');
+      if (!container || !container.isConnected) return;
+      container.innerHTML = `
+        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#fff;text-align:center;padding:24px;max-width:480px;">
+          <p style="margin-bottom:14px;font-size:14px;color:#e2e8f0;line-height:1.6;">
+            ${choose('تعذر تحميل المعاينة المدمجة لملف PDF. يمكنك تنزيله مباشرة أو فتحه عبر Google Drive.', 'Could not load embedded PDF preview. You can download it directly or open it via Google Drive.')}
+          </p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
+            <button type="button" class="btn btn-primary" id="pdf-fallback-dl" style="padding:8px 18px;font-weight:700;">
+              ${icon('download', 14)} ${choose('تنزيل PDF', 'Download PDF')}
+            </button>
+            ${gdriveEmbedUrl ? `
+              <button type="button" class="btn btn-soft" id="pdf-fallback-drive" style="padding:8px 18px;font-weight:700;">
+                ${icon('external', 14)} ${choose('عرض عبر Google Drive', 'Open in Drive')}
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+      document.getElementById('pdf-fallback-dl')?.addEventListener('click', () => downloadDocument(doc.id));
+      document.getElementById('pdf-fallback-drive')?.addEventListener('click', () => setEngine('drive'));
+    };
+
     if (isDemo && resolvedPdfUrl) {
       mountPdfUrl(resolvedPdfUrl);
     } else {
@@ -1098,32 +1172,20 @@ export async function openDocumentPreviewModal(docId) {
         .then((res) => {
           if (previewAbort.signal.aborted) return;
           if (res.ok && res.blobUrl) {
-            mountPdfUrl(res.blobUrl);
+            let pdfSrc = res.blobUrl;
+            if (res.blob && res.blob.type !== 'application/pdf') {
+              const typedPdf = new Blob([res.blob], { type: 'application/pdf' });
+              pdfSrc = URL.createObjectURL(typedPdf);
+              registerActiveBlobUrl(pdfSrc);
+            }
+            mountPdfUrl(pdfSrc);
           } else {
-            const container = document.getElementById('pdf-frame-container');
-            if (!container || !container.isConnected) return;
-            container.innerHTML = `
-              <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:#fff;text-align:center;padding:24px;max-width:480px;">
-                <p style="margin-bottom:14px;font-size:14px;color:#e2e8f0;line-height:1.6;">
-                  ${choose('تعذر تحميل المعاينة المدمجة لملف PDF. يمكنك تنزيله مباشرة أو فتحه عبر Google Drive.', 'Could not load embedded PDF preview. You can download it directly or open it via Google Drive.')}
-                </p>
-                <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
-                  <button type="button" class="btn btn-primary" id="pdf-fallback-dl" style="padding:8px 18px;font-weight:700;">
-                    ${icon('download', 14)} ${choose('تنزيل PDF', 'Download PDF')}
-                  </button>
-                  ${gdriveEmbedUrl ? `
-                    <button type="button" class="btn btn-soft" id="pdf-fallback-drive" style="padding:8px 18px;font-weight:700;">
-                      ${icon('external', 14)} ${choose('عرض عبر Google Drive', 'Open in Drive')}
-                    </button>
-                  ` : ''}
-                </div>
-              </div>
-            `;
-            document.getElementById('pdf-fallback-dl')?.addEventListener('click', () => downloadDocument(doc.id));
-            document.getElementById('pdf-fallback-drive')?.addEventListener('click', () => setEngine('drive'));
+            renderPdfFallback();
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!previewAbort.signal.aborted) renderPdfFallback();
+        });
     }
     return;
   }
@@ -1189,34 +1251,96 @@ export async function openDocumentPreviewModal(docId) {
       }
     }
 
-    fetchDocumentStreamBlob(doc, previewAbort.signal)
-      .then((res) => {
-        if (previewAbort.signal.aborted || !img || !img.isConnected) return;
-        if (res.ok && res.blobUrl) {
-          let finalImgSrc = res.blobUrl;
-          if (ext === 'svg' && res.blob && res.blob.type !== 'image/svg+xml') {
-            const svgBlob = new Blob([res.blob], { type: 'image/svg+xml' });
-            finalImgSrc = URL.createObjectURL(svgBlob);
-            registerActiveBlobUrl(finalImgSrc);
-          }
-          img.src = finalImgSrc;
-          img.style.display = 'block';
-          if (loadingEl) loadingEl.remove();
-        } else if (isDemo) {
-          img.src = getRealAssetUrl(doc);
-          img.style.display = 'block';
-          if (loadingEl) loadingEl.remove();
-        } else if (loadingEl) {
-          loadingEl.innerHTML = `
-            <div style="text-align:center;padding:24px;">
-              <p style="margin:0 0 12px;color:#e2e8f0;">${choose('تعذر تحميل معاينة الصورة.', 'Could not load image preview.')}</p>
-              <button type="button" class="btn btn-primary btn-sm" id="img-error-dl">${icon('download', 13)} ${choose('تنزيل الصورة', 'Download Image')}</button>
-            </div>
-          `;
-          document.getElementById('img-error-dl')?.addEventListener('click', () => downloadDocument(doc.id));
+    const renderImgError = () => {
+      if (!loadingEl || !loadingEl.isConnected) return;
+      if (img) img.style.display = 'none';
+      loadingEl.style.display = 'block';
+      loadingEl.innerHTML = `
+        <div style="text-align:center;padding:24px;">
+          <p style="margin:0 0 12px;color:#e2e8f0;">${choose('تعذر عرض هذه الصيغة مباشرة في هذا المتصفح. يمكنك تنزيل الصورة الأصلية.', 'This image format cannot be rendered natively in this browser. Download the original file.')}</p>
+          <button type="button" class="btn btn-primary btn-sm" id="img-error-dl">${icon('download', 13)} ${choose('تنزيل الصورة', 'Download Image')}</button>
+        </div>
+      `;
+      document.getElementById('img-error-dl')?.addEventListener('click', () => downloadDocument(doc.id));
+    };
+
+    const fetchThumbnailFallback = async () => {
+      if (isDemo || !doc.id || previewAbort.signal.aborted) return false;
+      try {
+        const thumbRes = await fetch(buildApiDocumentUrl(doc.id, '?thumbnail=1&size=1600'), {
+          credentials: 'include',
+          signal: previewAbort.signal
+        });
+        if (!thumbRes.ok) return false;
+        const rawThumbBlob = await thumbRes.blob();
+        const thumbBlob = (!rawThumbBlob.type || rawThumbBlob.type === 'application/octet-stream')
+          ? new Blob([rawThumbBlob], { type: 'image/jpeg' })
+          : rawThumbBlob;
+        if (previewAbort.signal.aborted || !img || !img.isConnected) return false;
+        const thumbUrl = URL.createObjectURL(thumbBlob);
+        registerActiveBlobUrl(thumbUrl);
+        img.src = thumbUrl;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    };
+
+    const isNonWebRaster = ['heic', 'heif', 'tif', 'tiff'].includes(ext);
+    let triedThumbFallback = false;
+
+    if (img) {
+      img.addEventListener('load', () => {
+        if (previewAbort.signal.aborted || !img.isConnected) return;
+        scale = 1;
+        rotation = 0;
+        panX = 0;
+        panY = 0;
+        updateTransform();
+        img.style.display = 'block';
+        if (loadingEl && loadingEl.isConnected) loadingEl.style.display = 'none';
+      });
+      img.addEventListener('error', async () => {
+        if (previewAbort.signal.aborted) return;
+        if (!triedThumbFallback && !isDemo) {
+          triedThumbFallback = true;
+          const ok = await fetchThumbnailFallback();
+          if (ok) return;
         }
-      })
-      .catch(() => {});
+        renderImgError();
+      });
+    }
+
+    (async () => {
+      // Chrome/Firefox/Edge cannot decode HEIC/TIFF natively: prefer Drive JPEG thumbnail first for non-Safari
+      const isSafari = typeof navigator !== 'undefined' && /^((?!chrome|android).)*safari/i.test(navigator.userAgent || '');
+      if (isNonWebRaster && !isSafari && !isDemo) {
+        triedThumbFallback = true;
+        const thumbOk = await fetchThumbnailFallback();
+        if (thumbOk) return;
+      }
+
+      const res = await fetchDocumentStreamBlob(doc, previewAbort.signal);
+      if (previewAbort.signal.aborted || !img || !img.isConnected) return;
+      if (res.ok && res.blobUrl) {
+        let finalImgSrc = res.blobUrl;
+        if (ext === 'svg' && res.blob && res.blob.type !== 'image/svg+xml') {
+          const svgBlob = new Blob([res.blob], { type: 'image/svg+xml' });
+          finalImgSrc = URL.createObjectURL(svgBlob);
+          registerActiveBlobUrl(finalImgSrc);
+        }
+        img.src = finalImgSrc;
+      } else if (isDemo) {
+        img.src = getRealAssetUrl(doc);
+      } else {
+        if (!triedThumbFallback) {
+          triedThumbFallback = true;
+          const ok = await fetchThumbnailFallback();
+          if (ok) return;
+        }
+        renderImgError();
+      }
+    })().catch(() => renderImgError());
 
     document.getElementById('img-zoom-in')?.addEventListener('click', () => {
       scale = Math.min(5.0, scale + 0.25);
@@ -1338,6 +1462,9 @@ export async function openDocumentPreviewModal(docId) {
         </div>
 
         <div id="video-player-stage" style="flex:1;position:relative;display:flex;align-items:center;justify-content:center;background:#000;overflow:hidden;">
+          <div id="video-loading-overlay" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:5;background:rgba(0,0,0,0.45);color:#e2e8f0;font-size:13px;font-weight:700;">
+            ${choose('جارٍ تحميل الفيديو...', 'Loading video...')}
+          </div>
           <video
             id="darc-main-video-player"
             controls
@@ -1368,12 +1495,24 @@ export async function openDocumentPreviewModal(docId) {
 
     const vidEl = document.getElementById('darc-main-video-player');
     if (vidEl) {
+      const videoLoadingEl = document.getElementById('video-loading-overlay');
+      const hideVideoLoading = () => {
+        if (videoLoadingEl && videoLoadingEl.isConnected) videoLoadingEl.style.display = 'none';
+      };
+      vidEl.addEventListener('loadedmetadata', hideVideoLoading);
+      vidEl.addEventListener('canplay', hideVideoLoading);
+      vidEl.addEventListener('playing', hideVideoLoading);
+
       const renderVideoError = () => {
+        hideVideoLoading();
         const stage = document.getElementById('video-player-stage');
         if (!stage || !stage.isConnected) return;
+        const isMov = ext === 'mov';
         stage.innerHTML = `
-          <div style="color:#e2e8f0;text-align:center;padding:24px;">
-            <p style="margin:0 0 12px;">${choose('تعذر تشغيل الفيديو داخل المستعرض.', 'Could not stream video in browser.')}</p>
+          <div style="color:#e2e8f0;text-align:center;padding:24px;max-width:460px;">
+            <p style="margin:0 0 12px;line-height:1.6;">${isMov
+              ? choose('هذا الفيديو بصيغة MOV (قد يستخدم ترميز HEVC غير مدعوم في هذا المتصفح). يمكنك تنزيله أو تشغيله في Safari.', 'This MOV video may use a codec (e.g. HEVC) unsupported in this browser. Download it or open in Safari.')
+              : choose('تعذر تشغيل الفيديو داخل المستعرض.', 'Could not stream video in browser.')}</p>
             <button type="button" class="btn btn-primary btn-sm" id="video-err-dl">${icon('download', 13)} ${choose('تنزيل الفيديو', 'Download Video')}</button>
           </div>
         `;
@@ -1385,8 +1524,11 @@ export async function openDocumentPreviewModal(docId) {
       } else {
         let triedBlobFallback = false;
         vidEl.crossOrigin = 'use-credentials';
+        vidEl.poster = buildApiDocumentUrl(doc.id, '?thumbnail=1&size=1600');
         vidEl.addEventListener('error', () => {
-          if (triedBlobFallback || previewAbort.signal.aborted) {
+          // Only attempt full-blob fallback for smaller videos (<= 25MB) to prevent mobile RAM OOM
+          const canBlobFallback = !triedBlobFallback && (!doc.size || doc.size <= 25 * 1024 * 1024);
+          if (!canBlobFallback || previewAbort.signal.aborted) {
             renderVideoError();
             return;
           }
@@ -1456,8 +1598,17 @@ export async function openDocumentPreviewModal(docId) {
     const audioContainer = document.getElementById('audio-player-container');
     if (audioContainer) {
       const mountAudioStream = (srcUrl, withCreds) => {
-        audioContainer.innerHTML = `<audio id="darc-main-audio-player" controls autoplay ${withCreds ? 'crossorigin="use-credentials"' : ''} style="width:100%;" src="${esc(srcUrl)}"></audio>`;
-        return document.getElementById('darc-main-audio-player');
+        audioContainer.innerHTML = '';
+        const audioEl = document.createElement('audio');
+        audioEl.id = 'darc-main-audio-player';
+        audioEl.controls = true;
+        audioEl.autoplay = true;
+        audioEl.preload = 'metadata';
+        audioEl.style.width = '100%';
+        if (withCreds) audioEl.crossOrigin = 'use-credentials';
+        audioEl.src = srcUrl;
+        audioContainer.appendChild(audioEl);
+        return audioEl;
       };
       if (isDemo) {
         const assetUrl = getRealAssetUrl(doc);
@@ -1618,9 +1769,31 @@ export async function openDocumentPreviewModal(docId) {
         if (ext === 'json' && !truncated) {
           try { displayText = JSON.stringify(JSON.parse(displayText), null, 2); } catch (_) {}
         }
-        const preDir = ['json', 'xml', 'yaml', 'yml'].includes(ext) ? 'ltr' : 'auto';
+        const preDir = ['json', 'xml', 'yaml', 'yml', 'sql', 'css', 'scss', 'ts', 'py', 'ini'].includes(ext) ? 'ltr' : 'auto';
+        let icsSummaryHtml = '';
+        if (ext === 'ics') {
+          const unfolded = displayText.replace(/\r?\n[ \t]/g, '');
+          const pickIcs = (key) => {
+            const m = unfolded.match(new RegExp(`^${key}(?:;[^:]*)?:(.*)$`, 'im'));
+            return m ? m[1].trim().replace(/\\n/g, ' ').replace(/\\,/g, ',') : '';
+          };
+          const summary = pickIcs('SUMMARY');
+          const dtStart = pickIcs('DTSTART');
+          const dtEnd = pickIcs('DTEND');
+          const location = pickIcs('LOCATION');
+          if (summary || dtStart || location) {
+            icsSummaryHtml = `
+              <div style="margin-bottom:14px;padding:12px 14px;background:var(--surface-soft, #f8fafc);border:1px solid var(--line, #e2e8f0);border-radius:10px;display:grid;gap:6px;font-size:12px;">
+                <div style="display:flex;align-items:center;gap:6px;font-weight:800;color:var(--teal, #0d6269);">${icon('calendar', 14)} <span>${esc(summary || choose('حدث تقويم', 'Calendar Event'))}</span></div>
+                ${dtStart ? `<div><strong>${choose('البداية:', 'Start:')}</strong> <span dir="ltr">${esc(dtStart)}</span>${dtEnd ? ` · <strong>${choose('النهاية:', 'End:')}</strong> <span dir="ltr">${esc(dtEnd)}</span>` : ''}</div>` : ''}
+                ${location ? `<div><strong>${choose('الموقع:', 'Location:')}</strong> ${esc(location)}</div>` : ''}
+              </div>
+            `;
+          }
+        }
         body.innerHTML = `
           ${truncated ? `<div style="margin-bottom:10px;font-size:12px;color:var(--amber, #d97706);">${choose('تم اقتطاع العرض عند 512 كيلوبايت للأداء.', 'Preview truncated at 512 KB for performance.')}</div>` : ''}
+          ${icsSummaryHtml}
           <pre dir="${preDir}" style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.6;color:var(--ink, #0f172a);background:var(--surface-soft, #f8fafc);border:1px solid var(--line, #e2e8f0);border-radius:10px;padding:16px;">${esc(displayText)}</pre>
         `;
         const copyBtn = document.getElementById('text-copy-btn');

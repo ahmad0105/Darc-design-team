@@ -84,7 +84,7 @@ app.use('*', cors({
   credentials: true,
   allowMethods: ['GET', 'HEAD', 'PUT', 'POST', 'DELETE', 'PATCH', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization', 'Cookie', 'Cache-Control', 'Pragma', 'If-None-Match', 'X-Silent', 'x-session-url', 'content-range', 'x-doc-meta', 'X-File-Name', 'X-Request-Id', 'X-Offline-Replay', 'X-Offline-Id', 'X-Idempotency-Key', 'X-Mutation-ID', 'x-mutation-id', 'Range', 'x-darc-trace-id', 'X-Darc-Trace-Id'],
-  exposeHeaders: ['Set-Cookie', 'ETag', 'X-Request-Id', 'Range', 'x-darc-trace-id', 'X-Darc-Trace-Id'],
+  exposeHeaders: ['Set-Cookie', 'ETag', 'X-Request-Id', 'Range', 'Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Disposition', 'Content-Type', 'x-darc-trace-id', 'X-Darc-Trace-Id'],
   maxAge: 86400
 }));
 
@@ -510,6 +510,19 @@ app.use('/api/*', async (c, next) => {
       if (!d) return c.json({ error: 'المستند غير موجود' }, 404);
       const isDownload = c.req.query('download') === '1' || c.req.query('export') === 'download';
       const isStream = c.req.query('stream') === '1';
+      const isThumbnail = c.req.query('thumbnail') === '1';
+
+      if (isThumbnail) {
+        const filename = d.originalName || '';
+        const isImgAsset = /\.(jpg|jpeg|png|webp|gif|svg)$/i.test(filename) || String(d.mimeType || '').startsWith('image/');
+        if (isImgAsset) {
+          if (d.diskFilename && d.diskFilename.startsWith('/assets/')) {
+            return c.redirect(d.diskFilename, 302);
+          }
+          return c.redirect(`/assets/${encodeURIComponent(filename)}`, 302);
+        }
+        return c.json({ error: 'المعاينة المصغرة غير متاحة لهذا المستند' }, 404);
+      }
 
       if (isDownload || isStream) {
         const filename = d.originalName || `document_${id}.pdf`;

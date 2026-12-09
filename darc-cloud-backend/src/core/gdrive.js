@@ -7,6 +7,13 @@ let _cachedOAuthExpiry = 0;
 let _cachedSAToken = null;
 let _cachedSAExpiry = 0;
 
+export function invalidateAccessToken() {
+  _cachedOAuthToken = null;
+  _cachedOAuthExpiry = 0;
+  _cachedSAToken = null;
+  _cachedSAExpiry = 0;
+}
+
 let _devVars = null;
 async function resolveEnv(env, key) {
   if (env?.[key]) return env[key];
@@ -180,23 +187,33 @@ export async function uploadToGoogleDrive(env, fileBuffer, fileName, mimeType, p
 
 /**
  * Streams a private Google Drive file directly using authenticated Bearer credentials.
- * Supports HTTP Range forwarding for PDF/video/audio seeking.
+ * Supports HTTP Range forwarding (including Safari bytes=0-1 probes) and retries once on 401.
  */
-export async function streamDriveFile(env, fileId, rangeHeader = null) {
+export async function streamDriveFile(env, fileId, rangeHeader = null, method = 'GET') {
   if (!fileId || typeof fileId !== 'string') {
     throw new Error('Invalid Google Drive file ID');
   }
-  const token = await getAccessToken(env);
-  const headers = {
-    'Authorization': `Bearer ${token}`
+  const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
+  const reqMethod = method === 'HEAD' ? 'HEAD' : 'GET';
+
+  const doFetch = async (token) => {
+    const headers = {
+      'Authorization': `Bearer ${token}`
+    };
+    if (rangeHeader && typeof rangeHeader === 'string') {
+      headers['Range'] = rangeHeader;
+    }
+    return await fetch(url, { method: reqMethod, headers, redirect: 'follow' });
   };
-  if (rangeHeader && typeof rangeHeader === 'string') {
-    headers['Range'] = rangeHeader;
+
+  let token = await getAccessToken(env);
+  let res = await doFetch(token);
+  if (res.status === 401) {
+    invalidateAccessToken();
+    token = await getAccessToken(env);
+    res = await doFetch(token);
   }
-  return await fetch(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
-    { headers }
-  );
+  return res;
 }
 
 export async function deleteFromGoogleDrive(env, fileId) {
@@ -408,4 +425,73 @@ export async function finalizeGoogleDrivePermissions(env, fileId) {
     size: fileInfo.size ? Number(fileInfo.size) : null,
     md5Checksum: fileInfo.md5Checksum || null
   };
+}
+
+/**
+ * Fetches a high-resolution browser-compatible JPEG thumbnail for a Google Drive file.
+ * Enables cross-browser preview for formats like HEIC, TIFF, RAW, and video posters
+ * without granting public ACLs on the Drive file.
+ */
+export async function fetchDriveThumbnail(env, fileId, size = 1600) {
+  if (!fileId || typeof fileId !== 'string') return null;
+
+  const metaUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=thumbnailLink,mimeType&supportsAllDrives=true`;
+  let token = await getAccessToken(env);
+  let metaRes = await fetch(metaUrl, { headers: { 'Authorization': `Bearer ${token}` } });
+  if (metaRes.status === 401) {
+    invalidateAccessToken();
+    token = await getAccessToken(env);
+    metaRes = await fetch(metaUrl, { headers: { 'Authorization': `Bearer ${token}` } });
+  }
+  if (!metaRes.ok) {
+    return null;
+  }
+  const meta = await metaRes.json().catch(() => ({}));
+  if (!meta.thumbnailLink || typeof meta.thumbnailLink !== 'string') {
+    return null;
+  }
+
+  const clampedSize = Math.max(200, Math.min(2048, Number(size) || 1600));
+  let sizedUrl = meta.thumbnailLink;
+  if (/=s\d+/.test(sizedUrl)) {
+    sizedUrl = sizedUrl.replace(/=s\d+/, `=s${clampedSize}`);
+  } else if (/=w\d+-h\d+/.test(sizedUrl)) {
+    sizedUrl = sizedUrl.replace(/=w\d+-h\d+/, `=w${clampedSize}-h${clampedSize}`);
+  }
+
+  const fetchThumbUrl = async (targetUrl) => {
+    let isSignedGoogleUserContent = false;
+    try {
+      const parsed = new URL(targetUrl);
+      isSignedGoogleUserContent = parsed.hostname.endsWith('.googleusercontent.com');
+    } catch {
+      return null;
+    }
+
+    // Signed lh3.googleusercontent.com URLs often return 401/403 when sent an Authorization header;
+    // try without Bearer first for googleusercontent.com and fall back to Bearer if needed.
+    const tryOrder = isSignedGoogleUserContent ? [false, true] : [true, false];
+    for (const withAuth of tryOrder) {
+      try {
+        const res = await fetch(targetUrl, {
+          ...(withAuth ? { headers: { 'Authorization': `Bearer ${token}` } } : {}),
+          redirect: 'follow'
+        });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && (!ct || ct.startsWith('image/'))) {
+          return res;
+        }
+      } catch (_) {}
+    }
+    return null;
+  };
+
+  const sizedRes = await fetchThumbUrl(sizedUrl);
+  if (sizedRes) return sizedRes;
+
+  // Fallback to the raw signed thumbnailLink if resizing query failed signature check
+  if (sizedUrl !== meta.thumbnailLink) {
+    return await fetchThumbUrl(meta.thumbnailLink);
+  }
+  return null;
 }

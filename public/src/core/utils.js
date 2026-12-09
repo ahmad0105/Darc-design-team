@@ -361,15 +361,54 @@ export function getTaskStatusStyle(task) {
   };
 }
 
+function resolveFileExtension(filename, mimeType = '') {
+  const rawName = String(filename || '').trim();
+  const lastDot = rawName.lastIndexOf('.');
+  const parsedExt = lastDot > 0 && lastDot < rawName.length - 1 ? rawName.slice(lastDot + 1).toLowerCase() : '';
+  if (parsedExt) return parsedExt;
+  const mime = String(mimeType || '').toLowerCase();
+  if (!mime) return '';
+  if (mime.includes('pdf')) return 'pdf';
+  if (mime.includes('svg')) return 'svg';
+  if (mime.includes('heic')) return 'heic';
+  if (mime.includes('heif')) return 'heif';
+  if (mime.includes('avif')) return 'avif';
+  if (mime.includes('webp')) return 'webp';
+  if (mime.includes('png')) return 'png';
+  if (mime.includes('jpeg') || mime.includes('jpg')) return 'jpg';
+  if (mime.includes('gif')) return 'gif';
+  if (mime.includes('tiff')) return 'tiff';
+  if (mime.includes('bmp')) return 'bmp';
+  if (mime.includes('quicktime')) return 'mov';
+  if (mime.includes('webm') && mime.startsWith('video/')) return 'webm';
+  if (mime.includes('mp4') || mime.startsWith('video/')) return 'mp4';
+  if (mime.includes('mpeg') && mime.startsWith('audio/')) return 'mp3';
+  if (mime.includes('wav')) return 'wav';
+  if (mime.includes('ogg')) return 'ogg';
+  if (mime.includes('aac')) return 'aac';
+  if (mime.includes('flac')) return 'flac';
+  if (mime.startsWith('audio/')) return 'mp3';
+  if (mime.includes('csv')) return 'csv';
+  if (mime.includes('spreadsheetml') || mime.includes('ms-excel')) return 'xlsx';
+  if (mime.includes('wordprocessingml') || mime.includes('msword')) return 'docx';
+  if (mime.includes('presentationml') || mime.includes('ms-powerpoint')) return 'pptx';
+  if (mime.includes('json')) return 'json';
+  if (mime.includes('calendar')) return 'ics';
+  if (mime.startsWith('text/')) return 'txt';
+  if (mime.includes('zip')) return 'zip';
+  return '';
+}
+
 export function getFileFormatInfo(filename, mimeType = '') {
-  const ext = (filename || '').split('.').pop()?.toLowerCase() || '';
+  const ext = resolveFileExtension(filename, mimeType);
+  const mime = String(mimeType || '').toLowerCase();
   if (['dwg', 'dxf'].includes(ext)) {
     return { ext: ext.toUpperCase(), label: 'AutoCAD', color: '#0284c7', bg: 'rgba(2,132,199,0.12)', border: 'rgba(2,132,199,0.3)', isCad: true };
   }
   if (['rvt', 'rfa', 'ifc', 'skp', 'pln', '3ds'].includes(ext)) {
     return { ext: ext.toUpperCase(), label: 'BIM / 3D', color: '#7c3aed', bg: 'rgba(124,58,237,0.12)', border: 'rgba(124,58,237,0.3)', isBim: true };
   }
-  if (ext === 'pdf') {
+  if (ext === 'pdf' || mime === 'application/pdf') {
     return { ext: 'PDF', label: 'PDF Blueprint', color: '#dc2626', bg: 'rgba(220,38,38,0.12)', border: 'rgba(220,38,38,0.3)', isPdf: true };
   }
   if (['xlsx', 'xls', 'csv'].includes(ext)) {
@@ -381,16 +420,37 @@ export function getFileFormatInfo(filename, mimeType = '') {
   if (['pptx', 'ppt', 'key'].includes(ext)) {
     return { ext: ext.toUpperCase(), label: 'PowerPoint Deck', color: '#d24726', bg: 'rgba(210,71,38,0.12)', border: 'rgba(210,71,38,0.3)', isPpt: true };
   }
-  if (['png', 'jpg', 'jpeg', 'webp', 'heic', 'gif', 'svg'].includes(ext)) {
-    return { ext: ext.toUpperCase(), label: 'Image', color: '#059669', bg: 'rgba(5,150,105,0.12)', border: 'rgba(5,150,105,0.3)', isImg: true };
+  if (['png', 'jpg', 'jpeg', 'webp', 'heic', 'heif', 'gif', 'svg', 'bmp', 'tif', 'tiff', 'avif', 'ico'].includes(ext) || mime.startsWith('image/')) {
+    return { ext: ext ? ext.toUpperCase() : 'IMG', label: 'Image', color: '#059669', bg: 'rgba(5,150,105,0.12)', border: 'rgba(5,150,105,0.3)', isImg: true };
   }
-  if (['mp4', 'webm', 'mov', 'm4v', 'ogv'].includes(ext)) {
-    return { ext: ext.toUpperCase(), label: 'Video', color: '#8b5cf6', bg: 'rgba(139,92,246,0.12)', border: 'rgba(139,92,246,0.3)', isVideo: true };
+  if (['mp4', 'webm', 'mov', 'm4v', 'ogv'].includes(ext) || mime.startsWith('video/')) {
+    return { ext: ext ? ext.toUpperCase() : 'VIDEO', label: 'Video', color: '#8b5cf6', bg: 'rgba(139,92,246,0.12)', border: 'rgba(139,92,246,0.3)', isVideo: true };
   }
-  if (['zip', 'rar', '7z', 'tar'].includes(ext)) {
+  if (['mp3', 'wav', 'm4a', 'ogg', 'oga', 'aac', 'flac', 'opus', 'wma'].includes(ext) || mime.startsWith('audio/')) {
+    return { ext: ext ? ext.toUpperCase() : 'AUDIO', label: 'Audio', color: '#0d9488', bg: 'rgba(13,148,136,0.12)', border: 'rgba(13,148,136,0.3)', isAudio: true };
+  }
+  if (['txt', 'json', 'md', 'log', 'xml', 'yaml', 'yml', 'ics', 'ini', 'toml'].includes(ext)) {
+    return { ext: ext.toUpperCase(), label: 'Text / Data', color: '#475569', bg: 'rgba(71,85,105,0.12)', border: 'rgba(71,85,105,0.3)', isText: true };
+  }
+  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) {
     return { ext: ext.toUpperCase(), label: 'Archive', color: '#d97706', bg: 'rgba(217,119,6,0.12)', border: 'rgba(217,119,6,0.3)', isZip: true };
   }
   return { ext: ext.toUpperCase() || 'DOC', label: 'Document', color: '#0d6269', bg: 'rgba(13,98,105,0.12)', border: 'rgba(13,98,105,0.3)', isDoc: true };
+}
+
+const CACHEABLE_PREVIEW_EXTS = new Set([
+  'png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'avif',
+  'pdf', 'mp4', 'webm', 'm4v',
+  'mp3', 'wav', 'm4a', 'ogg', 'oga', 'aac',
+  'csv', 'txt', 'json', 'md', 'ics', 'dxf'
+]);
+const MAX_CACHEABLE_PREVIEW_BYTES = 25 * 1024 * 1024;
+
+export function isCacheablePreviewBlob(filename, mimeType = '', size = 0) {
+  const numericSize = Number(size) || 0;
+  if (numericSize < 0 || numericSize > MAX_CACHEABLE_PREVIEW_BYTES) return false;
+  const ext = resolveFileExtension(filename, mimeType);
+  return Boolean(ext && CACHEABLE_PREVIEW_EXTS.has(ext));
 }
 
 export function extractDrawingVersion(filename) {
@@ -1168,49 +1228,106 @@ export function matchesTaskFilters(task) {
 }
 
 // Enterprise Bounded LRU Document Blob Cache (OWASP Client Memory Exhaustion Guard)
-const MAX_BLOB_CACHE_SIZE = 8;
-const BLOB_TTL_MS = 15 * 60 * 1000; // 15 minutes TTL
+const MAX_BLOB_CACHE_SIZE = 24;
+const MAX_BLOB_CACHE_BYTES = 150 * 1024 * 1024;
+const BLOB_TTL_MS = 15 * 60 * 1000; // 15 minutes sliding TTL
 
 class DocumentBlobManager {
-  constructor(maxSize = MAX_BLOB_CACHE_SIZE) {
+  constructor(maxSize = MAX_BLOB_CACHE_SIZE, maxBytes = MAX_BLOB_CACHE_BYTES) {
     this.maxSize = maxSize;
+    this.maxBytes = maxBytes;
     this.cache = new Map();
+    this.pinned = new Set();
+  }
+
+  _isUrlStillReferenced(url, exceptKey = null) {
+    if (!url) return false;
+    for (const [k, entry] of this.cache.entries()) {
+      if (k !== exceptKey && entry?.url === url) return true;
+    }
+    return false;
+  }
+
+  _safeRevoke(url, exceptKey = null) {
+    if (typeof url !== 'string' || !url.startsWith('blob:')) return;
+    if (this._isUrlStillReferenced(url, exceptKey)) return;
+    try { URL.revokeObjectURL(url); } catch (_) {}
+  }
+
+  _totalBytes() {
+    let total = 0;
+    for (const entry of this.cache.values()) {
+      total += Number(entry?.size) || 0;
+    }
+    return total;
+  }
+
+  _findOldestUnpinnedKey() {
+    for (const key of this.cache.keys()) {
+      if (!this.pinned.has(key)) return key;
+    }
+    return null;
+  }
+
+  pin(key) {
+    if (!key || !this.cache.has(key)) return;
+    this.pinned.add(key);
+    const entry = this.cache.get(key);
+    if (entry) {
+      entry.timestamp = Date.now();
+      this.cache.delete(key);
+      this.cache.set(key, entry);
+    }
+  }
+
+  unpin(key) {
+    if (!key) return;
+    this.pinned.delete(key);
   }
 
   set(key, blobUrl, size = 0) {
-    if (!key || !blobUrl) return;
+    if (!key || typeof blobUrl !== 'string' || !blobUrl.startsWith('blob:')) return;
+    const numericSize = Number(size);
+    const safeSize = Number.isFinite(numericSize) && numericSize > 0 ? numericSize : 0;
+
     if (this.cache.has(key)) {
       const existing = this.cache.get(key);
       if (existing?.url && existing.url !== blobUrl) {
-        try { URL.revokeObjectURL(existing.url); } catch (_) {}
+        this._safeRevoke(existing.url, key);
       }
       this.cache.delete(key);
     }
 
-    while (this.cache.size >= this.maxSize) {
-      const oldestKey = this.cache.keys().next().value;
+    while (
+      this.cache.size >= this.maxSize ||
+      (safeSize > 0 && this.cache.size > 0 && this._totalBytes() + safeSize > this.maxBytes)
+    ) {
+      const oldestKey = this._findOldestUnpinnedKey();
       if (!oldestKey) break;
       const entry = this.cache.get(oldestKey);
-      if (entry?.url) {
-        try { URL.revokeObjectURL(entry.url); } catch (_) {}
-      }
       this.cache.delete(oldestKey);
+      if (entry?.url && entry.url !== blobUrl) {
+        this._safeRevoke(entry.url);
+      }
     }
 
-    this.cache.set(key, { url: blobUrl, size, timestamp: Date.now() });
+    this.cache.set(key, { url: blobUrl, size: safeSize, timestamp: Date.now() });
   }
 
   get(key) {
     if (!key || !this.cache.has(key)) return null;
     const entry = this.cache.get(key);
-    if (!entry) return null;
-    if (Date.now() - entry.timestamp > BLOB_TTL_MS) {
-      if (entry.url) {
-        try { URL.revokeObjectURL(entry.url); } catch (_) {}
-      }
+    if (!entry || typeof entry.url !== 'string' || !entry.url.startsWith('blob:')) {
+      this.pinned.delete(key);
       this.cache.delete(key);
       return null;
     }
+    if (!this.pinned.has(key) && Date.now() - entry.timestamp > BLOB_TTL_MS) {
+      this.cache.delete(key);
+      this._safeRevoke(entry.url);
+      return null;
+    }
+    entry.timestamp = Date.now();
     this.cache.delete(key);
     this.cache.set(key, entry);
     return entry.url;
@@ -1221,21 +1338,28 @@ class DocumentBlobManager {
   }
 
   revoke(key) {
-    if (!key || !this.cache.has(key)) return;
+    if (!key) return;
+    this.pinned.delete(key);
+    if (!this.cache.has(key)) return;
     const entry = this.cache.get(key);
-    if (entry?.url) {
-      try { URL.revokeObjectURL(entry.url); } catch (_) {}
-    }
     this.cache.delete(key);
+    if (entry?.url) {
+      this._safeRevoke(entry.url);
+    }
   }
 
   clear() {
-    for (const [, entry] of this.cache.entries()) {
-      if (entry?.url) {
-        try { URL.revokeObjectURL(entry.url); } catch (_) {}
+    const urls = new Set();
+    for (const entry of this.cache.values()) {
+      if (typeof entry?.url === 'string' && entry.url.startsWith('blob:')) {
+        urls.add(entry.url);
       }
     }
+    this.pinned.clear();
     this.cache.clear();
+    for (const url of urls) {
+      try { URL.revokeObjectURL(url); } catch (_) {}
+    }
   }
 }
 

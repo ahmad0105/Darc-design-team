@@ -5,7 +5,7 @@ import { choose, esc, icon, avatar, statusText, t, can, isAdmin, roleName, sanit
 import { showToast, modalShell, closeModal } from '../../shared/ui.js';
 import { refreshView } from '../../core/router.js';
 import { renderTaskSortSelect, getSavedTaskSort, renderTimeline, renderBoard } from '../tasks/tasks.js';
-import { renderDocStatusControl, renderSupersededNotice } from '../documents/documents.js';
+import { renderDocStatusControl, renderSupersededNotice, renderDocThumbnail } from '../documents/documents.js';
 
 export function renderAuditForProject(projectId) {
   const logs = (state.data?.auditLogs || []).filter((log) => log.details?.projectId === projectId || (log.entityType === 'project' && log.entityId === projectId));
@@ -665,9 +665,7 @@ export function renderProjectDetail() {
                     <tr data-doc-id="${esc(doc.id)}">
                       <td>
                         <div style="display:flex;align-items:center;gap:10px;cursor:pointer;" data-action="preview-doc" data-doc-id="${esc(doc.id)}">
-                          <span style="color:var(--teal);background:var(--teal-soft);padding:6px;border-radius:6px;display:flex;flex-shrink:0;">
-                            ${icon('document', 15)}
-                          </span>
+                          ${renderDocThumbnail(doc, null, 'mini')}
                           <div style="min-width:0;">
                             <strong style="display:block;font-size:13px;color:var(--ink);max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(doc.originalName)}">
                               ${esc(doc.originalName)}

@@ -12,7 +12,8 @@ import {
   extractDrawingVersion,
   detectDocumentDiscipline,
   getDisciplineInfo,
-  isDangerousClientFile
+  isDangerousClientFile,
+  isCacheablePreviewBlob
 } from '../public/src/core/utils.js';
 import {
   getDocumentShareableLink,
@@ -27,9 +28,14 @@ import documentsApp, {
   canUserApprove,
   extractCanonicalDrawingStem,
   extractDriveFileId,
-  autoSupersedePriorVersions
+  autoSupersedePriorVersions,
+  inferSafeMimeType
 } from '../darc-cloud-backend/src/features/documents/documents.routes.js';
-import { payloadLimitMiddleware } from '../darc-cloud-backend/src/core/security.js';
+import {
+  fetchDriveThumbnail,
+  invalidateAccessToken
+} from '../darc-cloud-backend/src/core/gdrive.js';
+import { payloadLimitMiddleware, securityHeadersMiddleware } from '../darc-cloud-backend/src/core/security.js';
 import { invalidateRolesCache } from '../darc-cloud-backend/src/utils/permissions.js';
 
 function createDocsMockDb({
@@ -497,5 +503,192 @@ test('--- Universal Document Viewer, Security & Cross-Layer Regression Suite ---
     assert.match(docViewerSrc, /if\s*\(\s*isExcel\s*\)\s*\{\s*if\s*\(\s*!isDemo\s*\)/, 'hardcoded BOQ demo sheets must not render for real production Excel files');
     assert.match(docViewerSrc, /if\s*\(\s*isWord\s*\)\s*\{\s*if\s*\(\s*!isDemo\s*\)/, 'hardcoded Word demo specs must not render for real production Word files');
     assert.match(docViewerSrc, /if\s*\(\s*isPpt\s*\)\s*\{\s*if\s*\(\s*!isDemo\s*\)/, 'hardcoded PPT demo slides must not render for real production PPT files');
+    assert.ok(!docViewerSrc.includes('if (loadingEl) loadingEl.remove()'), 'loadingEl must never be removed before img.onload');
+    assert.ok(docViewerSrc.includes('video-loading-overlay'), 'video player must render buffering overlay until playback starts');
+  });
+
+  await t.test('8. fetchDriveThumbnail Signed URL Handling, MIME Inference, ?thumbnail=1 Fallback & HEAD Support', async () => {
+    // 8a. Extension-based MIME inference for generic/missing MIME types
+    assert.equal(inferSafeMimeType('plan.pdf', 'application/octet-stream', ''), 'application/pdf');
+    assert.equal(inferSafeMimeType('walkthrough.mov', 'video/quicktime', '', { isStream: true, isDownload: false }), 'video/mp4');
+    assert.equal(inferSafeMimeType('walkthrough.mov', 'video/quicktime', '', { isStream: false, isDownload: true }), 'video/quicktime');
+    assert.equal(inferSafeMimeType('site_photo.heic', 'application/octet-stream', ''), 'image/heic');
+    assert.equal(inferSafeMimeType('invite.ics', '', ''), 'text/plain; charset=utf-8');
+    assert.equal(inferSafeMimeType('bad.html', 'text/html', ''), 'application/octet-stream');
+    assert.equal(inferSafeMimeType('vector.svg', 'image/svg+xml', ''), 'application/octet-stream');
+
+    // 8b. fetchDriveThumbnail tries lh3.googleusercontent.com WITHOUT Authorization header first, supports supportsAllDrives, and retries on 401
+    const driveId = '1AbCdEfGhIjKlMnOpQrStUvWxYz123456';
+    const thumbCalls = [];
+    const origFetch = globalThis.fetch;
+    invalidateAccessToken();
+    let tokenCount = 0;
+
+    globalThis.fetch = async (url, init = {}) => {
+      const urlStr = String(url);
+      if (urlStr === 'https://oauth2.googleapis.com/token') {
+        tokenCount++;
+        return new Response(JSON.stringify({ access_token: `tok_${tokenCount}`, expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (urlStr.includes(`/drive/v3/files/${driveId}?fields=thumbnailLink`)) {
+        thumbCalls.push({ url: urlStr, auth: init.headers?.Authorization || null });
+        if (init.headers?.Authorization === 'Bearer tok_1') {
+          return new Response('Unauthorized', { status: 401 });
+        }
+        return new Response(JSON.stringify({
+          thumbnailLink: 'https://lh3.googleusercontent.com/drive-storage/mock=s220?authuser=0'
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (urlStr.startsWith('https://lh3.googleusercontent.com/')) {
+        thumbCalls.push({ url: urlStr, auth: init.headers?.Authorization || null });
+        if (init.headers?.Authorization) {
+          return new Response('Forbidden with Bearer', { status: 403 });
+        }
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg', 'Content-Length': '3' }
+        });
+      }
+      throw new Error(`Unexpected fetch: ${urlStr}`);
+    };
+
+    try {
+      const thumbRes = await fetchDriveThumbnail(
+        { GDRIVE_REFRESH_TOKEN: 'rt_1', GDRIVE_CLIENT_ID: 'cid_1', GDRIVE_CLIENT_SECRET: 'sec_1' },
+        driveId,
+        600
+      );
+      assert.ok(thumbRes && thumbRes.ok);
+      assert.ok(thumbCalls.some((c) => c.url.includes('supportsAllDrives=true')));
+      const lh3Call = thumbCalls.find((c) => c.url.startsWith('https://lh3.googleusercontent.com/'));
+      assert.ok(lh3Call, 'Must fetch lh3.googleusercontent.com thumbnail');
+      assert.ok(lh3Call.url.includes('=s600'), 'Must resize =s220 to requested clamped size');
+      assert.equal(lh3Call.auth, null, 'Must omit Authorization header on signed lh3.googleusercontent.com request');
+      assert.equal(tokenCount, 2, 'Must invalidate token and retry once after 401');
+    } finally {
+      globalThis.fetch = origFetch;
+      invalidateAccessToken();
+    }
+
+    // 8c. Endpoint ?thumbnail=1 fallback to streamDriveFile for fresh web image (< 8MB) & HEAD probe
+    const mockDb = createDocsMockDb({
+      projects: [{ id: 'prj_01', manager_id: 'usr_pm', deleted_at: null }],
+      projectMembers: [{ project_id: 'prj_01', user_id: 'usr_mem', role_id: 'team_member' }],
+      documents: [
+        {
+          id: 'doc_fresh_img',
+          project_id: 'prj_01',
+          uploader_id: 'usr_mem',
+          original_name: 'SITE_RENDER.jpg',
+          disk_filename: `https://drive.google.com/file/d/${driveId}/view`,
+          drive_file_id: driveId,
+          mime_type: 'application/octet-stream',
+          size: 102400,
+          deleted_at: null
+        },
+        {
+          id: 'doc_vid_mov',
+          project_id: 'prj_01',
+          uploader_id: 'usr_mem',
+          original_name: 'SITE_WALKTHROUGH.mov',
+          disk_filename: `https://drive.google.com/file/d/${driveId}/view`,
+          drive_file_id: driveId,
+          mime_type: 'video/quicktime',
+          size: 43210000,
+          deleted_at: null
+        }
+      ]
+    });
+
+    const routeFetchCalls = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const urlStr = String(url);
+      if (urlStr === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'tok_route', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (urlStr.includes('fields=thumbnailLink')) {
+        return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (urlStr.includes('?alt=media')) {
+        routeFetchCalls.push({ range: init.headers?.Range || null });
+        if (init.headers?.Range === 'bytes=0-0') {
+          return new Response('X', {
+            status: 206,
+            headers: {
+              'Content-Type': 'video/quicktime',
+              'Content-Range': 'bytes 0-0/43210000',
+              'Content-Length': '1',
+              'Accept-Ranges': 'bytes'
+            }
+          });
+        }
+        return new Response('JPEG_FALLBACK_BYTES', {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': '19' }
+        });
+      }
+      throw new Error(`Unexpected fetch: ${urlStr}`);
+    };
+
+    try {
+      const server = mountDocumentsApp({
+        userId: 'usr_mem',
+        roleId: 'team_member',
+        supabase: mockDb,
+        env: { GDRIVE_REFRESH_TOKEN: 'rt_1', GDRIVE_CLIENT_ID: 'cid_1', GDRIVE_CLIENT_SECRET: 'sec_1' }
+      });
+
+      const thumbFallbackRes = await server.request('http://localhost/api/documents/doc_fresh_img?thumbnail=1&size=600');
+      assert.equal(thumbFallbackRes.status, 200);
+      assert.equal(thumbFallbackRes.headers.get('content-type'), 'image/jpeg');
+      assert.equal(thumbFallbackRes.headers.get('vary'), 'Origin, Cookie');
+      assert.equal(await thumbFallbackRes.text(), 'JPEG_FALLBACK_BYTES');
+
+      const headRes = await server.request('http://localhost/api/documents/doc_vid_mov?stream=1', { method: 'HEAD' });
+      assert.equal(headRes.status, 200);
+      assert.equal(headRes.headers.get('content-type'), 'video/mp4');
+      assert.equal(headRes.headers.get('content-length'), '43210000');
+      assert.equal(headRes.headers.get('accept-ranges'), 'bytes');
+      assert.equal(headRes.headers.get('vary'), 'Origin, Cookie');
+      assert.equal(routeFetchCalls.at(-1)?.range, 'bytes=0-0', 'HEAD must probe only bytes=0-0 on Drive');
+    } finally {
+      globalThis.fetch = origFetch;
+      invalidateAccessToken();
+    }
+  });
+
+  await t.test('9. CSP Headers, Security Headers Media Mode, CORS Expose Headers & Cacheable Blob Policy', async () => {
+    const secApp = new Hono();
+    secApp.use('*', securityHeadersMiddleware());
+    secApp.get('/api/documents/:id', (c) => c.body('ok', 200));
+
+    const mediaSecRes = await secApp.fetch(new Request('https://api.darc-design.bond/api/documents/doc_1?stream=1'));
+    assert.equal(mediaSecRes.headers.get('x-frame-options'), null, 'Media streams must not set X-Frame-Options: DENY');
+    assert.equal(mediaSecRes.headers.get('cross-origin-embedder-policy'), null);
+    assert.equal(mediaSecRes.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    assert.ok((mediaSecRes.headers.get('vary') || '').includes('Cookie'));
+    assert.ok((mediaSecRes.headers.get('content-security-policy') || '').includes('frame-ancestors'));
+
+    const headersText = fs.readFileSync(path.resolve(process.cwd(), 'static/_headers'), 'utf-8');
+    assert.match(headersText, /img-src[^;\n]*blob:[^;\n]*\*\.googleusercontent\.com/);
+    assert.match(headersText, /media-src[^;\n]*blob:[^;\n]*https:\/\/\*\.darc-design\.bond/);
+    assert.match(headersText, /frame-src[^;\n]*blob:/);
+    assert.match(headersText, /object-src[^;\n]*blob:/);
+
+    assert.equal(getFileFormatInfo('render.heic').isImg, true);
+    assert.equal(getFileFormatInfo('walk.mov').isVideo, true);
+    assert.equal(getFileFormatInfo('voice.m4a').isAudio, true);
+    assert.equal(getFileFormatInfo('meeting.ics').isText, true);
+
+    assert.equal(isCacheablePreviewBlob('photo.jpg', 'image/jpeg', 1024), true);
+    assert.equal(isCacheablePreviewBlob('photo.heic', 'image/heic', 1024), false);
+    assert.equal(isCacheablePreviewBlob('clip.mov', 'video/quicktime', 1024), false);
+    assert.equal(isCacheablePreviewBlob('huge.mp4', 'video/mp4', 30 * 1024 * 1024), false);
   });
 });

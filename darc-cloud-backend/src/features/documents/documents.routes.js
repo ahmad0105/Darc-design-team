@@ -6,7 +6,8 @@ import {
   createResumableSession,
   finalizeGoogleDrivePermissions,
   resolveTargetFolder,
-  streamDriveFile
+  streamDriveFile,
+  fetchDriveThumbnail
 } from '../../core/gdrive.js';
 import { hasPermission, isProjectVisible } from '../../utils/permissions.js';
 import { toCamelCase } from '../../utils/transformers.js';
@@ -165,6 +166,67 @@ export function extractDriveFileId(doc) {
     if (queryId && /^[a-zA-Z0-9_-]{10,128}$/.test(queryId)) return queryId;
   } catch (_) {}
   return null;
+}
+
+const EXTENSION_MIME_MAP = {
+  pdf: 'application/pdf',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  ogv: 'video/ogg',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
+  csv: 'text/csv; charset=utf-8',
+  txt: 'text/plain; charset=utf-8',
+  log: 'text/plain; charset=utf-8',
+  md: 'text/plain; charset=utf-8',
+  ics: 'text/plain; charset=utf-8',
+  json: 'application/json; charset=utf-8'
+};
+
+const WEB_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
+
+export function inferSafeMimeType(filename, docMime = '', upstreamMime = '', { isStream = false, isDownload = false } = {}) {
+  const isGeneric = (m) => !m || /^(application|binary)\/octet-stream$/i.test(m.trim());
+  const neutralize = (m) => (/(html|javascript|ecmascript|vbscript|svg\+xml)/i.test(m) ? 'application/octet-stream' : m);
+
+  let resolved = '';
+  if (!isGeneric(docMime)) {
+    resolved = String(docMime).trim();
+  } else if (!isGeneric(upstreamMime)) {
+    resolved = String(upstreamMime).trim();
+  } else {
+    const ext = String(filename || '').trim().toLowerCase().split('.').pop();
+    if (ext && ext === 'mov') {
+      resolved = (isStream && !isDownload) ? 'video/mp4' : 'video/quicktime';
+    } else if (ext && EXTENSION_MIME_MAP[ext]) {
+      resolved = EXTENSION_MIME_MAP[ext];
+    } else {
+      resolved = String(docMime || upstreamMime || 'application/octet-stream').trim() || 'application/octet-stream';
+    }
+  }
+
+  let safe = neutralize(resolved);
+  // Chrome/Edge/Firefox often reject video/quicktime MIME even for playable H.264 .mov streams
+  if (isStream && !isDownload && /^video\/quicktime$/i.test(safe)) {
+    safe = 'video/mp4';
+  }
+  return safe;
 }
 
 function buildContentDisposition(isDownload, filename) {
@@ -439,22 +501,31 @@ app.get('/', async (c) => {
   return c.json({ documents: toCamelCase(safeDocs) });
 });
 
-// GET /api/documents/:id -> Fetch metadata or stream/download authenticated file content
+// GET /api/documents/:id -> Fetch metadata, thumbnail, or stream/download authenticated file content
 app.get('/:id', async (c) => {
   const docId = c.req.param('id');
   if (!/^[a-zA-Z0-9_-]{4,50}$/.test(docId)) {
     return c.json({ error: 'معرف المستند غير صالح' }, 400);
   }
+  const isDownload = c.req.query('download') === '1' || c.req.query('export') === 'download';
+  const isStream = c.req.query('stream') === '1';
+  const isThumbnail = c.req.query('thumbnail') === '1';
+
   const isDemo = c.get('isDemo');
   if (isDemo) {
     const { getDemoPayload } = await import('../demo/demo.service.js');
     const demoData = getDemoPayload();
     const d = (demoData.documents || []).find(x => x.id === docId) || (demoData.documents || []).find(x => x.originalName === docId);
     if (!d) return c.json({ error: 'المستند غير موجود' }, 404);
-    const isDownload = c.req.query('download') === '1' || c.req.query('export') === 'download';
-    const isStream = c.req.query('stream') === '1';
+    const filename = d.originalName || `document_${docId}.pdf`;
+    if (isThumbnail) {
+      const ext = filename.toLowerCase().split('.').pop();
+      if (WEB_IMAGE_EXTENSIONS.has(ext) || ext === 'svg') {
+        return c.redirect(`/assets/${encodeURIComponent(filename)}`, 302);
+      }
+      return c.json({ error: 'لا تتوفر صورة مصغرة لهذا الملف في بيئة العرض' }, 404);
+    }
     if (isDownload || isStream) {
-      const filename = d.originalName || `document_${docId}.pdf`;
       return c.redirect(`/assets/${encodeURIComponent(filename)}`, 302);
     }
     return c.json({ ok: true, document: d });
@@ -475,14 +546,82 @@ app.get('/:id', async (c) => {
     return c.json({ error: 'غير مصرح لك بعرض هذا المستند' }, 403);
   }
 
-  const isDownload = c.req.query('download') === '1' || c.req.query('export') === 'download';
-  const isStream = c.req.query('stream') === '1';
+  const isHead = c.req.method === 'HEAD';
+
+  if (isThumbnail) {
+    const rawSize = Number(c.req.query('size'));
+    const thumbSize = Number.isFinite(rawSize) ? Math.max(200, Math.min(2048, Math.round(rawSize))) : 1600;
+    const driveFileId = extractDriveFileId(doc);
+
+    if (driveFileId) {
+      try {
+        const thumbRes = await fetchDriveThumbnail(c.env, driveFileId, thumbSize);
+        if (thumbRes && thumbRes.ok) {
+          const headers = new Headers();
+          headers.set('Content-Type', thumbRes.headers.get('content-type') || 'image/jpeg');
+          headers.set('X-Content-Type-Options', 'nosniff');
+          headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+          headers.set('Cache-Control', 'private, max-age=600');
+          headers.set('Vary', 'Origin, Cookie');
+          const thumbLen = thumbRes.headers.get('content-length');
+          if (thumbLen) headers.set('Content-Length', thumbLen);
+          if (isHead) {
+            try { await thumbRes.body?.cancel?.(); } catch (_) {}
+            return new Response(null, { status: 200, headers });
+          }
+          return new Response(thumbRes.body, { status: 200, headers });
+        }
+      } catch (thumbErr) {
+        console.warn('[Documents] Drive thumbnail error:', thumbErr.message);
+      }
+
+      // Fallback for newly uploaded standard web images (< 8MB) before Drive finishes generating thumbnailLink
+      const ext = String(doc.original_name || '').trim().toLowerCase().split('.').pop();
+      const docSize = Number(doc.size) || 0;
+      if (WEB_IMAGE_EXTENSIONS.has(ext) && docSize < 8 * 1024 * 1024) {
+        try {
+          const fallbackRange = isHead ? 'bytes=0-0' : null;
+          const upstream = await streamDriveFile(c.env, driveFileId, fallbackRange);
+          if (upstream && (upstream.ok || upstream.status === 206)) {
+            const safeMime = inferSafeMimeType(
+              doc.original_name,
+              doc.mime_type,
+              upstream.headers.get('content-type') || '',
+              { isStream: true, isDownload: false }
+            );
+            const headers = new Headers();
+            headers.set('Content-Type', safeMime);
+            headers.set('X-Content-Type-Options', 'nosniff');
+            headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+            headers.set('Cache-Control', 'private, max-age=300');
+            headers.set('Vary', 'Origin, Cookie');
+            if (isHead) {
+              const cr = upstream.headers.get('content-range');
+              const totalMatch = cr && cr.match(/\/(\d+)$/);
+              const resolvedLen = totalMatch ? totalMatch[1] : (upstream.headers.get('content-length') || (docSize > 0 ? String(docSize) : null));
+              if (resolvedLen) headers.set('Content-Length', resolvedLen);
+              try { await upstream.body?.cancel?.(); } catch (_) {}
+              return new Response(null, { status: 200, headers });
+            }
+            const len = upstream.headers.get('content-length');
+            if (len) headers.set('Content-Length', len);
+            return new Response(upstream.body, { status: 200, headers });
+          }
+        } catch (fallbackErr) {
+          console.warn('[Documents] Thumbnail stream fallback error:', fallbackErr.message);
+        }
+      }
+    }
+    return c.json({ error: 'لا تتوفر صورة مصغرة لهذا الملف' }, 404);
+  }
 
   if (isDownload || isStream) {
     const driveFileId = extractDriveFileId(doc);
     if (driveFileId) {
       try {
-        const upstream = await streamDriveFile(c.env, driveFileId, c.req.header('Range') || null);
+        const clientRange = c.req.header('Range') || null;
+        const upstreamRange = isHead ? (clientRange || 'bytes=0-0') : clientRange;
+        const upstream = await streamDriveFile(c.env, driveFileId, upstreamRange);
         if (!upstream || (!upstream.ok && upstream.status !== 206)) {
           if (upstream?.status === 404) {
             return c.json({ error: 'الملف غير موجود في التخزين السحابي' }, 404);
@@ -490,10 +629,12 @@ app.get('/:id', async (c) => {
           return c.json({ error: 'تعذر جلب الملف من التخزين السحابي' }, 502);
         }
 
-        const rawMime = String(doc.mime_type || upstream.headers.get('content-type') || 'application/octet-stream');
-        const safeMime = /(html|javascript|ecmascript|vbscript|svg\+xml)/i.test(rawMime)
-          ? 'application/octet-stream'
-          : rawMime;
+        const safeMime = inferSafeMimeType(
+          doc.original_name,
+          doc.mime_type || '',
+          upstream.headers.get('content-type') || '',
+          { isStream, isDownload }
+        );
 
         const headers = new Headers();
         headers.set('Content-Type', safeMime);
@@ -502,6 +643,23 @@ app.get('/:id', async (c) => {
         headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
         headers.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
         headers.set('Cache-Control', 'private, max-age=300');
+        headers.set('Vary', 'Origin, Cookie');
+
+        if (isHead) {
+          const contentRange = upstream.headers.get('content-range');
+          if (!clientRange && upstream.status === 206 && contentRange) {
+            const totalMatch = contentRange.match(/\/(\d+)$/);
+            const totalLen = totalMatch ? totalMatch[1] : (doc.size ? String(doc.size) : null);
+            if (totalLen) headers.set('Content-Length', totalLen);
+            try { await upstream.body?.cancel?.(); } catch (_) {}
+            return new Response(null, { status: 200, headers });
+          }
+          const contentLength = upstream.headers.get('content-length') || (doc.size ? String(doc.size) : null);
+          if (contentLength) headers.set('Content-Length', contentLength);
+          if (contentRange && upstream.status === 206) headers.set('Content-Range', contentRange);
+          try { await upstream.body?.cancel?.(); } catch (_) {}
+          return new Response(null, { status: upstream.status, headers });
+        }
 
         const contentLength = upstream.headers.get('content-length');
         if (contentLength) headers.set('Content-Length', contentLength);
