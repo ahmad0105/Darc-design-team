@@ -6,6 +6,7 @@ import { createNotification, createBatchNotifications } from '../notifications/n
 import { invalidateBootstrapCache, getCachedRoles } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
 import { runInBackground } from '../../core/security.js';
+import { autoTranslateTaskFields } from '../../core/translate.service.js';
 import { trashGoogleDriveFile, extractDriveFileId } from '../../core/gdrive.js';
 import {
   applyDemoTasksReorder,
@@ -489,6 +490,13 @@ app.post('/', async (c) => {
   if (error) throw error;
 
   invalidateBootstrapCache();
+
+  runInBackground(c, autoTranslateTaskFields(c.env, supabase, task.id, {
+    titleAr: task.title_ar,
+    titleEn: task.title_en,
+    descriptionAr: task.description_ar,
+    descriptionEn: task.description_en
+  }));
 
   // Notify assignee on task creation if assigned to a team member
   if (task.assignee_id && task.assignee_id !== userId) {
@@ -1059,6 +1067,13 @@ app.patch('/:id', async (c) => {
 
   invalidateBootstrapCache();
 
+  runInBackground(c, autoTranslateTaskFields(c.env, supabase, task.id, {
+    titleAr: task.title_ar,
+    titleEn: task.title_en,
+    descriptionAr: task.description_ar,
+    descriptionEn: task.description_en
+  }));
+
   if (updates.status === 'done' || updates.status === 'canceled') {
     runInBackground(c, cleanupPendingRemindersForTasks(supabase, [taskId]));
   }
@@ -1085,6 +1100,13 @@ app.patch('/:id', async (c) => {
     entity_id: taskId,
     details: safeAuditDetails
   }])));
+
+  runInBackground(c, autoTranslateTaskFields(c.env, supabase, taskId, {
+    titleAr: updatedTask.title_ar,
+    titleEn: updatedTask.title_en,
+    descriptionAr: updatedTask.description_ar,
+    descriptionEn: updatedTask.description_en
+  }));
 
   const formattedUpdated = formatTaskForResponse(updatedTask);
   c.set('mutationDelta', {

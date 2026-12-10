@@ -1055,7 +1055,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
   const initialRemindersHtml = buildRemindersListHtml(taskReminders, canEditTask);
   const docsCount = task ? (state.data?.documents || []).filter(d => (d.taskId === task.id || d.task_id === task.id) && !d.deletedAt && !d.deleted_at).length : 0;
   const commentsCount = task ? (state.data?.comments || []).filter(c => (c.taskId === task.id || c.task_id === task.id) && !c.deletedAt && !c.deleted_at).length : 0;
-  const extraCount = (task?.reviewerId ? 1 : 0) + (task?.approverId ? 1 : 0) + taskReminders.length + (task?.descriptionAr ? 1 : 0);
+  const extraCount = (task?.reviewerId ? 1 : 0) + (task?.approverId ? 1 : 0) + taskReminders.length;
   const suggestedApproverId = task?.approverId || activeProject?.managerId || '';
 
   const libraryTriggerLabel = template
@@ -1115,9 +1115,11 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
           <input name="titleAr" id="task-title-ar" value="${esc(task?.titleAr || template?.nameAr || '')}" placeholder="${choose('اسم المخرج أو المهمة بالعربية', 'Deliverable or task name')}" required ${readOnlyAttr} />
         </div>
 
+        <input type="hidden" name="titleEn" id="task-title-en" value="${esc(task?.titleEn || template?.nameEn || '')}" />
+
         <div class="field full">
-          <label>${t('nameEn')}</label>
-          <input name="titleEn" id="task-title-en" dir="ltr" value="${esc(task?.titleEn || template?.nameEn || '')}" placeholder="Task / Deliverable Name (EN)" ${readOnlyAttr} />
+          <label>${t('description')}</label>
+          <textarea name="descriptionAr" rows="2" placeholder="${choose('ما المطلوب؟ وما معيار الإغلاق؟', 'What is required and what defines completion?')}" ${readOnlyAttr}>${esc(task?.descriptionAr || '')}</textarea>
         </div>
       </div>
     </section>
@@ -1238,10 +1240,6 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
           <div class="field">
             <label>${t('priority')}</label>
             <select name="priority" id="task-priority-select" ${readOnlyAttr}>${['low', 'medium', 'high', 'urgent'].map((key) => `<option value="${key}" ${activePriority === key ? 'selected' : ''}>${priorityText(key)}</option>`).join('')}</select>
-          </div>
-          <div class="field full">
-            <label>${t('description')}</label>
-            <textarea name="descriptionAr" rows="3" placeholder="${choose('ما المطلوب؟ وما معيار الإغلاق؟', 'What is required and what defines completion?')}" ${readOnlyAttr}>${esc(task?.descriptionAr || '')}</textarea>
           </div>
         </div>
 

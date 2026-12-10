@@ -1,6 +1,6 @@
 
 import { state } from './state.js';
-import { api, API_BASE, invalidateBootstrapEtag } from './api.js';
+import { api, API_BASE, invalidateBootstrapEtag, markPendingLogout, clearPendingLogout } from './api.js';
 import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
 import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
@@ -1072,7 +1072,13 @@ export async function handleClick(event) {
     if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
       window.disconnectSupabaseRealtime('logout');
     }
-    await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    let logoutSynced = false;
+    try {
+      await api('/api/auth/logout', { method: 'POST' });
+      logoutSynced = true;
+    } catch (_) {}
+    if (logoutSynced) clearPendingLogout();
+    else markPendingLogout('logout');
     setSessionIndicator(false);
     docBlobManager.clear();
     if (typeof localStorage !== 'undefined') {
@@ -1104,7 +1110,13 @@ export async function handleClick(event) {
     if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
       window.disconnectSupabaseRealtime('logout_all');
     }
-    await api('/api/auth/logout-all', { method: 'POST' }).catch(() => {});
+    let logoutAllSynced = false;
+    try {
+      await api('/api/auth/logout-all', { method: 'POST' });
+      logoutAllSynced = true;
+    } catch (_) {}
+    if (logoutAllSynced) clearPendingLogout();
+    else markPendingLogout('logout-all');
     setSessionIndicator(false);
     docBlobManager.clear();
     if (typeof localStorage !== 'undefined') {

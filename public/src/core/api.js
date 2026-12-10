@@ -11,6 +11,47 @@ export const API_BASE = (typeof window !== 'undefined' && (window.location.hostn
 
 let _lastBootstrapEtag = (typeof sessionStorage !== 'undefined') ? sessionStorage.getItem('darc_bootstrap_etag') : null;
 
+export const PENDING_LOGOUT_KEY = 'darc_pending_logout';
+
+export function markPendingLogout(mode = 'logout') {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PENDING_LOGOUT_KEY, mode === 'logout-all' ? 'logout-all' : 'logout');
+    }
+  } catch (e) {}
+}
+
+export function clearPendingLogout() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(PENDING_LOGOUT_KEY);
+    }
+  } catch (e) {}
+}
+
+export async function flushPendingLogout() {
+  if (typeof localStorage === 'undefined') return false;
+  let mode = null;
+  try {
+    mode = localStorage.getItem(PENDING_LOGOUT_KEY);
+  } catch (e) {}
+  if (!mode) return false;
+  const endpoint = mode === 'logout-all' ? '/api/auth/logout-all' : '/api/auth/logout';
+  try {
+    const res = await fetch(API_BASE + endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include'
+    });
+    if (res.ok || res.status === 401) {
+      clearPendingLogout();
+      setSessionIndicator(false);
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
 export function invalidateBootstrapEtag() {
   _lastBootstrapEtag = null;
   try {
@@ -82,6 +123,11 @@ export async function api(path, options = {}) {
     const simResult = simulateOfflineMutation(path, options.method, parsedBody, state);
     showToast(choose('أنت في وضع عدم الاتصال: تم حفظ العملية محلياً وستُرفع تلقائياً عند عودة الاتصال', 'Offline mode: action saved locally and will auto-sync on reconnect'), false);
     return { ok: true, queued: true, offline: true, id: item?.id, ...simResult };
+  }
+
+  // If a prior offline logout hasn't been synced to the server yet, flush it before protected requests
+  if (!isAuth && typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY)) {
+    await flushPendingLogout();
   }
 
   const hasSession = hasSessionIndicator();
@@ -208,6 +254,10 @@ export async function api(path, options = {}) {
     err.retryAfter = payload.retryAfter || (response.headers.get('Retry-After') ? parseInt(response.headers.get('Retry-After'), 10) : null);
     err.rawResponse = text;
     throw err;
+  }
+
+  if (path === '/api/auth/login') {
+    clearPendingLogout();
   }
 
   const etag = response.headers.get('ETag');

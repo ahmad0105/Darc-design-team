@@ -83,8 +83,8 @@ app.use('*', cors({
   },
   credentials: true,
   allowMethods: ['GET', 'HEAD', 'PUT', 'POST', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowHeaders: ['Content-Type', 'Authorization', 'Cookie', 'Cache-Control', 'Pragma', 'If-None-Match', 'X-Silent', 'x-session-url', 'x-upload-token', 'content-range', 'x-doc-meta', 'X-File-Name', 'X-Request-Id', 'X-Offline-Replay', 'X-Offline-Id', 'X-Idempotency-Key', 'X-Mutation-ID', 'x-mutation-id', 'Range', 'x-darc-trace-id', 'X-Darc-Trace-Id'],
-  exposeHeaders: ['Set-Cookie', 'ETag', 'X-Request-Id', 'Range', 'Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Disposition', 'Content-Type', 'x-darc-trace-id', 'X-Darc-Trace-Id'],
+  allowHeaders: ['Content-Type', 'Cache-Control', 'Pragma', 'If-None-Match', 'X-Silent', 'x-session-url', 'x-upload-token', 'content-range', 'x-doc-meta', 'X-File-Name', 'X-Request-Id', 'X-Offline-Replay', 'X-Offline-Id', 'X-Idempotency-Key', 'X-Mutation-ID', 'x-mutation-id', 'Range', 'x-darc-trace-id', 'X-Darc-Trace-Id'],
+  exposeHeaders: ['ETag', 'X-Request-Id', 'Range', 'Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Disposition', 'Content-Type', 'x-darc-trace-id', 'X-Darc-Trace-Id'],
   maxAge: 86400
 }));
 

@@ -45,13 +45,23 @@ export function setSessionCookie(c, token, maxAgeSeconds = DEFAULT_SESSION_MAX_A
     }
   } catch (e) {}
 
-  // 1. Primary HttpOnly JWT session cookie
+  // Clean up any legacy domain-scoped darc_session cookie so browsers never send duplicate cookies
+  if (cookieDomain) {
+    deleteCookie(c, SESSION_COOKIE_NAME, {
+      path: '/',
+      httpOnly: true,
+      secure: secure,
+      sameSite: 'Strict',
+      domain: cookieDomain
+    });
+  }
+
+  // 1. Primary HttpOnly JWT session cookie (Host-Only on API origin so it is never sent to unrelated subdomains)
   setCookie(c, SESSION_COOKIE_NAME, token, {
     path: '/',
     httpOnly: true,
     secure: secure,
     sameSite: 'Strict',
-    domain: cookieDomain,
     maxAge: maxAgeSeconds
   });
 

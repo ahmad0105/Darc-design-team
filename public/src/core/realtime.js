@@ -4,7 +4,7 @@
 import { state } from './state.js';
 import { loadData, renderView, renderApp } from './router.js';
 import { syncPendingMutations } from './offline.js';
-import { invalidateBootstrapEtag } from './api.js';
+import { invalidateBootstrapEtag, flushPendingLogout, PENDING_LOGOUT_KEY } from './api.js';
 import { choose, esc, isNotificationRead, hasSessionIndicator, getTaskSortOrder, matchesTaskFilters } from './utils.js';
 import { showToast, closeModal } from '../shared/ui.js';
 import { showNotifications } from '../features/notifications/notifications.js';
@@ -1360,6 +1360,12 @@ export function initRealtimeConnection() {
     const apiFn = window.api;
     const chooseFn = typeof window.choose === 'function' ? window.choose : ((ar) => ar);
     const showToastFn = typeof window.showToast === 'function' ? window.showToast : console.log;
+
+    // If user logged out while offline, revoke server HttpOnly session before any sync
+    if (typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY)) {
+      await flushPendingLogout();
+      return;
+    }
     
     // Wake up and reconnect on network restoration
     wakeUpFromHibernation('online');

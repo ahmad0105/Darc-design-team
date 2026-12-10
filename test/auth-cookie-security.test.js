@@ -36,16 +36,18 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     );
 
     const setCookies = getSetCookies(res.headers);
-    const sessionCookie = setCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
-    const indicatorCookie = setCookies.find((c) => c.startsWith(`${CLIENT_INDICATOR_COOKIE}=`));
+    const sessionCookie = setCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=jwt.header.payload`));
+    const legacyPurgeCookie = setCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=;`) && c.includes('Domain=.darc-design.bond'));
+    const indicatorCookie = setCookies.find((c) => c.startsWith(`${CLIENT_INDICATOR_COOKIE}=1`));
 
+    assert.ok(legacyPurgeCookie, 'Legacy domain-scoped darc_session must be purged on login/refresh');
     assert.ok(sessionCookie, 'Primary darc_session Set-Cookie header must be present');
     assert.ok(sessionCookie.includes('darc_session=jwt.header.payload'), 'Session cookie must contain the JWT');
     assert.ok(sessionCookie.includes('HttpOnly'), 'Session cookie must have HttpOnly flag');
     assert.ok(sessionCookie.includes('Secure'), 'Session cookie must have Secure flag');
     assert.ok(sessionCookie.includes('SameSite=Strict'), 'Session cookie must enforce SameSite=Strict');
     assert.ok(sessionCookie.includes('Path=/'), 'Session cookie must scope to Path=/');
-    assert.ok(sessionCookie.includes('Domain=.darc-design.bond'), 'Session cookie must bind to .darc-design.bond');
+    assert.ok(!sessionCookie.includes('Domain='), 'Session cookie must be Host-Only (no Domain attribute)');
     assert.ok(sessionCookie.includes('Max-Age=604800'), 'Session cookie must set Max-Age');
 
     assert.ok(indicatorCookie, 'Client presence indicator cookie must be present');
@@ -53,6 +55,7 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     assert.ok(!indicatorCookie.includes('HttpOnly'), 'Indicator cookie must be readable by frontend session checks');
     assert.ok(indicatorCookie.includes('Secure'), 'Indicator cookie must have Secure flag');
     assert.ok(indicatorCookie.includes('SameSite=Strict'), 'Indicator cookie must enforce SameSite=Strict');
+    assert.ok(indicatorCookie.includes('Domain=.darc-design.bond'), 'Indicator cookie must bind to .darc-design.bond for panel access');
   });
 
   await t.test('2. isSecureRequest is fail-secure (Secure=true everywhere except plain HTTP localhost dev)', () => {
@@ -160,7 +163,7 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     assert.ok(loginJson.user, 'Login JSON response must include safe user profile');
 
     const setCookies = getSetCookies(loginRes.headers);
-    const sessionHeader = setCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    const sessionHeader = setCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`) && !c.startsWith(`${SESSION_COOKIE_NAME}=;`));
     assert.ok(sessionHeader, 'Login must emit darc_session Set-Cookie');
     assert.ok(sessionHeader.includes('HttpOnly'), 'Login darc_session must be HttpOnly');
     assert.ok(sessionHeader.includes('Secure'), 'Login darc_session must be Secure');
@@ -293,5 +296,21 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     const indexCode = fs.readFileSync(path.resolve('darc-cloud-backend/src/index.js'), 'utf8');
     assert.ok(!indexCode.includes('return c.json({ token,'), 'index.js demo login must never return JWT in JSON');
     assert.ok(!indexCode.includes('return c.json({\n    token,'), 'index.js login must never return JWT in JSON');
+  });
+
+  await t.test('9. Hardening Audit: CORS removes legacy auth headers and offline logout replay is wired', () => {
+    const indexCode = fs.readFileSync(path.resolve('darc-cloud-backend/src/index.js'), 'utf8');
+    const corsMatch = indexCode.match(/app\.use\('\*',\s*cors\(\{[\s\S]*?\}\)\);/);
+    assert.ok(corsMatch, 'CORS middleware block must exist in index.js');
+    assert.ok(!corsMatch[0].includes("'Authorization'"), 'CORS allowHeaders must not advertise Authorization');
+    assert.ok(!corsMatch[0].includes("'Cookie'"), 'CORS allowHeaders must not advertise Cookie');
+    assert.ok(!corsMatch[0].includes("'Set-Cookie'"), 'CORS exposeHeaders must not advertise Set-Cookie');
+
+    const apiCode = fs.readFileSync(path.resolve('public/src/core/api.js'), 'utf8');
+    const eventsCode = fs.readFileSync(path.resolve('public/src/core/events.js'), 'utf8');
+    const realtimeCode = fs.readFileSync(path.resolve('public/src/core/realtime.js'), 'utf8');
+    assert.ok(apiCode.includes('flushPendingLogout'), 'api.js must export and run flushPendingLogout');
+    assert.ok(eventsCode.includes('markPendingLogout'), 'events.js must record pending logout when offline');
+    assert.ok(realtimeCode.includes('flushPendingLogout'), 'realtime.js online handler must flush pending logout before syncing');
   });
 });
