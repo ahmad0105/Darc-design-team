@@ -1,6 +1,6 @@
 
 import { state } from './state.js';
-import { api, API_BASE, invalidateBootstrapEtag, markPendingLogout, clearPendingLogout } from './api.js';
+import { api, API_BASE, invalidateBootstrapEtag, markPendingLogout, clearPendingLogout, PENDING_LOGOUT_KEY } from './api.js';
 import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
 import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
@@ -2801,12 +2801,13 @@ export function handleInput(event) {
     }
     return;
   }
-  if ((targetEl.id === 'task-title-ar' || targetEl.id === 'task-title-en') && dirtyTaskForm) {
+  if (targetEl.id === 'task-title-ar' && dirtyTaskForm) {
+    const titleEnInput = dirtyTaskForm.querySelector('#task-title-en');
+    if (titleEnInput) titleEnInput.value = '';
     const headerTitle = document.getElementById('task-header-title');
     if (headerTitle) {
-      const arVal = dirtyTaskForm.querySelector('#task-title-ar')?.value?.trim() || '';
-      const enVal = dirtyTaskForm.querySelector('#task-title-en')?.value?.trim() || '';
-      headerTitle.textContent = choose(arVal || enVal, enVal || arVal) || choose('مهمة هندسية جديدة', 'New Engineering Task');
+      const arVal = targetEl.value?.trim() || '';
+      headerTitle.textContent = arVal || choose('مهمة هندسية جديدة', 'New Engineering Task');
     }
   }
   if (event.target.name === 'content' && event.target.closest('#task-comment-form')) {
@@ -4489,10 +4490,11 @@ export async function init() {
 
   const rawHash = typeof window !== 'undefined' ? window.location.hash.replace(/^#/, '') : '';
   const authRoute = resolveAuthHashRoute(rawHash);
+  const hasActiveSession = hasSessionIndicator() && !(typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY));
   if (authRoute?.mode === 'activate') return renderActivation(authRoute.token);
   if (authRoute?.mode === 'reset') return renderResetPassword(authRoute.token);
-  if (authRoute?.mode === 'forgot') return renderLogin('', 'forgot');
-  if (authRoute?.mode === 'login') return renderLogin();
+  if (authRoute?.mode === 'forgot' && !hasActiveSession) return renderLogin('', 'forgot');
+  if (authRoute?.mode === 'login' && !hasActiveSession) return renderLogin();
 
   // Zero-Trust Session Verification: If session cookie indicator is absent (cookies deleted or expired),
   // immediately purge stale offline tokens, state, or ghost caches and render login.
@@ -4749,15 +4751,20 @@ if (typeof window !== 'undefined' && !window._hashChangeListenerSet) {
     const rawHash = window.location.hash.replace(/^#/, '');
     if (!rawHash) return;
     const authRoute = resolveAuthHashRoute(rawHash);
-    if (authRoute?.mode === 'login') {
-      if (state.data?.user) {
-        state.data.user = null;
+    const hasActiveSession = hasSessionIndicator() && !(typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY));
+    if (authRoute?.mode === 'login' || authRoute?.mode === 'forgot') {
+      if (hasActiveSession) {
+        if (state.data?.user) {
+          const targetView = (state.view && state.view !== 'login' && canAccessView(state.view))
+            ? state.view
+            : getFirstAllowedView();
+          switchView(targetView);
+        } else {
+          init();
+        }
+        return;
       }
-      renderLogin();
-      return;
-    }
-    if (authRoute?.mode === 'forgot') {
-      renderLogin('', 'forgot');
+      renderLogin('', authRoute.mode === 'forgot' ? 'forgot' : 'login');
       return;
     }
     if (authRoute?.mode === 'activate') {

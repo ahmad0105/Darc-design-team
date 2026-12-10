@@ -1,4 +1,5 @@
 import { invalidateBootstrapCache } from './cache.js';
+import { sanitizeString } from './validator.js';
 
 const ARABIC_CHAR_REGEX = /[\u0600-\u06FF]/;
 
@@ -27,9 +28,10 @@ export async function translateArToEn(env, text) {
       temperature: 0.1
     });
 
-    const translated = String(result?.response || result?.result?.response || '').trim();
-    if (translated && !ARABIC_CHAR_REGEX.test(translated)) {
-      return translated.replace(/^["']|["']$/g, '').trim();
+    const rawTranslated = String(result?.response || result?.result?.response || '').trim();
+    const cleaned = sanitizeString(rawTranslated.replace(/^["']|["']$/g, '').trim());
+    if (cleaned && !ARABIC_CHAR_REGEX.test(cleaned)) {
+      return cleaned;
     }
   } catch (err) {
     console.warn('[Translate] Primary Workers AI model failed, trying fallback:', err?.message || err);
@@ -41,8 +43,9 @@ export async function translateArToEn(env, text) {
       source_lang: 'ar',
       target_lang: 'en'
     });
-    const translated = String(fallback?.translated_text || fallback?.result?.translated_text || '').trim();
-    if (translated) return translated;
+    const rawFallback = String(fallback?.translated_text || fallback?.result?.translated_text || '').trim();
+    const cleanedFallback = sanitizeString(rawFallback);
+    if (cleanedFallback) return cleanedFallback;
   } catch (err) {
     console.warn('[Translate] Fallback Workers AI model failed:', err?.message || err);
   }
@@ -61,8 +64,16 @@ export async function autoTranslateTaskFields(env, supabase, taskId, fields = {}
   const descAr = String(fields.descriptionAr || '').trim();
   const descEn = String(fields.descriptionEn || '').trim();
 
-  const needsTitle = Boolean(titleAr && ARABIC_CHAR_REGEX.test(titleAr) && (!titleEn || titleEn === titleAr || ARABIC_CHAR_REGEX.test(titleEn)));
-  const needsDesc = Boolean(descAr && ARABIC_CHAR_REGEX.test(descAr) && (!descEn || descEn === descAr || ARABIC_CHAR_REGEX.test(descEn)));
+  const needsTitle = Boolean(
+    titleAr &&
+    ARABIC_CHAR_REGEX.test(titleAr) &&
+    (fields.forceTitle || !titleEn || titleEn === titleAr || ARABIC_CHAR_REGEX.test(titleEn))
+  );
+  const needsDesc = Boolean(
+    descAr &&
+    ARABIC_CHAR_REGEX.test(descAr) &&
+    (fields.forceDescription || !descEn || descEn === descAr || ARABIC_CHAR_REGEX.test(descEn))
+  );
 
   if (!needsTitle && !needsDesc) return;
 

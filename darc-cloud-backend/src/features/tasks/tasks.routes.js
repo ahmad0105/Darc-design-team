@@ -1101,11 +1101,18 @@ app.patch('/:id', async (c) => {
     details: safeAuditDetails
   }])));
 
+  const titleChanged = updates.title_ar !== undefined && updates.title_ar !== task.title_ar;
+  const titleEnExplicitlyChanged = updates.title_en !== undefined && updates.title_en !== task.title_en;
+  const descChanged = updates.description_ar !== undefined && updates.description_ar !== task.description_ar;
+  const descEnExplicitlyChanged = updates.description_en !== undefined && updates.description_en !== task.description_en;
+
   runInBackground(c, autoTranslateTaskFields(c.env, supabase, taskId, {
     titleAr: updatedTask.title_ar,
     titleEn: updatedTask.title_en,
     descriptionAr: updatedTask.description_ar,
-    descriptionEn: updatedTask.description_en
+    descriptionEn: updatedTask.description_en,
+    forceTitle: titleChanged && !titleEnExplicitlyChanged,
+    forceDescription: descChanged && !descEnExplicitlyChanged
   }));
 
   const formattedUpdated = formatTaskForResponse(updatedTask);
