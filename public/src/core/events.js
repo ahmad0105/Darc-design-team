@@ -5,7 +5,7 @@ import { switchView, refreshView, renderView, renderApp, canAccessView, getFirst
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
 import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
-import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows } from '../features/tasks/tasks.js';
+import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows, buildAssigneeChipsHtml, renderCollaboratorDropdownHtml, renderLibraryDropdownHtml } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
 import { exportPortfolioXLS, exportProjectXLS, exportProjectPDF, exportPortfolioPDF, openProjectModal, openCloneModal } from '../features/projects/projects.js';
 import { renderActivation, renderLogin, renderResetPassword, openForcePasswordModal } from '../features/auth/auth.js';
@@ -321,6 +321,7 @@ export async function handleSubmit(event) {
         }
       }
       state._activeDeepLinkTaskId = null;
+      delete form.dataset.dirty;
       closeModal();
       if (result.task) {
         if (typeof window.recordRecentLocalMutation === 'function') {
@@ -355,6 +356,7 @@ export async function handleSubmit(event) {
         listEl.innerHTML = renderTaskComments(task);
         listEl.scrollTop = listEl.scrollHeight;
       }
+      updateTaskSideCounts(taskId);
       return;
     }
     
@@ -546,6 +548,248 @@ export async function handleSubmit(event) {
 
 
 
+const TASK_HELPER_INPUT_IDS = new Set([
+  'task-library-search',
+  'assignee-combobox-search',
+  'new-reminder-datetime',
+  'new-reminder-note'
+]);
+
+function markTaskFormDirty(form = document.getElementById('task-form')) {
+  if (form && form.dataset.readonly !== 'true') {
+    form.dataset.dirty = 'true';
+  }
+}
+
+function confirmCloseDirtyTaskModal() {
+  if (typeof document === 'undefined') return true;
+  const form = document.getElementById('task-form');
+  if (!form || form.dataset.readonly === 'true' || form.dataset.dirty !== 'true') return true;
+  const ok = window.confirm(choose(
+    'لديك تغييرات غير محفوظة في هذه المهمة. هل تريد إغلاق النافذة وتجاهل التعديلات؟',
+    'You have unsaved task changes. Discard changes and close?'
+  ));
+  if (ok) {
+    delete form.dataset.dirty;
+  }
+  return ok;
+}
+
+function updateTaskSideCounts(taskId) {
+  if (typeof document === 'undefined' || !taskId) return;
+  const docsCount = (state.data?.documents || []).filter(d => (d.taskId === taskId || d.task_id === taskId) && !d.deletedAt && !d.deleted_at).length;
+  const commentsCount = (state.data?.comments || []).filter(c => (c.taskId === taskId || c.task_id === taskId) && !c.deletedAt && !c.deleted_at).length;
+  const filesTabCount = document.getElementById('task-tab-files-count');
+  const commentsTabCount = document.getElementById('task-tab-comments-count');
+  const filesSideCount = document.querySelector('.task-documents-section .task-side-count');
+  const commentsSideCount = document.querySelector('.task-comments-section .task-side-count');
+  if (filesTabCount) filesTabCount.textContent = `(${docsCount})`;
+  if (filesSideCount) filesSideCount.textContent = `(${docsCount})`;
+  if (commentsTabCount) commentsTabCount.textContent = `(${commentsCount})`;
+  if (commentsSideCount) commentsSideCount.textContent = `(${commentsCount})`;
+}
+
+function syncTaskProgressUI(form, statusValue) {
+  const badge = document.querySelector('#task-auto-progress-badge');
+  const fill = document.getElementById('task-header-progress-fill');
+  const pMap = { not_started: 0, in_progress: 50, review: 80, approval: 80, done: 100 };
+  let pct = pMap[statusValue];
+  if (pct === undefined) {
+    const taskId = form?.dataset?.taskId;
+    const currentTask = taskId ? (state.data?.tasks || []).find(t => t.id === taskId) : null;
+    pct = Number(badge?.dataset?.initialProgress ?? form?.dataset?.initialProgress ?? currentTask?.progress ?? 0);
+  }
+  pct = Math.max(0, Math.min(100, Number(pct) || 0));
+  if (badge) badge.textContent = `(${pct}%)`;
+  if (fill) fill.style.width = `${pct}%`;
+}
+
+function syncTaskStatusUI(form, statusKey) {
+  const selectEl = form?.querySelector('#task-status-select');
+  if (selectEl && statusKey !== undefined) {
+    selectEl.value = statusKey;
+  }
+  document.querySelectorAll('.task-seg-pill[data-action="task-set-status"]').forEach((pill) => {
+    pill.classList.toggle('is-active', pill.dataset.status === statusKey);
+  });
+  syncTaskProgressUI(form, statusKey);
+}
+
+function syncTaskPriorityUI(form, priorityKey) {
+  const selectEl = form?.querySelector('#task-priority-select');
+  if (selectEl && priorityKey !== undefined) {
+    selectEl.value = priorityKey;
+  }
+  document.querySelectorAll('.task-seg-pill[data-action="task-set-priority"]').forEach((pill) => {
+    pill.classList.toggle('is-active', pill.dataset.priority === priorityKey);
+  });
+}
+
+function readTaskCollaborators() {
+  const addInput = document.getElementById('task-additional-assignees-input');
+  const extInput = document.getElementById('task-external-assignees-input');
+  let selectedUserIds = [];
+  let selectedExternals = [];
+  try {
+    selectedUserIds = JSON.parse(addInput?.value || '[]');
+  } catch (_) {}
+  try {
+    selectedExternals = JSON.parse(extInput?.value || '[]');
+  } catch (_) {}
+  return {
+    selectedUserIds: Array.isArray(selectedUserIds) ? selectedUserIds : [],
+    selectedExternals: Array.isArray(selectedExternals) ? selectedExternals : []
+  };
+}
+
+function renderTaskCollaboratorDropdown(searchTerm = '') {
+  const form = document.getElementById('task-form');
+  const dropdown = document.getElementById('assignee-combobox-dropdown');
+  if (!dropdown || form?.dataset?.readonly === 'true') return;
+  const { selectedUserIds } = readTaskCollaborators();
+  const primaryId = document.getElementById('task-primary-assignee')?.value || '';
+  const users = state.data?.users || [];
+  dropdown.innerHTML = renderCollaboratorDropdownHtml(users, selectedUserIds, primaryId, searchTerm);
+  dropdown.style.display = 'block';
+}
+
+function writeTaskCollaborators(selectedUserIds, selectedExternals, shouldMarkDirty = true) {
+  const form = document.getElementById('task-form');
+  const canEdit = form?.dataset?.readonly !== 'true';
+  const addInput = document.getElementById('task-additional-assignees-input');
+  const extInput = document.getElementById('task-external-assignees-input');
+  const chipsContainer = document.getElementById('assignees-chips-container');
+  const dropdown = document.getElementById('assignee-combobox-dropdown');
+  const searchInput = document.getElementById('assignee-combobox-search');
+
+  if (addInput) addInput.value = JSON.stringify(selectedUserIds);
+  if (extInput) extInput.value = JSON.stringify(selectedExternals);
+  if (chipsContainer) {
+    if (selectedUserIds.length === 0 && selectedExternals.length === 0) {
+      chipsContainer.style.display = 'none';
+      chipsContainer.innerHTML = '';
+    } else {
+      chipsContainer.style.display = 'flex';
+      chipsContainer.innerHTML = buildAssigneeChipsHtml(selectedUserIds, selectedExternals, canEdit);
+    }
+  }
+  if (dropdown && dropdown.style.display === 'block') {
+    renderTaskCollaboratorDropdown(searchInput?.value || '');
+  }
+  if (shouldMarkDirty) markTaskFormDirty(form);
+}
+
+function syncTaskAssigneeUI(form, userId) {
+  const selectEl = form?.querySelector('#task-primary-assignee') || document.getElementById('task-primary-assignee');
+  if (selectEl && userId !== undefined) {
+    selectEl.value = userId || '';
+  }
+  document.querySelectorAll('.task-avatar-chip[data-action="task-set-assignee"]').forEach((chip) => {
+    chip.classList.toggle('is-active', Boolean(userId) && chip.dataset.userId === userId);
+  });
+  if (userId) {
+    const { selectedUserIds, selectedExternals } = readTaskCollaborators();
+    if (selectedUserIds.includes(userId)) {
+      writeTaskCollaborators(selectedUserIds.filter(id => id !== userId), selectedExternals, false);
+    } else {
+      const dropdown = document.getElementById('assignee-combobox-dropdown');
+      const searchInput = document.getElementById('assignee-combobox-search');
+      if (dropdown && dropdown.style.display === 'block') {
+        renderTaskCollaboratorDropdown(searchInput?.value || '');
+      }
+    }
+  }
+}
+
+function computeLocalDateOffsetIso(offsetKey) {
+  const daysMap = { today: 0, tomorrow: 1, '+3d': 3, '+7d': 7 };
+  const days = Object.prototype.hasOwnProperty.call(daysMap, offsetKey)
+    ? daysMap[offsetKey]
+    : (Number.isFinite(Number(offsetKey)) ? Number(offsetKey) : null);
+  if (days === null) return '';
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function syncTaskQuickDatesActive(currentDateValue) {
+  document.querySelectorAll('#task-quick-dates .task-quick-chip').forEach((chip) => {
+    const chipIso = computeLocalDateOffsetIso(chip.dataset.dateOffset);
+    chip.classList.toggle('is-active', Boolean(currentDateValue) && chipIso === currentDateValue);
+  });
+}
+
+function applyTaskTemplateSelection(form, templateId) {
+  const templates = state.data?.templates || [];
+  const selectEl = form?.querySelector('#task-template-select');
+  const triggerEl = document.getElementById('task-library-trigger');
+  const triggerTextEl = triggerEl?.querySelector('.task-library-trigger-text');
+  const dropdownEl = document.getElementById('task-library-dropdown');
+  const optionsEl = document.getElementById('task-library-options');
+  const searchEl = document.getElementById('task-library-search');
+
+  const template = templates.find(t => t.id === templateId) || null;
+  if (selectEl) selectEl.value = template ? template.id : '';
+  if (triggerTextEl) {
+    triggerTextEl.textContent = template
+      ? `${template.code || 'STD'} — ${choose(template.nameAr, template.nameEn || template.nameAr)}`
+      : choose('مهمة مخصصة (بدون قالب)', 'Custom Task (No Template)');
+  }
+  if (optionsEl) {
+    optionsEl.innerHTML = renderLibraryDropdownHtml(templates, template?.id || '', searchEl?.value || '');
+  }
+  if (dropdownEl) dropdownEl.style.display = 'none';
+  if (triggerEl) triggerEl.setAttribute('aria-expanded', 'false');
+
+  const titleArInput = form?.querySelector('input[name="titleAr"]');
+  const titleEnInput = form?.querySelector('input[name="titleEn"]');
+  const typeArInput = form?.querySelector('#task-type-ar');
+  const typeEnInput = form?.querySelector('#task-type-en');
+  const descInput = form?.querySelector('textarea[name="descriptionAr"]');
+  const headerTitle = document.getElementById('task-header-title');
+
+  if (template) {
+    if (titleArInput && (!titleArInput.value || form.dataset.templateSelected === 'true')) {
+      titleArInput.value = template.nameAr;
+    }
+    if (titleEnInput && (!titleEnInput.value || form.dataset.templateSelected === 'true')) {
+      titleEnInput.value = template.nameEn || '';
+    }
+    if (typeArInput) typeArInput.value = template.typeAr || 'مخطط';
+    if (typeEnInput) typeEnInput.value = template.typeEn || 'Drawing';
+    if (descInput && (!descInput.value || form.dataset.templateSelected === 'true')) {
+      descInput.value = template.descriptionAr || '';
+    }
+    if (form) form.dataset.templateSelected = 'true';
+    if (headerTitle) {
+      headerTitle.textContent = choose(titleArInput?.value || template.nameAr, titleEnInput?.value || template.nameEn || template.nameAr);
+    }
+  } else {
+    if (typeArInput) typeArInput.value = '';
+    if (typeEnInput) typeEnInput.value = '';
+    if (form) delete form.dataset.templateSelected;
+  }
+}
+
+function addExternalCollaboratorFromSearch() {
+  const searchInput = document.getElementById('assignee-combobox-search');
+  const addExternalBtn = document.getElementById('btn-add-external-quick');
+  const dropdown = document.getElementById('assignee-combobox-dropdown');
+  const val = searchInput?.value?.trim() || '';
+  if (!val) return false;
+  const { selectedUserIds, selectedExternals } = readTaskCollaborators();
+  if (!selectedExternals.includes(val)) {
+    writeTaskCollaborators(selectedUserIds, [...selectedExternals, val], true);
+  }
+  if (searchInput) searchInput.value = '';
+  if (addExternalBtn) addExternalBtn.style.display = 'none';
+  if (dropdown) dropdown.style.display = 'none';
+  return true;
+}
+
 function refreshOpenNotificationsModal() {
   if (typeof document !== 'undefined' && document.querySelector('.modal[data-modal="notifications"], .modal-notifications')) {
     showNotifications();
@@ -582,13 +826,27 @@ async function syncNotificationsFromServer() {
 export async function handleClick(event) {
   const dropdown = document.getElementById('mention-dropdown');
   const projectMenu = document.getElementById('project-menu');
-  if (dropdown && !event.target.closest('#mention-dropdown') && !event.target.closest('input[name="content"]')) {
+  if (dropdown && !event.target.closest('#mention-dropdown') && !event.target.closest('[name="content"]')) {
     dropdown.style.display = 'none';
+  }
+  if (event.target.closest('#btn-add-reminder, .btn-delete-reminder')) {
+    markTaskFormDirty();
   }
   if (projectMenu && !event.target.closest('#project-menu') && !event.target.closest('[data-action="toggle-project-menu"]')) {
     projectMenu.style.display = 'none';
   }
+  const libraryDropdown = document.getElementById('task-library-dropdown');
+  const libraryTrigger = document.getElementById('task-library-trigger');
+  if (libraryDropdown && libraryDropdown.style.display !== 'none' && !event.target.closest('#task-library-dropdown') && !event.target.closest('#task-library-trigger')) {
+    libraryDropdown.style.display = 'none';
+    if (libraryTrigger) libraryTrigger.setAttribute('aria-expanded', 'false');
+  }
+  const collabDropdown = document.getElementById('assignee-combobox-dropdown');
+  if (collabDropdown && collabDropdown.style.display !== 'none' && !event.target.closest('#assignee-combobox-dropdown') && !event.target.closest('#assignee-combobox-search') && !event.target.closest('#btn-add-external-quick')) {
+    collabDropdown.style.display = 'none';
+  }
   if (event.target.classList.contains('modal-backdrop')) {
+    if (!confirmCloseDirtyTaskModal()) return;
     state._activeDeepLinkTaskId = null;
     closeModal();
     return;
@@ -856,8 +1114,157 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'close-modal') {
+    if (!confirmCloseDirtyTaskModal()) return;
     state._activeDeepLinkTaskId = null;
     closeModal();
+    return;
+  }
+  if (action === 'task-set-status') {
+    if (target.disabled) return;
+    const form = document.getElementById('task-form');
+    if (!form || form.dataset.readonly === 'true') return;
+    const statusKey = target.dataset.status;
+    if (!statusKey) return;
+    syncTaskStatusUI(form, statusKey);
+    markTaskFormDirty(form);
+    return;
+  }
+  if (action === 'task-set-priority') {
+    if (target.disabled) return;
+    const form = document.getElementById('task-form');
+    if (!form || form.dataset.readonly === 'true') return;
+    const priorityKey = target.dataset.priority;
+    if (!priorityKey) return;
+    syncTaskPriorityUI(form, priorityKey);
+    markTaskFormDirty(form);
+    return;
+  }
+  if (action === 'task-set-assignee') {
+    if (target.disabled) return;
+    const form = document.getElementById('task-form');
+    const selectEl = document.getElementById('task-primary-assignee');
+    if (!form || form.dataset.readonly === 'true' || selectEl?.disabled) return;
+    const uid = target.dataset.userId || '';
+    const nextUid = (selectEl?.value === uid) ? '' : uid;
+    syncTaskAssigneeUI(form, nextUid);
+    markTaskFormDirty(form);
+    return;
+  }
+  if (action === 'task-assign-me') {
+    const form = document.getElementById('task-form');
+    const selectEl = document.getElementById('task-primary-assignee');
+    const myId = state.data?.user?.id;
+    if (!form || form.dataset.readonly === 'true' || selectEl?.disabled || !myId) return;
+    syncTaskAssigneeUI(form, myId);
+    markTaskFormDirty(form);
+    return;
+  }
+  if (action === 'task-quick-date') {
+    const form = document.getElementById('task-form');
+    const dueInput = document.getElementById('task-due-date');
+    const startInput = document.getElementById('task-start-date');
+    if (!form || form.dataset.readonly === 'true' || !dueInput || dueInput.disabled) return;
+    const offsetKey = target.dataset.dateOffset;
+    let isoDate = computeLocalDateOffsetIso(offsetKey);
+    if (!isoDate) return;
+    if (startInput?.value && isoDate < startInput.value) {
+      isoDate = startInput.value;
+    }
+    dueInput.value = isoDate;
+    syncTaskQuickDatesActive(isoDate);
+    markTaskFormDirty(form);
+    return;
+  }
+  if (action === 'toggle-task-library') {
+    if (target.disabled) return;
+    const dropdownEl = document.getElementById('task-library-dropdown');
+    const triggerEl = document.getElementById('task-library-trigger');
+    const optionsEl = document.getElementById('task-library-options');
+    const searchEl = document.getElementById('task-library-search');
+    const selectEl = document.getElementById('task-template-select');
+    if (!dropdownEl || !triggerEl) return;
+    const isOpen = dropdownEl.style.display !== 'none' && dropdownEl.style.display !== '';
+    if (isOpen) {
+      dropdownEl.style.display = 'none';
+      triggerEl.setAttribute('aria-expanded', 'false');
+    } else {
+      if (optionsEl) {
+        optionsEl.innerHTML = renderLibraryDropdownHtml(state.data?.templates || [], selectEl?.value || '', searchEl?.value || '');
+      }
+      dropdownEl.style.display = 'block';
+      triggerEl.setAttribute('aria-expanded', 'true');
+      if (searchEl) {
+        searchEl.focus();
+      }
+    }
+    return;
+  }
+  if (action === 'select-task-template') {
+    const form = document.getElementById('task-form');
+    if (!form || form.dataset.readonly === 'true') return;
+    const templateId = target.dataset.templateId ?? '';
+    applyTaskTemplateSelection(form, templateId);
+    markTaskFormDirty(form);
+    return;
+  }
+  if (action === 'task-pick-collaborator') {
+    const form = document.getElementById('task-form');
+    if (!form || form.dataset.readonly === 'true') return;
+    const uid = target.dataset.uid;
+    if (!uid) return;
+    const { selectedUserIds, selectedExternals } = readTaskCollaborators();
+    const nextIds = selectedUserIds.includes(uid)
+      ? selectedUserIds.filter(id => id !== uid)
+      : [...selectedUserIds, uid];
+    writeTaskCollaborators(nextIds, selectedExternals, true);
+    return;
+  }
+  if (action === 'task-add-external') {
+    const form = document.getElementById('task-form');
+    if (!form || form.dataset.readonly === 'true') return;
+    addExternalCollaboratorFromSearch();
+    return;
+  }
+  if (action === 'task-remove-collaborator') {
+    const form = document.getElementById('task-form');
+    if (!form || form.dataset.readonly === 'true') return;
+    const uid = target.dataset.uid;
+    if (!uid) return;
+    const { selectedUserIds, selectedExternals } = readTaskCollaborators();
+    writeTaskCollaborators(selectedUserIds.filter(id => id !== uid), selectedExternals, true);
+    return;
+  }
+  if (action === 'task-remove-external') {
+    const form = document.getElementById('task-form');
+    if (!form || form.dataset.readonly === 'true') return;
+    const ext = target.dataset.ext;
+    if (!ext) return;
+    const { selectedUserIds, selectedExternals } = readTaskCollaborators();
+    writeTaskCollaborators(selectedUserIds, selectedExternals.filter(x => x !== ext), true);
+    return;
+  }
+  if (action === 'toggle-task-extra-options') {
+    const box = document.getElementById('task-extra-options');
+    const toggleBtn = document.getElementById('task-extra-options-toggle') || target;
+    if (!box) return;
+    const isOpen = box.style.display !== 'none' && box.style.display !== '';
+    box.style.display = isOpen ? 'none' : 'block';
+    toggleBtn.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+    return;
+  }
+  if (action === 'switch-task-modal-tab') {
+    const tab = target.dataset.tab;
+    const shell = document.getElementById('task-modal-shell');
+    if (!tab || !shell) return;
+    shell.dataset.activeTab = tab;
+    document.querySelectorAll('#task-modal-tabs .task-modal-tab').forEach((btn) => {
+      const active = btn.dataset.tab === tab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    shell.querySelectorAll('[data-task-panel]').forEach((panel) => {
+      panel.classList.toggle('is-tab-active', panel.dataset.taskPanel === tab);
+    });
     return;
   }
 
@@ -1435,6 +1842,7 @@ export async function handleClick(event) {
           if (list) {
             list.innerHTML = renderTaskDocuments(task);
           }
+          updateTaskSideCounts(taskId);
         }
       }
     } catch (e) {
@@ -1482,6 +1890,8 @@ export async function handleClick(event) {
     const removedTask = taskIdx !== -1 ? state.data.tasks[taskIdx] : null;
     state.data.tasks = (state.data.tasks || []).filter(t => t.id !== taskId);
     state._activeDeepLinkTaskId = null;
+    const openForm = document.getElementById('task-form');
+    if (openForm) delete openForm.dataset.dirty;
     closeModal();
     renderView();
     showToast(choose('جاري حذف المهمة...', 'Deleting task...'));
@@ -1567,6 +1977,7 @@ export async function handleClick(event) {
       if (listEl) {
         listEl.innerHTML = renderTaskComments(task);
       }
+      updateTaskSideCounts(taskId);
       showToast(choose('تم حذف التعليق بنجاح.', 'Comment deleted successfully.'));
     } catch (err) {
       showToast(err.message, true);
@@ -2326,9 +2737,35 @@ export async function handleClick(event) {
 let _searchDebounceTimer = null;
 
 export function handleInput(event) {
-  const dirtyTaskForm = event.target.closest?.('#task-form');
-  if (dirtyTaskForm) {
-    dirtyTaskForm.dataset.dirty = 'true';
+  const targetEl = event.target;
+  const dirtyTaskForm = targetEl.closest?.('#task-form');
+  if (dirtyTaskForm && !TASK_HELPER_INPUT_IDS.has(targetEl.id)) {
+    markTaskFormDirty(dirtyTaskForm);
+  }
+  if (targetEl.id === 'task-library-search') {
+    const optionsEl = document.getElementById('task-library-options');
+    const selectEl = document.getElementById('task-template-select');
+    if (optionsEl) {
+      optionsEl.innerHTML = renderLibraryDropdownHtml(state.data?.templates || [], selectEl?.value || '', targetEl.value || '');
+    }
+    return;
+  }
+  if (targetEl.id === 'assignee-combobox-search') {
+    const val = targetEl.value.trim();
+    renderTaskCollaboratorDropdown(val);
+    const addExternalBtn = document.getElementById('btn-add-external-quick');
+    if (addExternalBtn) {
+      addExternalBtn.style.display = val.length > 1 ? 'inline-flex' : 'none';
+    }
+    return;
+  }
+  if ((targetEl.id === 'task-title-ar' || targetEl.id === 'task-title-en') && dirtyTaskForm) {
+    const headerTitle = document.getElementById('task-header-title');
+    if (headerTitle) {
+      const arVal = dirtyTaskForm.querySelector('#task-title-ar')?.value?.trim() || '';
+      const enVal = dirtyTaskForm.querySelector('#task-title-en')?.value?.trim() || '';
+      headerTitle.textContent = choose(arVal || enVal, enVal || arVal) || choose('مهمة هندسية جديدة', 'New Engineering Task');
+    }
   }
   if (event.target.name === 'content' && event.target.closest('#task-comment-form')) {
     const val = event.target.value;
@@ -2703,53 +3140,40 @@ export async function handleChange(event) {
     return;
   }
 
-  if (event.target.form?.id === 'task-form') {
-    event.target.form.dataset.dirty = 'true';
+  if (event.target.form?.id === 'task-form' && !TASK_HELPER_INPUT_IDS.has(event.target.id)) {
+    markTaskFormDirty(event.target.form);
   }
 
   if (event.target.name === 'templateId' && event.target.form?.id === 'task-form') {
-    const form = event.target.form;
-    const templateId = event.target.value;
-    const template = state.data.templates?.find(t => t.id === templateId);
-    const titleArInput = form.querySelector('input[name="titleAr"]');
-    const titleEnInput = form.querySelector('input[name="titleEn"]');
-    const typeArInput = form.querySelector('#task-type-ar');
-    const typeEnInput = form.querySelector('#task-type-en');
-    const descInput = form.querySelector('textarea[name="descriptionAr"]');
-    if (template) {
-      if (titleArInput && (!titleArInput.value || form.dataset.templateSelected === 'true')) {
-        titleArInput.value = template.nameAr;
-      }
-      if (titleEnInput && (!titleEnInput.value || form.dataset.templateSelected === 'true')) {
-        titleEnInput.value = template.nameEn || '';
-      }
-      if (typeArInput) typeArInput.value = template.typeAr || 'مخطط';
-      if (typeEnInput) typeEnInput.value = template.typeEn || 'Drawing';
-      if (descInput && (!descInput.value || form.dataset.templateSelected === 'true')) {
-        descInput.value = template.descriptionAr || '';
-      }
-      form.dataset.templateSelected = 'true';
-    } else {
-      if (typeArInput) typeArInput.value = '';
-      if (typeEnInput) typeEnInput.value = '';
-      delete form.dataset.templateSelected;
-    }
+    applyTaskTemplateSelection(event.target.form, event.target.value);
     return;
   }
 
   if (event.target.name === 'status' && event.target.form?.id === 'task-form') {
-    const badge = event.target.form.querySelector('#task-auto-progress-badge');
-    if (badge) {
-      const pMap = { not_started: 0, in_progress: 50, review: 80, approval: 80, done: 100 };
-      const val = pMap[event.target.value];
-      if (val !== undefined) {
-        badge.textContent = `(${val}%)`;
-      } else {
-        const taskId = event.target.form.dataset.taskId;
-        const currentTask = taskId ? (state.data?.tasks || []).find(t => t.id === taskId) : null;
-        const fallbackProg = badge.dataset.initialProgress ?? event.target.form?.dataset?.initialProgress ?? currentTask?.progress ?? 0;
-        badge.textContent = `(${fallbackProg}%)`;
-      }
+    syncTaskStatusUI(event.target.form, event.target.value);
+    return;
+  }
+
+  if (event.target.name === 'priority' && event.target.form?.id === 'task-form') {
+    syncTaskPriorityUI(event.target.form, event.target.value);
+    return;
+  }
+
+  if (event.target.name === 'assigneeId' && event.target.form?.id === 'task-form') {
+    syncTaskAssigneeUI(event.target.form, event.target.value);
+    return;
+  }
+
+  if (event.target.id === 'task-due-date' && event.target.form?.id === 'task-form') {
+    syncTaskQuickDatesActive(event.target.value);
+    return;
+  }
+
+  if (event.target.id === 'task-project-select' && event.target.form?.id === 'task-form') {
+    const projBadge = document.getElementById('task-header-project-badge');
+    const proj = (state.data?.projects || []).find(p => p.id === event.target.value);
+    if (projBadge && proj) {
+      projBadge.textContent = `${proj.code} · ${choose(proj.nameAr, proj.nameEn)}`;
     }
     return;
   }
@@ -3474,6 +3898,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
       if (docListEl && updatedTask) {
         docListEl.innerHTML = renderTaskDocuments(updatedTask);
       }
+      updateTaskSideCounts(taskId);
     }
   };
 
@@ -4365,6 +4790,89 @@ if (typeof window !== 'undefined' && !window._hashChangeListenerSet) {
       }
     }
   });
+}
+
+// Task Modal Shortcuts, Collaborator Combobox Focus & Unsaved Changes Esc Guard
+if (typeof document !== 'undefined' && !window._taskModalInteractionsSet) {
+  window._taskModalInteractionsSet = true;
+
+  document.addEventListener('focusin', (e) => {
+    if (e.target?.id === 'assignee-combobox-search') {
+      renderTaskCollaboratorDropdown(e.target.value || '');
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const taskForm = document.getElementById('task-form');
+    if (!taskForm) return;
+
+    // 1. Cmd / Ctrl + Enter -> Save task changes immediately
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      if (taskForm.dataset.readonly !== 'true' && typeof taskForm.requestSubmit === 'function') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        taskForm.requestSubmit();
+      }
+      return;
+    }
+
+    // 2. Enter in collaborator search -> add typed name as external collaborator
+    if (e.key === 'Enter' && e.target?.id === 'assignee-combobox-search') {
+      e.preventDefault();
+      addExternalCollaboratorFromSearch();
+      return;
+    }
+
+    // 3. Enter in comments textarea -> submit comment (Shift + Enter inserts newline)
+    if (e.key === 'Enter' && e.target?.closest?.('#task-comment-form') && e.target.name === 'content') {
+      if (e.shiftKey || e.isComposing) return;
+      const mentionDropdown = document.getElementById('mention-dropdown');
+      if (mentionDropdown && mentionDropdown.style.display === 'block') {
+        const firstOpt = mentionDropdown.querySelector('.mention-option');
+        if (firstOpt) {
+          e.preventDefault();
+          firstOpt.click();
+          return;
+        }
+      }
+      e.preventDefault();
+      const commentForm = e.target.closest('#task-comment-form');
+      if (commentForm && typeof commentForm.requestSubmit === 'function') {
+        commentForm.requestSubmit();
+      }
+      return;
+    }
+
+    // 4. Esc: close active inline picker first, else guard unsaved changes before app.js closes modal
+    if (e.key === 'Escape') {
+      const libDropdown = document.getElementById('task-library-dropdown');
+      if (libDropdown && libDropdown.style.display !== 'none' && libDropdown.style.display !== '') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        libDropdown.style.display = 'none';
+        document.getElementById('task-library-trigger')?.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      const collabDropdown = document.getElementById('assignee-combobox-dropdown');
+      if (collabDropdown && collabDropdown.style.display !== 'none' && collabDropdown.style.display !== '') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        collabDropdown.style.display = 'none';
+        return;
+      }
+      const mentionDropdown = document.getElementById('mention-dropdown');
+      if (mentionDropdown && mentionDropdown.style.display === 'block') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        mentionDropdown.style.display = 'none';
+        return;
+      }
+      if (!confirmCloseDirtyTaskModal()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }
+  }, true);
 }
 
 // UI-03: Auto-update timeline arrows on window resize (zero scroll thrashing)

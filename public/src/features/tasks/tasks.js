@@ -832,7 +832,7 @@ export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals =
       <span class="chip-item" style="display:inline-flex;align-items:center;gap:5px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding-block:2px;padding-inline:6px 8px;font-size:11px;color:var(--ink);">
         ${avatar(u, 'mini-avatar')}
         <span style="font-weight:500;">${esc(choose(u.name, u.nameEn || u.name))}</span>
-        ${canEdit ? `<button type="button" class="btn-remove-chip-user" data-uid="${esc(uid)}" style="border:none;background:none;cursor:pointer;color:var(--muted);padding:0 2px;font-size:13px;line-height:1;" title="${choose('إزالة', 'Remove')}">×</button>` : ''}
+        ${canEdit ? `<button type="button" class="btn-remove-chip-user" data-action="task-remove-collaborator" data-uid="${esc(uid)}" style="border:none;background:none;cursor:pointer;color:var(--muted);padding:0 2px;font-size:13px;line-height:1;" title="${choose('إزالة', 'Remove')}">×</button>` : ''}
       </span>
     `;
   });
@@ -843,12 +843,87 @@ export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals =
         <span style="display:inline-flex;align-items:center;">${icon('globe', 11)}</span>
         <span style="font-weight:600;">${esc(ext)}</span>
         <span style="font-size:9px;background:var(--teal);color:#fff;border-radius:8px;padding:1px 4px;">${choose('خارجي', 'Ext')}</span>
-        ${canEdit ? `<button type="button" class="btn-remove-chip-ext" data-ext="${esc(ext)}" style="border:none;background:none;cursor:pointer;color:var(--teal);padding:0 2px;font-size:13px;line-height:1;" title="${choose('إزالة', 'Remove')}">×</button>` : ''}
+        ${canEdit ? `<button type="button" class="btn-remove-chip-ext" data-action="task-remove-external" data-ext="${esc(ext)}" style="border:none;background:none;cursor:pointer;color:var(--teal);padding:0 2px;font-size:13px;line-height:1;" title="${choose('إزالة', 'Remove')}">×</button>` : ''}
       </span>
     `;
   });
 
   return html;
+}
+
+export function renderCollaboratorDropdownHtml(users = [], selectedUserIds = [], primaryAssigneeId = '', searchTerm = '') {
+  const term = (searchTerm || '').trim().toLowerCase();
+  const filteredUsers = users.filter(u => {
+    if (!u || u.status === 'inactive' || u.id === primaryAssigneeId) return false;
+    if (!term) return true;
+    const n1 = (u.name || '').toLowerCase();
+    const n2 = (u.nameEn || '').toLowerCase();
+    const email = (u.email || '').toLowerCase();
+    return n1.includes(term) || n2.includes(term) || email.includes(term);
+  });
+
+  let itemsHtml = '';
+  if (term) {
+    itemsHtml += `
+      <div class="dropdown-ext-action" data-action="task-add-external" style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:var(--teal-soft);color:var(--teal);border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;margin-bottom:4px;">
+        <span style="display:flex;align-items:center;gap:4px;">${icon('plus', 11)} <span>${choose('إضافة مسؤول خارجي:', 'Add external assignee:')} "${esc(searchTerm.trim())}"</span></span>
+        <span style="font-size:10px;background:var(--teal);color:#fff;border-radius:4px;padding:2px 6px;">${choose('إضافة سريعة', 'Quick Add')}</span>
+      </div>
+    `;
+  }
+
+  if (filteredUsers.length === 0 && !term) {
+    itemsHtml += `<div style="padding:10px;font-size:11px;color:var(--muted);text-align:center;">${choose('لا يوجد مستخدمين آخرين', 'No other users')}</div>`;
+  } else {
+    filteredUsers.forEach(u => {
+      const isChecked = selectedUserIds.includes(u.id);
+      itemsHtml += `
+        <div class="combobox-user-row" data-action="task-pick-collaborator" data-uid="${esc(u.id)}" style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;border-radius:6px;cursor:pointer;transition:background 0.1s;font-size:12px;margin-bottom:2px;">
+          <div style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
+            <input type="checkbox" class="user-chk" data-uid="${esc(u.id)}" ${isChecked ? 'checked' : ''} style="margin:0;cursor:pointer;pointer-events:none;" />
+            ${avatar(u, 'mini-avatar')}
+            <div style="min-width:0;">
+              <strong style="color:var(--ink);display:block;">${esc(choose(u.name, u.nameEn || u.name))}</strong>
+              <span style="font-size:10px;color:var(--muted);display:block;">${esc(choose(u.jobTitleAr, u.jobTitleEn) || u.email || '')}</span>
+            </div>
+          </div>
+          ${isChecked ? `<span style="display:inline-flex;align-items:center;color:var(--teal);">${icon('check', 13)}</span>` : ''}
+        </div>
+      `;
+    });
+  }
+  return itemsHtml;
+}
+
+export function renderLibraryDropdownHtml(templates = [], selectedTemplateId = '', searchTerm = '') {
+  const term = normalizeArabic((searchTerm || '').trim());
+  const customRow = `
+    <button type="button" class="task-library-option ${!selectedTemplateId ? 'is-selected' : ''}" data-action="select-task-template" data-template-id="">
+      <div class="task-library-option-main">
+        <strong>${choose('مهمة مخصصة (بدون قالب)', 'Custom Task (No Template)')}</strong>
+        <span>${choose('إدخال يدوي حر للاسم والوزن', 'Manual title and custom workflow')}</span>
+      </div>
+      ${!selectedTemplateId ? `<span class="task-library-check">${icon('check', 13)}</span>` : ''}
+    </button>
+  `;
+  const matching = templates.filter(item => {
+    if (!term) return true;
+    const hay = normalizeArabic(`${item.code || ''} ${item.nameAr || ''} ${item.nameEn || ''} ${item.typeAr || ''} ${item.typeEn || ''}`);
+    return hay.includes(term);
+  });
+  const rows = matching.map(item => {
+    const isSel = selectedTemplateId === item.id;
+    return `
+      <button type="button" class="task-library-option ${isSel ? 'is-selected' : ''}" data-action="select-task-template" data-template-id="${esc(item.id)}">
+        <div class="task-library-option-main">
+          <strong><span class="task-library-code">${esc(item.code || 'STD')}</span> ${esc(choose(item.nameAr, item.nameEn || item.nameAr))}</strong>
+          ${item.nameEn && item.nameAr ? `<span>${esc(state.lang === 'ar' ? item.nameEn : item.nameAr)}</span>` : ''}
+        </div>
+        ${isSel ? `<span class="task-library-check">${icon('check', 13)}</span>` : ''}
+      </button>
+    `;
+  }).join('');
+  return customRow + (rows || `<div class="task-library-empty">${choose('لا توجد نتائج مطابقة في المكتبة', 'No matching library items')}</div>`);
 }
 
 export function buildRemindersListHtml(activeReminders = [], canEdit = true) {
@@ -910,10 +985,44 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
   }
 
   const currentProgress = task?.progress !== undefined ? task.progress : (task?.status === 'done' ? 100 : (task?.status === 'review' || task?.status === 'approval' ? 80 : (task?.status === 'in_progress' ? 50 : 0)));
+  const activeProject = activeProjects.find(p => p.id === projectId) || activeProjects[0] || null;
+  const activeUsers = (state.data?.users || []).filter(user => user.status !== 'inactive' || (task && task.assigneeId === user.id));
+  const selectedAssigneeId = task ? (task.assigneeId || '') : (currentUserId || '');
+  const selectedTemplateId = task?.templateId || presetTemplateId || '';
+  const activeStatus = task?.status || 'not_started';
+  const activePriority = task?.priority || 'medium';
+  const templatesList = state.data?.templates || [];
+
+  const projectMemberIds = Array.isArray(activeProject?.memberIds) ? activeProject.memberIds : [];
+  const quickUsersPool = [
+    ...activeUsers.filter(u => u.id === currentUserId || u.id === selectedAssigneeId || projectMemberIds.includes(u.id)),
+    ...activeUsers.filter(u => u.id !== currentUserId && u.id !== selectedAssigneeId && !projectMemberIds.includes(u.id))
+  ].slice(0, 6);
+
+  const canSelectStatus = (key) => {
+    if (task?.status === key) return true;
+    if (key === 'review') return can('review_tasks') || can('edit_tasks') || isAdmin() || !task?.reviewerId || task?.reviewerId === currentUserId;
+    if (key === 'approval') return can('approve_tasks') || can('edit_tasks') || isAdmin() || !task?.approverId || task?.approverId === currentUserId;
+    if (key === 'done') return can('approve_tasks') || can('edit_tasks') || isAdmin() || !task?.approverId || task?.approverId === currentUserId;
+    return true;
+  };
+
+  const quickStatusKeys = ['not_started', 'in_progress', 'review', 'done'];
+  if (activeStatus === 'approval' || can('approve_tasks') || isAdmin()) {
+    quickStatusKeys.splice(3, 0, 'approval');
+  }
 
   const hasChips = additionalAssigneeIds.length > 0 || externalAssigneesList.length > 0;
   const initialChipsHtml = hasChips ? buildAssigneeChipsHtml(additionalAssigneeIds, externalAssigneesList, canEditTask) : '';
   const initialRemindersHtml = buildRemindersListHtml(taskReminders, canEditTask);
+  const docsCount = task ? (state.data?.documents || []).filter(d => (d.taskId === task.id || d.task_id === task.id) && !d.deletedAt && !d.deleted_at).length : 0;
+  const commentsCount = task ? (state.data?.comments || []).filter(c => (c.taskId === task.id || c.task_id === task.id) && !c.deletedAt && !c.deleted_at).length : 0;
+  const extraCount = (task?.reviewerId ? 1 : 0) + (task?.approverId ? 1 : 0) + taskReminders.length + (task?.descriptionAr ? 1 : 0);
+  const suggestedApproverId = task?.approverId || activeProject?.managerId || '';
+
+  const libraryTriggerLabel = template
+    ? `${template.code || 'STD'} — ${choose(template.nameAr, template.nameEn || template.nameAr)}`
+    : choose('مهمة مخصصة (أو اختر من المكتبة القياسية)', 'Custom task (or pick from library)');
 
   const taskForm = `<form id="task-form" data-task-id="${esc(task?.id || '')}" data-initial-progress="${esc(String(currentProgress))}" data-readonly="${canEditTask ? 'false' : 'true'}"${presetTemplateId ? ' data-template-selected="true"' : ''}>
     <input type="hidden" name="typeAr" id="task-type-ar" value="${esc(task?.typeAr || template?.typeAr || (template ? 'مخطط' : ''))}" />
@@ -924,226 +1033,356 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
     <input type="hidden" name="deletedReminderIdsJson" id="task-deleted-reminders-input" value="[]" />
 
     ${!canEditTask ? `
-      <div style="padding:10px 12px;margin-bottom:12px;background:var(--surface-soft);border:1px solid var(--line);border-radius:10px;font-size:11px;color:var(--ink-soft);display:flex;align-items:center;gap:8px;">
+      <div class="task-readonly-banner">
         ${icon('lock', 14)} <span>${choose('عرض للقراءة فقط — تعديل بيانات هذه المهمة متاح للمسؤولين والمديرين فقط.', 'Read-only view — editing this task is restricted to assignees and managers.')}</span>
       </div>
     ` : ''}
 
-    <div class="form-grid">
-      <!-- Section 1: Basic Details & Standard Library -->
-      <div style="font-size:12px;font-weight:700;color:var(--teal);margin:4px 0 2px;grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:4px;display:flex;align-items:center;gap:6px;">
-        ${icon('checklist', 14)} <span>${choose('البيانات الأساسية والمكتبة القياسية', 'Basic Details & Standard Library')}</span>
+    <!-- Card 1: Basic Details & Searchable Library Picker -->
+    <section class="task-modal-card">
+      <div class="task-modal-card-title">
+        ${icon('checklist', 14)} <span>${choose('المعلومات الأساسية والمكتبة القياسية', 'Basic Info & Standard Library')}</span>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label>${choose('المشروع', 'Project')} *</label>
+          <select name="projectId" id="task-project-select" required ${readOnlyAttr}>
+            ${activeProjects.map((p) => `<option value="${esc(p.id)}" ${(p.id === projectId) ? 'selected' : ''}>${esc(choose(p.nameAr, p.nameEn))} (${esc(p.code)})</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="field" style="position:relative;">
+          <label>${t('addFromLibrary')}</label>
+          <select name="templateId" id="task-template-select" class="task-sr-select" ${readOnlyAttr}>
+            <option value="">${choose('مهمة مخصصة', 'Custom task')}</option>
+            ${templatesList.map((item) => `<option value="${esc(item.id)}" ${selectedTemplateId === item.id ? 'selected' : ''}>${esc(item.code)} — ${esc(choose(item.nameAr, item.nameEn))}</option>`).join('')}
+          </select>
+          <button type="button" id="task-library-trigger" class="task-library-trigger" data-action="toggle-task-library" aria-expanded="false" ${readOnlyAttr}>
+            <span class="task-library-trigger-text">${esc(libraryTriggerLabel)}</span>
+            <span class="task-library-chevron">${icon('chevron', 14)}</span>
+          </button>
+          <div id="task-library-dropdown" class="task-library-dropdown" style="display:none;">
+            <div class="task-library-search-wrap">
+              ${icon('search', 13)}
+              <input type="search" id="task-library-search" placeholder="${choose('ابحث بالكود أو الاسم بالعربية أو الإنجليزية...', 'Search by code or AR/EN name...')}" autocomplete="off" />
+            </div>
+            <div id="task-library-options" class="task-library-options">
+              ${renderLibraryDropdownHtml(templatesList, selectedTemplateId)}
+            </div>
+          </div>
+        </div>
+
+        <div class="field full">
+          <label>${t('taskTitle')} *</label>
+          <input name="titleAr" id="task-title-ar" value="${esc(task?.titleAr || template?.nameAr || '')}" placeholder="${choose('اسم المخرج أو المهمة بالعربية', 'Deliverable or task name')}" required ${readOnlyAttr} />
+        </div>
+
+        <div class="field full">
+          <label>${t('nameEn')}</label>
+          <input name="titleEn" id="task-title-en" dir="ltr" value="${esc(task?.titleEn || template?.nameEn || '')}" placeholder="Task / Deliverable Name (EN)" ${readOnlyAttr} />
+        </div>
+      </div>
+    </section>
+
+    <!-- Card 2: Ownership & Team -->
+    <section class="task-modal-card">
+      <div class="task-modal-card-title" style="justify-content:space-between;">
+        <span style="display:inline-flex;align-items:center;gap:6px;">${icon('users', 14)} <span>${choose('الفريق والمسؤولية', 'Ownership & Team')}</span></span>
+        ${(canEditTask && canManageAssignees && currentUserId) ? `
+          <button type="button" class="btn btn-soft btn-xs task-assign-me-btn" data-action="task-assign-me">
+            ${icon('user', 12)} <span>${choose('عيّن لي', 'Assign to me')}</span>
+          </button>
+        ` : ''}
       </div>
 
-      <div class="field full">
-        <label>${choose('المشروع التابع له', 'Project')} *</label>
-        <select name="projectId" id="task-project-select" required ${readOnlyAttr}>
-          ${activeProjects.map((p) => `<option value="${esc(p.id)}" ${(p.id === projectId) ? 'selected' : ''}>${esc(choose(p.nameAr, p.nameEn))} (${esc(p.code)})</option>`).join('')}
-        </select>
-      </div>
-
-      <div class="field full">
-        <label>${t('taskTitle')} *</label>
-        <input name="titleAr" id="task-title-ar" value="${esc(task?.titleAr || template?.nameAr || '')}" placeholder="${choose('اسم المخرج أو المهمة', 'Deliverable or task name')}" required ${readOnlyAttr} />
-      </div>
-      <div class="field">
-        <label>${t('nameEn')}</label>
-        <input name="titleEn" id="task-title-en" value="${esc(task?.titleEn || template?.nameEn || '')}" placeholder="${choose('Task / Deliverable Name (EN)', 'Task / Deliverable Name (EN)')}" ${readOnlyAttr} />
-      </div>
-      <div class="field">
-        <label>${t('addFromLibrary')}</label>
-        <select name="templateId" id="task-template-select" ${readOnlyAttr}>
-          <option value="">${choose('مهمة مخصصة', 'Custom task')}</option>
-          ${(state.data?.templates || []).map((item) => `<option value="${esc(item.id)}" ${(task?.templateId || presetTemplateId) === item.id ? 'selected' : ''}>${esc(item.code)} — ${esc(choose(item.nameAr, item.nameEn))}</option>`).join('')}
-        </select>
-      </div>
-
-      <!-- Section 2: Ownership & Team -->
-      <div style="font-size:12px;font-weight:700;color:var(--teal);margin:12px 0 4px;grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:4px;display:flex;align-items:center;gap:6px;">
-        ${icon('users', 14)} <span>${choose('المسؤوليات وفريق العمل', 'Ownership & Team')}</span>
-      </div>
-
-      <div class="field full">
-        <label>${choose('المسؤول الرئيسي', 'Primary Assignee')}</label>
+      <div class="field" style="margin-bottom:10px;">
+        <label>${choose('المسؤول الأساسي', 'Primary Assignee')}</label>
+        <div class="task-quick-assignees" id="task-quick-assignees">
+          ${quickUsersPool.map(u => {
+            const isSelected = selectedAssigneeId === u.id;
+            const shortName = (choose(u.name, u.nameEn || u.name) || '').trim().split(/\s+/)[0];
+            return `
+              <button type="button" class="task-avatar-chip ${isSelected ? 'is-active' : ''}" data-action="task-set-assignee" data-user-id="${esc(u.id)}" title="${esc(choose(u.name, u.nameEn || u.name))}" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
+                ${avatar(u, 'mini-avatar')}
+                <span>${esc(shortName)}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
         <select name="assigneeId" id="task-primary-assignee" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
           <option value="">${choose('— بدون تحديد —', '— Unassigned —')}</option>
-          ${(state.data?.users || []).filter(user => user.status !== 'inactive' || (task && task.assigneeId === user.id)).map((user) => `<option value="${esc(user.id)}" ${(task ? task.assigneeId === user.id : currentUserId === user.id) ? 'selected' : ''}>${esc(choose(user.name, user.nameEn || user.name))}${user.status === 'inactive' ? ` (${t('inactiveAccount')})` : ''}</option>`).join('')}
+          ${activeUsers.map((user) => `<option value="${esc(user.id)}" ${selectedAssigneeId === user.id ? 'selected' : ''}>${esc(choose(user.name, user.nameEn || user.name))}${user.status === 'inactive' ? ` (${t('inactiveAccount')})` : ''}</option>`).join('')}
         </select>
       </div>
 
-      <!-- قائمة منسدلة موحدة وسريعة للبحث والتحديد للأعضاء والمسؤولين الخارجيين -->
-      <div class="field full" style="position:relative;">
-        <label style="display:flex;align-items:center;justify-content:space-between;">
-          <span>${choose('فريق العمل والمسؤولون المشاركون (داخلي وخارجي)', 'Collaborators & Assignees (Team & External)')}</span>
-          <span style="font-size:10px;color:var(--muted);font-weight:normal;">${choose('اختر من الفريق أو اكتب اسماً خارجياً واضغط إضافة', 'Pick team members or type external name')}</span>
+      <div class="field" style="position:relative;margin-bottom:0;">
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span>${choose('المتعاونون والأسماء الخارجية', 'Collaborators & External')}</span>
+          <span style="font-size:10px;color:var(--muted);font-weight:500;">${choose('اختر من القائمة أو اكتب اسماً واضغط Enter', 'Pick from list or type name + Enter')}</span>
         </label>
 
-        <!-- الشارات المحددة حالياً (Pre-rendered for zero layout shift) -->
         <div id="assignees-chips-container" style="display:${hasChips ? 'flex' : 'none'};flex-wrap:wrap;gap:6px;min-height:36px;padding:6px;background:var(--surface-soft);border:1px solid var(--line);border-radius:8px;margin-bottom:6px;align-items:center;">
           ${initialChipsHtml}
         </div>
 
         ${canEditTask ? `
-        <!-- حقل البحث والإضافة السريعة -->
-        <div style="position:relative;display:flex;gap:6px;">
-          <input type="text" id="assignee-combobox-search" placeholder="${choose('ابحث عن عضو بالفريق أو اكتب اسماً خارجياً...', 'Search team member or type external name...')}" autocomplete="off" style="flex:1;padding:8px 12px;font-size:12px;" />
-          <button type="button" id="btn-add-external-quick" class="btn btn-soft btn-sm" style="display:none;padding:0 12px;white-space:nowrap;font-size:11px;align-items:center;gap:4px;">
-            ${icon('plus', 11)} <span>${choose('إضافة كمسؤول خارجي', 'Add external')}</span>
-          </button>
-        </div>
-
-        <!-- القائمة المنسدلة للبحث والاختيار -->
-        <div id="assignee-combobox-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:220px;overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.14);z-index:100;margin-top:4px;padding:4px;">
-        </div>
+          <div style="position:relative;display:flex;gap:6px;">
+            <input type="text" id="assignee-combobox-search" placeholder="${choose('ابحث عن عضو أو اكتب اسماً خارجياً...', 'Search team member or type external name...')}" autocomplete="off" style="flex:1;padding:8px 12px;font-size:12px;" />
+            <button type="button" id="btn-add-external-quick" data-action="task-add-external" class="btn btn-soft btn-sm" style="display:none;padding:0 12px;white-space:nowrap;font-size:11px;align-items:center;gap:4px;">
+              ${icon('plus', 11)} <span>${choose('إضافة خارجي', 'Add external')}</span>
+            </button>
+          </div>
+          <div id="assignee-combobox-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:220px;overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.14);z-index:100;margin-top:4px;padding:4px;"></div>
         ` : ''}
       </div>
+    </section>
 
-      <!-- Section 3: Status, Scheduling & Reminders -->
-      <div style="font-size:12px;font-weight:700;color:var(--teal);margin:12px 0 4px;grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:4px;display:flex;align-items:center;gap:6px;">
-        ${icon('clock', 14)} <span>${choose('الحالة والجدولة والتذكيرات', 'Status, Scheduling & Reminders')}</span>
+    <!-- Card 3: Scheduling & Quick Date Chips -->
+    <section class="task-modal-card">
+      <div class="task-modal-card-title">
+        ${icon('clock', 14)} <span>${choose('الجدولة والموعد النهائي', 'Scheduling & Due Date')}</span>
       </div>
-
-      <div class="field">
-        <label style="display:flex;align-items:center;justify-content:space-between;">
-          <span>${t('status')}</span>
-          <span id="task-auto-progress-badge" style="font-size:11px;font-weight:600;color:var(--teal);">(${currentProgress}%)</span>
-        </label>
-        <select name="status" id="task-status-select" ${readOnlyAttr}>${STATUS_OPTIONS().map(([key, label]) => {
-          const canSelect = (() => {
-            if (task?.status === key) return true;
-            if (key === 'review') return can('review_tasks') || can('edit_tasks') || isAdmin() || !task?.reviewerId || task?.reviewerId === currentUserId;
-            if (key === 'approval') return can('approve_tasks') || can('edit_tasks') || isAdmin() || !task?.approverId || task?.approverId === currentUserId;
-            if (key === 'done') return can('approve_tasks') || can('edit_tasks') || isAdmin() || !task?.approverId || task?.approverId === currentUserId;
-            return true;
-          })();
-          return `<option value="${key}" ${task?.status === key ? 'selected' : ''}${canSelect ? '' : ' disabled'}>${label}</option>`;
-        }).join('')}</select>
-      </div>
-      <div class="field">
-        <label>${t('priority')}</label>
-        <select name="priority" ${readOnlyAttr}>${['low', 'medium', 'high', 'urgent'].map((key) => `<option value="${key}" ${(task?.priority || 'medium') === key ? 'selected' : ''}>${priorityText(key)}</option>`).join('')}</select>
-      </div>
-      <div class="field">
-        <label>${t('startDate')}</label>
-        <input type="date" name="startDate" id="task-start-date" value="${esc((task?.startDate || '').split('T')[0])}" ${readOnlyAttr} />
-      </div>
-      <div class="field">
-        <label>${t('dueDate')}</label>
-        <input type="date" name="dueDate" id="task-due-date" value="${esc((task?.dueDate || '').split('T')[0])}" min="${esc((task?.startDate || '').split('T')[0])}" ${readOnlyAttr} />
-      </div>
-
-      <!-- أداة التذكيرات المتعددة التفاعلية -->
-      <div class="field full" style="background:var(--surface-soft);border:1px solid var(--line);border-radius:10px;padding:12px;">
-        <label style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <span style="font-weight:600;display:flex;align-items:center;gap:6px;">
-            ${icon('bell', 13)} ${choose('تذكيرات المهمة (إشعار نظام + بريد إلكتروني للمسؤول)', 'Task Reminders (System Notification + Email to Assignee)')}
-          </span>
-          <span style="font-size:10px;color:var(--muted);font-weight:normal;">${choose('يمكنك إضافة أكثر من موعد تذكير وحذف ما تشاء', 'Add multiple reminders and delete any')}</span>
-        </label>
-
-        <!-- قائمة التذكيرات المضافة (Pre-rendered for zero layout shift) -->
-        <div id="task-reminders-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
-          ${initialRemindersHtml}
+      <div class="form-grid">
+        <div class="field">
+          <label>${t('dueDate')}</label>
+          <input type="date" name="dueDate" id="task-due-date" value="${esc((task?.dueDate || '').split('T')[0])}" min="${esc((task?.startDate || '').split('T')[0])}" ${readOnlyAttr} />
         </div>
-
+        <div class="field">
+          <label>${t('startDate')}</label>
+          <input type="date" name="startDate" id="task-start-date" value="${esc((task?.startDate || '').split('T')[0])}" ${readOnlyAttr} />
+        </div>
         ${canEditTask ? `
-        <!-- صف إضافة تذكير جديد -->
-        <div class="task-reminder-add-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <input type="datetime-local" id="new-reminder-datetime" class="input" style="flex:1;min-width:170px;font-size:12px;" />
-          <input type="text" id="new-reminder-note" class="input" placeholder="${choose('ملاحظة التذكير (اختياري)...', 'Reminder note (optional)...')}" style="flex:1;min-width:140px;font-size:12px;" />
-          <button type="button" id="btn-add-reminder" class="btn btn-soft btn-sm" style="white-space:nowrap;font-weight:600;display:inline-flex;align-items:center;gap:4px;">
-            ${icon('plus', 11)} <span>${choose('إضافة تذكير', 'Add Reminder')}</span>
-          </button>
+          <div class="field full">
+            <div class="task-quick-dates" id="task-quick-dates">
+              <button type="button" class="task-quick-chip" data-action="task-quick-date" data-date-offset="today">${choose('اليوم', 'Today')}</button>
+              <button type="button" class="task-quick-chip" data-action="task-quick-date" data-date-offset="tomorrow">${choose('غداً', 'Tomorrow')}</button>
+              <button type="button" class="task-quick-chip" data-action="task-quick-date" data-date-offset="+3d">${choose('+3 أيام', '+3 Days')}</button>
+              <button type="button" class="task-quick-chip" data-action="task-quick-date" data-date-offset="+7d">${choose('الأسبوع القادم', 'Next Week')}</button>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    </section>
+
+    <!-- Collapsible Extra Options (Reviewer/Approver, Full Status/Priority, Reminders, Description) -->
+    <div class="task-extra-wrap">
+      <button type="button" id="task-extra-options-toggle" class="task-extra-toggle" data-action="toggle-task-extra-options" aria-expanded="false">
+        <span style="display:inline-flex;align-items:center;gap:6px;">
+          ${icon('plus', 13)}
+          <span>${choose('خيارات إضافية (المراجع، المعتمد، التذكيرات، الوصف)', 'More Options (Reviewer, Approver, Reminders, Notes)')}</span>
+          ${extraCount > 0 ? `<span class="task-extra-count">${extraCount}</span>` : ''}
+        </span>
+        <span class="task-extra-chevron">${icon('chevron', 14)}</span>
+      </button>
+
+      <div id="task-extra-options" class="task-extra-options" style="display:none;">
+        <div class="form-grid" style="margin-bottom:10px;">
+          <div class="field">
+            <label>${choose('المراجع الفني', 'Technical Reviewer')}</label>
+            <select name="reviewerId" id="task-reviewer-select" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
+              <option value="">${choose('— بدون مراجع محدد —', '— No specific reviewer —')}</option>
+              ${activeUsers.map((u) => `<option value="${esc(u.id)}" ${(task?.reviewerId || '') === u.id ? 'selected' : ''}>${esc(choose(u.name, u.nameEn || u.name))}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>${choose('المعتمد النهائي', 'Final Approver')}</label>
+            <select name="approverId" id="task-approver-select" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
+              <option value="">${choose('— مدير المشروع / الافتراضي —', '— Project Manager / Default —')}</option>
+              ${activeUsers.map((u) => `<option value="${esc(u.id)}" ${suggestedApproverId === u.id ? 'selected' : ''}>${esc(choose(u.name, u.nameEn || u.name))}${activeProject?.managerId === u.id ? ` (${choose('مدير المشروع', 'PM')})` : ''}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>${t('status')}</label>
+            <select name="status" id="task-status-select" ${readOnlyAttr}>${STATUS_OPTIONS().map(([key, label]) => {
+              const canSel = canSelectStatus(key);
+              return `<option value="${key}" ${activeStatus === key ? 'selected' : ''}${canSel ? '' : ' disabled'}>${label}</option>`;
+            }).join('')}</select>
+          </div>
+          <div class="field">
+            <label>${t('priority')}</label>
+            <select name="priority" id="task-priority-select" ${readOnlyAttr}>${['low', 'medium', 'high', 'urgent'].map((key) => `<option value="${key}" ${activePriority === key ? 'selected' : ''}>${priorityText(key)}</option>`).join('')}</select>
+          </div>
+          <div class="field full">
+            <label>${t('description')}</label>
+            <textarea name="descriptionAr" rows="3" placeholder="${choose('ما المطلوب؟ وما معيار الإغلاق؟', 'What is required and what defines completion?')}" ${readOnlyAttr}>${esc(task?.descriptionAr || '')}</textarea>
+          </div>
         </div>
-        ` : ''}
-      </div>
 
-      <!-- Section 4: Details & Deliverables -->
-      <div style="font-size:12px;font-weight:700;color:var(--teal);margin:12px 0 4px;grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:4px;display:flex;align-items:center;gap:6px;">
-        ${icon('edit', 14)} <span>${choose('تفاصيل ومخرجات المهمة', 'Task Details & Deliverables')}</span>
-      </div>
-
-      <div class="field full">
-        <label>${t('description')}</label>
-        <textarea name="descriptionAr" placeholder="${choose('ما المطلوب؟ وما معيار الإغلاق؟', 'What is required and what defines completion?')}" ${readOnlyAttr}>${esc(task?.descriptionAr || '')}</textarea>
-      </div>
-    </div>
-    <div class="modal-actions" style="display:flex;align-items:center;justify-content:space-between;width:100%;flex-wrap:wrap;gap:10px;">
-      <div>
-        ${task && (can('delete_tasks') || isAdmin()) ? `
-          <button type="button" class="btn btn-ghost" data-action="delete-task" data-task-id="${esc(task.id)}" style="color:var(--red);display:inline-flex;align-items:center;gap:6px;" title="${choose('حذف المهمة ونقلها لسلة المهملات', 'Delete task and move to trash')}">
-            ${icon('trash', 14)} ${choose('حذف المهمة', 'Delete Task')}
-          </button>
-        ` : ''}
-      </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <button type="button" class="btn btn-ghost" data-action="close-modal">${canEditTask ? t('cancel') : t('close')}</button>
-        ${canEditTask ? `<button type="submit" class="btn btn-primary">${icon('check', 14)} ${task ? t('save') : t('create')}</button>` : ''}
+        <div class="task-reminders-box">
+          <label style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+            <span style="font-weight:700;font-size:12px;display:flex;align-items:center;gap:6px;">
+              ${icon('bell', 13)} ${choose('تذكيرات المهمة (إشعار + بريد إلكتروني)', 'Task Reminders (System + Email)')}
+            </span>
+          </label>
+          <div id="task-reminders-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
+            ${initialRemindersHtml}
+          </div>
+          ${canEditTask ? `
+            <div class="task-reminder-add-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="datetime-local" id="new-reminder-datetime" class="input" style="flex:1;min-width:170px;font-size:12px;" />
+              <input type="text" id="new-reminder-note" class="input" placeholder="${choose('ملاحظة التذكير (اختياري)...', 'Reminder note (optional)...')}" style="flex:1;min-width:140px;font-size:12px;" />
+              <button type="button" id="btn-add-reminder" class="btn btn-soft btn-sm" style="white-space:nowrap;font-weight:600;display:inline-flex;align-items:center;gap:4px;">
+                ${icon('plus', 11)} <span>${choose('إضافة تذكير', 'Add Reminder')}</span>
+              </button>
+            </div>
+          ` : ''}
+        </div>
       </div>
     </div>
   </form>`;
 
-  let modalBody = taskForm;
-  let extraClass = '';
-  if (task) {
-    extraClass = 'modal-lg';
-    const canUpload = canUserUploadToTask(task);
-    modalBody = `
-      <div class="task-modal-layout">
-        <div class="task-modal-col task-modal-main">
-          <h3 style="margin:0 0 15px;font-size:14px;">${choose('تفاصيل المهمة', 'Task Details')}</h3>
-          ${taskForm}
-        </div>
-        <div class="task-modal-col task-modal-side">
-          <div class="task-documents-section">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-              <h3 style="margin:0;font-size:14px;display:flex;align-items:center;gap:6px;">
-                ${choose('المخططات والملفات', 'Documents & Files')}
-              </h3>
-              ${canUpload ? `
-              <label class="btn btn-soft btn-sm" style="cursor:pointer;margin:0;" id="task-upload-btn">
-                ${icon('plus', 12)} ${choose('اختيار ملفات', 'Choose Files')}
-                <input type="file" multiple id="task-upload-input" data-task-id="${esc(task.id)}" style="display:none;" />
-              </label>
-              ` : ''}
-            </div>
-            ${canUpload ? `
-            <div id="task-dropzone" data-action="trigger-upload" data-task-id="${esc(task.id)}" style="border:2px dashed var(--border);border-radius:10px;padding:16px 12px;text-align:center;background:var(--surface-soft);cursor:pointer;transition:all 0.2s ease;margin-bottom:12px;">
-              <div style="display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none;">
-                <span style="color:var(--brand-teal);">${icon('upload', 22)}</span>
-                <div style="font-size:12px;font-weight:600;color:var(--ink);">${choose('اسحب المخططات والملفات وأفلتها هنا، أو اضغط للتصفح', 'Drag & drop files here, or click to browse')}</div>
-                <div style="font-size:10px;color:var(--muted);">${choose(`دعم كامل لملفات CAD و PDF و 3D و الصور حتى ${isDemoSession() ? '10MB' : '10GB'}`, `Full support for CAD, PDF, 3D & images up to ${isDemoSession() ? '10MB' : '10GB'}`)}</div>
-              </div>
-              <div id="upload-progress-container" style="display:none;margin-top:12px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.04);text-align:start;">
-                <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink);margin-bottom:6px;gap:8px;">
-                  <span id="upload-progress-text" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${choose('جاري الرفع...', 'Uploading...')}</span>
-                  <strong id="upload-progress-percent" style="color:var(--brand-teal);font-variant-numeric:tabular-nums;flex-shrink:0;">0%</strong>
-                </div>
-                <div style="height:6px;background:var(--line);border-radius:3px;overflow:hidden;position:relative;">
-                  <div id="upload-progress-bar" style="width:0%;height:100%;background:linear-gradient(90deg, var(--brand-teal), #00c2cb);border-radius:3px;transition:width 0.15s ease;"></div>
-                </div>
-              </div>
-            </div>
-            ` : `
-            <div style="padding:10px 12px;margin-bottom:12px;background:var(--surface-soft);border:1px dashed var(--line);border-radius:8px;font-size:11px;color:var(--muted);text-align:center;display:flex;align-items:center;justify-content:center;gap:6px;">
-              ${icon('lock', 13)} <span>${choose('إرفاق ورفع الملفات متاح لمدير المشروع والمسند إليهم المهمة فقط.', 'File attachments restricted to project managers and task assignees.')}</span>
-            </div>
-            `}
-            <div id="task-documents-list">${renderTaskDocuments(task)}</div>
+  const stickyHeader = `
+    <header id="task-modal-sticky-header" class="task-modal-sticky-header">
+      <div class="task-modal-header-top">
+        <div class="task-modal-header-title-wrap">
+          <div class="task-modal-header-meta">
+            ${activeProject ? `<span id="task-header-project-badge" class="task-modal-project-badge">${esc(activeProject.code)} · ${esc(choose(activeProject.nameAr, activeProject.nameEn))}</span>` : ''}
+            ${(task?.weight || template?.weight) ? `<span class="task-modal-weight-badge">${choose('الوزن:', 'Weight:')} ${esc(String(task?.weight || template?.weight))}</span>` : ''}
           </div>
-          <div class="task-comments-section" style="flex:1;display:flex;flex-direction:column;">
-            <h3 style="margin:0 0 15px;font-size:14px;">${choose('النقاشات والتعليقات', 'Discussion & Comments')}</h3>
-            <div id="task-comments-list" style="flex:1;min-height:200px;max-height:300px;overflow-y:auto;background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;padding:15px;margin-bottom:15px;">${renderTaskComments(task)}</div>
-            <form id="task-comment-form" data-task-id="${esc(task.id)}" style="display:flex;gap:8px;position:relative;">
-              <input type="text" name="content" autocomplete="off" placeholder="${choose('اكتب تعليقاً... (استخدم @ للإشارة)', 'Write a comment... (use @ to mention)')}" style="flex:1;padding:10px 15px;border-radius:20px;border:1px solid var(--border);font-size:13px;" required />
-              <button type="submit" class="btn btn-primary" style="border-radius:20px;padding:0 20px;">${choose('إرسال', 'Send')}</button>
-              <div id="mention-dropdown" style="display:none;position:absolute;bottom:45px;left:0;right:0;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.1);max-height:150px;overflow-y:auto;z-index:10;padding:5px;"></div>
-            </form>
+          <h2 id="task-header-title" class="task-modal-header-title">
+            ${task ? esc(choose(task.titleAr, task.titleEn || task.titleAr)) : choose('مهمة هندسية جديدة', 'New Engineering Task')}
+          </h2>
+        </div>
+        <button class="modal-close" type="button" data-action="close-modal" aria-label="${choose('إغلاق', 'Close')}">
+          ${icon('close', 15)}
+        </button>
+      </div>
+
+      <div class="task-decision-strip">
+        <div class="task-pill-group" role="group" aria-label="${t('status')}">
+          ${quickStatusKeys.map(key => {
+            const canSel = canSelectStatus(key);
+            return `
+              <button type="button" class="task-seg-pill status-${esc(key)} ${activeStatus === key ? 'is-active' : ''}" data-action="task-set-status" data-status="${esc(key)}" ${(!canEditTask || !canSel) ? 'disabled' : ''}>
+                ${esc(statusText(key))}
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="task-decision-right">
+          <div class="task-pill-group task-priority-pills" role="group" aria-label="${t('priority')}">
+            ${['low', 'medium', 'high', 'urgent'].map(key => `
+              <button type="button" class="task-seg-pill priority-${esc(key)} ${activePriority === key ? 'is-active' : ''}" data-action="task-set-priority" data-priority="${esc(key)}" ${readOnlyAttr}>
+                ${esc(priorityText(key))}
+              </button>
+            `).join('')}
+          </div>
+          <div class="task-header-progress" title="${choose('نسبة الإنجاز', 'Completion Progress')}">
+            <span id="task-auto-progress-badge" class="task-progress-pill" data-initial-progress="${esc(String(currentProgress))}">(${currentProgress}%)</span>
+            <div class="task-header-progress-track">
+              <div id="task-header-progress-fill" style="width:${Math.max(0, Math.min(100, currentProgress))}%;"></div>
+            </div>
           </div>
         </div>
       </div>
+
+      ${task ? `
+        <nav id="task-modal-tabs" class="task-modal-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected="true" class="task-modal-tab is-active" data-action="switch-task-modal-tab" data-tab="details">${choose('التفاصيل', 'Details')}</button>
+          <button type="button" role="tab" aria-selected="false" class="task-modal-tab" data-action="switch-task-modal-tab" data-tab="files">${choose('الملفات', 'Files')} <span id="task-tab-files-count">(${docsCount})</span></button>
+          <button type="button" role="tab" aria-selected="false" class="task-modal-tab" data-action="switch-task-modal-tab" data-tab="comments">${choose('التعليقات', 'Comments')} <span id="task-tab-comments-count">(${commentsCount})</span></button>
+        </nav>
+      ` : ''}
+    </header>
+  `;
+
+  const stickyFooter = `
+    <footer id="task-modal-sticky-footer" class="task-modal-sticky-footer">
+      <div>
+        ${task && (can('delete_tasks') || isAdmin()) ? `
+          <button type="button" class="btn btn-ghost btn-sm" data-action="delete-task" data-task-id="${esc(task.id)}" style="color:var(--red);display:inline-flex;align-items:center;gap:6px;" title="${choose('حذف المهمة ونقلها لسلة المهملات', 'Delete task and move to trash')}">
+            ${icon('trash', 14)} <span>${choose('حذف المهمة', 'Delete Task')}</span>
+          </button>
+        ` : ''}
+      </div>
+      <div class="task-footer-actions">
+        ${canEditTask ? `<span class="task-shortcut-hint">Ctrl / Cmd + Enter</span>` : ''}
+        <button type="button" class="btn btn-soft btn-sm" data-action="close-modal">${canEditTask ? t('cancel') : t('close')}</button>
+        ${canEditTask ? `<button type="submit" form="task-form" class="btn btn-primary btn-sm">${icon('check', 14)} <span>${task ? choose('حفظ التغييرات', 'Save Changes') : choose('إنشاء المهمة', 'Create Task')}</span></button>` : ''}
+      </div>
+    </footer>
+  `;
+
+  let modalBody = '';
+  const extraClass = task ? 'modal-lg modal-task' : 'modal-task modal-task-create';
+  if (task) {
+    const canUpload = canUserUploadToTask(task);
+    modalBody = `
+      <div id="task-modal-shell" class="task-modal-shell" data-active-tab="details">
+        ${stickyHeader}
+        <div class="task-modal-scroll-body">
+          <div class="task-modal-layout">
+            <div class="task-modal-col task-modal-main is-tab-active" data-task-panel="details">
+              ${taskForm}
+            </div>
+            <div class="task-modal-col task-modal-side">
+              <div class="task-documents-section task-side-card" data-task-panel="files">
+                <div class="task-side-card-head">
+                  <h3>${choose('الملفات والمرفقات', 'Documents & Attachments')} <span class="task-side-count">(${docsCount})</span></h3>
+                  ${canUpload ? `
+                    <label class="btn btn-soft btn-xs" style="cursor:pointer;margin:0;" id="task-upload-btn">
+                      ${icon('plus', 12)} <span>${choose('اختيار ملفات', 'Choose Files')}</span>
+                      <input type="file" multiple id="task-upload-input" data-task-id="${esc(task.id)}" style="display:none;" />
+                    </label>
+                  ` : ''}
+                </div>
+                ${canUpload ? `
+                  <div id="task-dropzone" class="task-dropzone ${docsCount > 0 ? 'is-compact' : ''}" data-action="trigger-upload" data-task-id="${esc(task.id)}">
+                    <div class="task-dropzone-prompt">
+                      <span style="color:var(--teal);display:inline-flex;">${icon('upload', docsCount > 0 ? 18 : 22)}</span>
+                      <div style="min-width:0;text-align:start;">
+                        <div style="font-size:12px;font-weight:700;color:var(--ink);">${choose('اسحب الملفات هنا أو انقر للرفع', 'Drag & drop files here or click to browse')}</div>
+                        <div style="font-size:10px;color:var(--muted);">${choose(`CAD, PDF, 3D, Images — حتى ${isDemoSession() ? '10MB' : '10GB'}`, `CAD, PDF, 3D, Images — up to ${isDemoSession() ? '10MB' : '10GB'}`)}</div>
+                      </div>
+                    </div>
+                    <div id="upload-progress-container" style="display:none;margin-top:10px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:8px;text-align:start;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink);margin-bottom:6px;gap:8px;">
+                        <span id="upload-progress-text" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${choose('جاري الرفع...', 'Uploading...')}</span>
+                        <strong id="upload-progress-percent" style="color:var(--teal);font-variant-numeric:tabular-nums;flex-shrink:0;">0%</strong>
+                      </div>
+                      <div style="height:6px;background:var(--line);border-radius:3px;overflow:hidden;position:relative;">
+                        <div id="upload-progress-bar" style="width:0%;height:100%;background:var(--teal);border-radius:3px;transition:width 0.15s ease;"></div>
+                      </div>
+                    </div>
+                  </div>
+                ` : `
+                  <div class="task-readonly-banner" style="margin-bottom:10px;">
+                    ${icon('lock', 13)} <span>${choose('إرفاق الملفات متاح لمدير المشروع والمسند إليهم المهمة فقط.', 'Attachments restricted to project managers and task assignees.')}</span>
+                  </div>
+                `}
+                <div id="task-documents-list" class="task-documents-list">${renderTaskDocuments(task)}</div>
+              </div>
+
+              <div class="task-comments-section task-side-card" data-task-panel="comments">
+                <div class="task-side-card-head">
+                  <h3>${choose('التعليقات والمناقشة', 'Discussion & Comments')} <span class="task-side-count">(${commentsCount})</span></h3>
+                </div>
+                <div id="task-comments-list" class="task-comments-list">${renderTaskComments(task)}</div>
+                <form id="task-comment-form" data-task-id="${esc(task.id)}" class="task-comment-sticky-form">
+                  <textarea name="content" id="task-comment-input" rows="1" autocomplete="off" placeholder="${choose('اكتب تعليقاً... (@ للإشارة، Enter للإرسال)', 'Write a comment... (@ mention, Enter to send)')}" required></textarea>
+                  <button type="submit" class="btn btn-primary btn-sm" style="flex-shrink:0;">${choose('إرسال', 'Send')}</button>
+                  <div id="mention-dropdown" class="task-mention-dropdown" style="display:none;"></div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+        ${stickyFooter}
+      </div>
+    `;
+  } else {
+    modalBody = `
+      <div id="task-modal-shell" class="task-modal-shell is-create-mode" data-active-tab="details">
+        ${stickyHeader}
+        <div class="task-modal-scroll-body">
+          ${taskForm}
+        </div>
+        ${stickyFooter}
+      </div>
     `;
   }
+
   document.getElementById('modal-root').innerHTML = modalShell(task ? choose('تعديل المهمة', 'Edit task') : t('addTask'), choose('المهمة هي وحدة التنفيذ؛ يمكن ربطها بمخرج قياسي وإضافة تذكير.', 'A task is the unit of execution; link a standard deliverable and add a reminder.'), modalBody, 'task', extraClass);
 
   initTaskModalWidgets(task);
@@ -1172,195 +1411,14 @@ export function initTaskModalWidgets(task) {
     });
   }
 
-  // 3. القائمة المنسدلة الموحدة والسريعة لفريق العمل والمسؤولين الخارجيين
+  // Collaborator combobox & chip events are handled via delegation in core/events.js
   const addAssigneesInput = modalRoot.querySelector('#task-additional-assignees-input');
   const extAssigneesInput = modalRoot.querySelector('#task-external-assignees-input');
-  const chipsContainer = modalRoot.querySelector('#assignees-chips-container');
   const searchInput = modalRoot.querySelector('#assignee-combobox-search');
   const dropdown = modalRoot.querySelector('#assignee-combobox-dropdown');
   const addExternalBtn = modalRoot.querySelector('#btn-add-external-quick');
-
-  let selectedUserIds = [];
-  try {
-    selectedUserIds = JSON.parse(addAssigneesInput?.value || '[]');
-  } catch (e) {
-    selectedUserIds = [];
-  }
-  let selectedExternals = [];
-  try {
-    selectedExternals = JSON.parse(extAssigneesInput?.value || '[]');
-  } catch (e) {
-    selectedExternals = [];
-  }
-
-  function syncAssigneeInputs() {
-    if (addAssigneesInput) addAssigneesInput.value = JSON.stringify(selectedUserIds);
-    if (extAssigneesInput) extAssigneesInput.value = JSON.stringify(selectedExternals);
-  }
-
-  function renderChips() {
-    if (!chipsContainer) return;
-    if (selectedUserIds.length === 0 && selectedExternals.length === 0) {
-      chipsContainer.style.display = 'none';
-      chipsContainer.innerHTML = '';
-      syncAssigneeInputs();
-      return;
-    }
-    chipsContainer.style.display = 'flex';
-    chipsContainer.innerHTML = buildAssigneeChipsHtml(selectedUserIds, selectedExternals, canEditTask);
-    syncAssigneeInputs();
-  }
-
-  function renderDropdown(searchTerm = '') {
-    if (!dropdown || !canEditTask) return;
-    const term = searchTerm.trim().toLowerCase();
-    const users = (state.data?.users || []).filter(u => u.status !== 'inactive');
-    const primaryAssigneeId = modalRoot.querySelector('#task-primary-assignee')?.value;
-
-    const filteredUsers = users.filter(u => {
-      if (u.id === primaryAssigneeId) return false;
-      if (!term) return true;
-      const n1 = (u.name || '').toLowerCase();
-      const n2 = (u.nameEn || '').toLowerCase();
-      const email = (u.email || '').toLowerCase();
-      return n1.includes(term) || n2.includes(term) || email.includes(term);
-    });
-
-    let itemsHtml = '';
-
-    // Quick add external assignee option if user typed something
-    if (term) {
-      itemsHtml += `
-        <div class="dropdown-ext-action" style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:var(--teal-soft);color:var(--teal);border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;margin-bottom:4px;">
-          <span style="display:flex;align-items:center;gap:4px;">${icon('plus', 11)} <span>${choose('إضافة مسؤول خارجي:', 'Add external assignee:')} "${esc(searchTerm.trim())}"</span></span>
-          <span style="font-size:10px;background:var(--teal);color:#fff;border-radius:4px;padding:2px 6px;">${choose('إضافة سريعة', 'Quick Add')}</span>
-        </div>
-      `;
-    }
-
-    if (filteredUsers.length === 0 && !term) {
-      itemsHtml += `<div style="padding:10px;font-size:11px;color:var(--muted);text-align:center;">${choose('لا يوجد مستخدمين آخرين', 'No other users')}</div>`;
-    } else {
-      filteredUsers.forEach(u => {
-        const isChecked = selectedUserIds.includes(u.id);
-        itemsHtml += `
-          <div class="combobox-user-row" data-uid="${esc(u.id)}" style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;border-radius:6px;cursor:pointer;transition:background 0.1s;font-size:12px;margin-bottom:2px;">
-            <div style="display:inline-flex;align-items:center;gap:8px;">
-              <input type="checkbox" class="user-chk" data-uid="${esc(u.id)}" ${isChecked ? 'checked' : ''} style="margin:0;cursor:pointer;pointer-events:none;" />
-              ${avatar(u, 'mini-avatar')}
-              <div>
-                <strong style="color:var(--ink);">${esc(choose(u.name, u.nameEn || u.name))}</strong>
-                <span style="font-size:10px;color:var(--muted);display:block;">${esc(choose(u.jobTitleAr, u.jobTitleEn) || u.email || '')}</span>
-              </div>
-            </div>
-            ${isChecked ? `<span style="display:inline-flex;align-items:center;color:var(--teal);">${icon('check', 13)}</span>` : ''}
-          </div>
-        `;
-      });
-    }
-
-    dropdown.innerHTML = itemsHtml;
-    dropdown.style.display = 'block';
-  }
-
-  // Pre-rendered chips already present; sync inputs
-  syncAssigneeInputs();
-
-  if (searchInput) {
-    searchInput.addEventListener('focus', () => {
-      renderDropdown(searchInput.value);
-    });
-
-    searchInput.addEventListener('input', () => {
-      const val = searchInput.value.trim();
-      renderDropdown(val);
-      if (addExternalBtn) {
-        addExternalBtn.style.display = val.length > 1 ? 'inline-flex' : 'none';
-      }
-    });
-
-    searchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const val = searchInput.value.trim();
-        if (val) {
-          if (!selectedExternals.includes(val)) {
-            selectedExternals.push(val);
-            renderChips();
-          }
-          searchInput.value = '';
-          if (addExternalBtn) addExternalBtn.style.display = 'none';
-          if (dropdown) dropdown.style.display = 'none';
-        }
-      }
-    });
-  }
-
-  if (addExternalBtn) {
-    addExternalBtn.addEventListener('click', () => {
-      const val = searchInput?.value.trim();
-      if (val) {
-        if (!selectedExternals.includes(val)) {
-          selectedExternals.push(val);
-          renderChips();
-        }
-        searchInput.value = '';
-        addExternalBtn.style.display = 'none';
-        if (dropdown) dropdown.style.display = 'none';
-      }
-    });
-  }
-
-  if (dropdown) {
-    dropdown.addEventListener('click', (e) => {
-      const extAction = e.target.closest('.dropdown-ext-action');
-      if (extAction) {
-        const val = searchInput?.value.trim();
-        if (val && !selectedExternals.includes(val)) {
-          selectedExternals.push(val);
-          renderChips();
-        }
-        if (searchInput) searchInput.value = '';
-        if (addExternalBtn) addExternalBtn.style.display = 'none';
-        dropdown.style.display = 'none';
-        return;
-      }
-
-      const row = e.target.closest('.combobox-user-row');
-      if (row) {
-        const uid = row.dataset.uid;
-        if (selectedUserIds.includes(uid)) {
-          selectedUserIds = selectedUserIds.filter(x => x !== uid);
-        } else {
-          selectedUserIds.push(uid);
-        }
-        renderChips();
-        renderDropdown(searchInput?.value || '');
-      }
-    });
-  }
-
-  if (chipsContainer) {
-    chipsContainer.addEventListener('click', (e) => {
-      const btnRemoveUser = e.target.closest('.btn-remove-chip-user');
-      if (btnRemoveUser) {
-        const uid = btnRemoveUser.dataset.uid;
-        selectedUserIds = selectedUserIds.filter(x => x !== uid);
-        renderChips();
-        if (dropdown && dropdown.style.display === 'block') {
-          renderDropdown(searchInput?.value || '');
-        }
-        return;
-      }
-
-      const btnRemoveExt = e.target.closest('.btn-remove-chip-ext');
-      if (btnRemoveExt) {
-        const ext = btnRemoveExt.dataset.ext;
-        selectedExternals = selectedExternals.filter(x => x !== ext);
-        renderChips();
-      }
-    });
-  }
+  if (addAssigneesInput && !addAssigneesInput.value) addAssigneesInput.value = '[]';
+  if (extAssigneesInput && !extAssigneesInput.value) extAssigneesInput.value = '[]';
 
   // 4. أداة التذكيرات المتعددة التفاعلية
   const remindersInput = modalRoot.querySelector('#task-reminders-input');
