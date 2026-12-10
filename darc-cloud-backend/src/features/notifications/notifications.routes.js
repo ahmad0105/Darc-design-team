@@ -3,6 +3,7 @@ import { getDB } from '../../core/db.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { sanitizeString } from '../../core/validator.js';
 import { createNotification, NOTIFICATION_CATALOG } from './notifications.service.js';
+import { invalidateBootstrapCache } from '../../core/cache.js';
 
 const app = new Hono();
 
@@ -41,9 +42,32 @@ app.post('/read-all', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const now = new Date().toISOString();
-  const { error } = await supabase.from('notifications').update({ read: true, read_at: now }).eq('user_id', userId).eq('read', false);
-  if (error) throw error;
-  return c.json({ ok: true });
+  let updateRes = await supabase
+    .from('notifications')
+    .update({ read: true, read_at: now })
+    .eq('user_id', userId)
+    .or('read.eq.false,read.is.null')
+    .select('id');
+  if (updateRes.error && String(updateRes.error.message || '').includes('read_at')) {
+    updateRes = await supabase
+      .from('notifications')
+      .update({ read: true })
+      .eq('user_id', userId)
+      .or('read.eq.false,read.is.null')
+      .select('id');
+  }
+  if (updateRes.error) {
+    console.error('[Notifications] read-all error:', updateRes.error);
+    return c.json({ error: 'فشل تحديث حالة الإشعارات' }, 500);
+  }
+  const updatedIds = (updateRes.data || []).map((r) => r.id).filter(Boolean);
+  invalidateBootstrapCache();
+  c.set('mutationDelta', {
+    table: 'notifications',
+    action: 'READ_ALL',
+    record: { id: `read_all_${userId}`, userId, read: true, readAt: now, ids: updatedIds }
+  });
+  return c.json({ ok: true, readAt: now, updatedIds });
 });
 
 app.post('/clear-read', async (c) => {
@@ -55,9 +79,24 @@ app.post('/clear-read', async (c) => {
   const userId = c.get('userId');
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
-  const { error } = await supabase.from('notifications').delete().eq('user_id', userId).eq('read', true);
-  if (error) throw error;
-  return c.json({ ok: true });
+  const { data: deletedRows, error } = await supabase
+    .from('notifications')
+    .delete()
+    .eq('user_id', userId)
+    .eq('read', true)
+    .select('id');
+  if (error) {
+    console.error('[Notifications] clear-read error:', error);
+    return c.json({ error: 'فشل مسح الإشعارات المقروءة' }, 500);
+  }
+  const clearedIds = (deletedRows || []).map((r) => r.id).filter(Boolean);
+  invalidateBootstrapCache();
+  c.set('mutationDelta', {
+    table: 'notifications',
+    action: 'CLEAR_READ',
+    record: { id: `clear_read_${userId}`, userId, ids: clearedIds }
+  });
+  return c.json({ ok: true, clearedIds });
 });
 
 app.patch('/:id', async (c) => {
@@ -79,16 +118,36 @@ app.patch('/:id', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const now = new Date().toISOString();
-  const { data: updated, error } = await supabase
+  let patchRes = await supabase
     .from('notifications')
     .update({ read: isRead, read_at: isRead ? now : null })
     .eq('id', notificationId)
     .eq('user_id', userId)
     .select()
     .maybeSingle();
-  if (error) throw error;
+  if (patchRes.error && String(patchRes.error.message || '').includes('read_at')) {
+    patchRes = await supabase
+      .from('notifications')
+      .update({ read: isRead })
+      .eq('id', notificationId)
+      .eq('user_id', userId)
+      .select()
+      .maybeSingle();
+  }
+  if (patchRes.error) {
+    console.error('[Notifications] PATCH error:', patchRes.error);
+    return c.json({ error: 'فشل تحديث حالة الإشعار' }, 500);
+  }
+  const updated = patchRes.data;
   if (!updated) return c.json({ error: 'الإشعار غير موجود' }, 404);
-  return c.json({ ok: true, notification: toCamelCase(updated) });
+  const camelNotif = toCamelCase(updated);
+  invalidateBootstrapCache();
+  c.set('mutationDelta', {
+    table: 'notifications',
+    action: 'UPDATE',
+    record: camelNotif
+  });
+  return c.json({ ok: true, notification: camelNotif });
 });
 
 app.delete('/:id', async (c) => {
@@ -106,8 +165,24 @@ app.delete('/:id', async (c) => {
   const userId = c.get('userId');
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
-  const { error } = await supabase.from('notifications').delete().eq('id', notificationId).eq('user_id', userId);
-  if (error) throw error;
+  const { data: deleted, error } = await supabase
+    .from('notifications')
+    .delete()
+    .eq('id', notificationId)
+    .eq('user_id', userId)
+    .select('id')
+    .maybeSingle();
+  if (error) {
+    console.error('[Notifications] DELETE error:', error);
+    return c.json({ error: 'فشل حذف الإشعار' }, 500);
+  }
+  if (!deleted) return c.json({ error: 'الإشعار غير موجود' }, 404);
+  invalidateBootstrapCache();
+  c.set('mutationDelta', {
+    table: 'notifications',
+    action: 'DELETE',
+    record: { id: notificationId, userId }
+  });
   return c.json({ ok: true });
 });
 
@@ -135,7 +210,28 @@ app.post('/test', async (c) => {
 
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   await createNotification(supabase, testEntry);
-  return c.json({ ok: true, message: 'تم إرسال الإشعار التجريبي بنجاح' });
+  const { data: latestNotif } = await supabase
+    .from('notifications')
+    .select('*')
+    .eq('user_id', userId)
+    .eq('type', testEntry.type)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const camelNotif = latestNotif ? toCamelCase(latestNotif) : null;
+  invalidateBootstrapCache();
+  if (camelNotif) {
+    c.set('mutationDelta', {
+      table: 'notifications',
+      action: 'INSERT',
+      record: camelNotif
+    });
+  }
+  return c.json({
+    ok: true,
+    ...(camelNotif ? { notification: camelNotif } : {}),
+    message: 'تم إرسال الإشعار التجريبي بنجاح'
+  });
 });
 
 export default app;

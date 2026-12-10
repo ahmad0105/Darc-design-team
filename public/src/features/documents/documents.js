@@ -72,9 +72,9 @@ export function renderDocThumbnail(doc, fmt = null, variant = 'card') {
         ${useCreds ? 'crossorigin="use-credentials"' : ''}
         ${fallbackStreamUrl ? `data-fallback-src="${esc(fallbackStreamUrl)}"` : ''}
         alt="${esc(doc.originalName || '')}"
-        loading="lazy"
-        decoding="async"
-        style="width:100%;height:100%;object-fit:cover;transition:transform 0.3s ease;"
+        loading="eager"
+        decoding="sync"
+        style="display:block;width:100%;height:100%;object-fit:cover;position:relative;z-index:1;"
         onerror="${onErrorHandler}"
       />
       ${blueprintFallbackHtml}
@@ -97,9 +97,9 @@ export function renderDocThumbnail(doc, fmt = null, variant = 'card') {
         ${useCreds ? 'crossorigin="use-credentials"' : ''}
         ${fallbackStreamUrl ? `data-fallback-src="${esc(fallbackStreamUrl)}"` : ''}
         alt="${esc(doc.originalName || '')}"
-        loading="lazy"
-        decoding="async"
-        style="width:100%;height:100%;object-fit:cover;"
+        loading="eager"
+        decoding="sync"
+        style="display:block;width:100%;height:100%;object-fit:cover;"
         onerror="${onErrorHandler}"
       />
       ${miniFallback}
@@ -420,24 +420,24 @@ function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin
         const shareLink = getDocumentShareableLink(doc);
 
         return `
-          <div class="doc-blueprint-card" data-doc-id="${esc(doc.id)}" style="background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 4px 16px rgba(0,0,0,0.03);transition:transform 0.2s cubic-bezier(0.16,1,0.3,1),box-shadow 0.2s cubic-bezier(0.16,1,0.3,1),border-color 0.2s;">
+          <div class="doc-blueprint-card" data-doc-id="${esc(doc.id)}">
             
             <!-- Blueprint Thumbnail Banner -->
-            <div class="doc-card-banner" data-action="preview-doc" data-doc-id="${esc(doc.id)}" style="height:148px;position:relative;background:var(--surface-soft);overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none;border-bottom:1px solid var(--line);">
+            <div class="doc-card-banner" data-action="preview-doc" data-doc-id="${esc(doc.id)}">
               ${renderDocThumbnail(doc, fmt, 'card')}
 
               <!-- Top Floating Badges (Discipline & Version) -->
               <div style="position:absolute;top:10px;left:10px;right:10px;display:flex;align-items:center;justify-content:space-between;pointer-events:none;z-index:3;">
-                <span style="background:${disc.bg};color:${disc.color};border:1px solid ${disc.border};font-size:10px;font-weight:800;padding:2px 8px;border-radius:6px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);">
+                <span style="background:${disc.bg};color:${disc.color};border:1px solid ${disc.border};font-size:10px;font-weight:800;padding:2px 8px;border-radius:6px;">
                   ${choose(disc.labelAr, disc.labelEn)}
                 </span>
-                <span class="version-badge" style="background:rgba(15,23,42,0.78);color:#ffffff;border:1px solid rgba(255,255,255,0.15);font-size:10px;font-weight:800;padding:2px 8px;border-radius:6px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);">
+                <span class="version-badge" style="background:rgba(15,23,42,0.88);color:#ffffff;border:1px solid rgba(255,255,255,0.18);font-size:10px;font-weight:800;padding:2px 8px;border-radius:6px;">
                   ${version}
                 </span>
               </div>
 
               <!-- Hover Eye Overlay Button -->
-              <div class="doc-card-hover-overlay" style="position:absolute;inset:0;background:rgba(8,14,18,0.45);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);opacity:0;transition:opacity 0.2s ease;display:flex;align-items:center;justify-content:center;z-index:4;">
+              <div class="doc-card-hover-overlay">
                 <span class="btn btn-sm" style="background:#ffffff;color:#0f172a;font-weight:800;font-size:12px;padding:6px 14px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,0.25);display:inline-flex;align-items:center;gap:6px;">
                   ${icon('eye', 14)} <span>${choose('معاينة سريعة', 'Quick Preview')}</span>
                 </span>

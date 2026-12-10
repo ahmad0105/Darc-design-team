@@ -117,7 +117,7 @@ export function showNotifications() {
              data-project-id="${esc(notification.projectId || '')}" 
              data-document-id="${esc(notification.documentId || '')}" 
              data-type="${esc(notification.type || '')}" 
-             style="${borderStyle}${bgStyle}${opacityStyle}text-align:start;width:100%;cursor:pointer;position:relative;display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:10px;transition:all 0.15s ease;">
+             style="${borderStyle}${bgStyle}${opacityStyle}text-align:start;width:100%;cursor:pointer;position:relative;display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:10px;transition:background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;">
           
           <div style="display:flex;align-items:flex-start;gap:10px;flex:1;min-width:0;">
             <span class="attention-icon ${meta.color}" style="flex-shrink:0;margin-top:2px;">${icon(meta.icon, 14)}</span>
@@ -190,13 +190,18 @@ export function showNotifications() {
   }
 
   const body = `${headerActions}${browserBanner}${listHtml}`;
-  const existingModal = document.querySelector('.modal-notifications');
-  const existingBody = existingModal?.querySelector('.modal-body');
-  if (existingBody) {
-    const prevScrollTop = existingBody.scrollTop;
-    existingBody.innerHTML = body;
-    existingBody.scrollTop = prevScrollTop;
+  const existingModal = document.querySelector('.modal.modal-notifications, .modal[data-modal="notifications"]');
+  const existingContent = existingModal?.querySelector('.notif-modal-content, .modal-body');
+  if (existingModal && existingContent) {
+    const prevModalScrollTop = existingModal.scrollTop;
+    const prevContentScrollTop = existingContent.scrollTop;
+    existingContent.innerHTML = body;
+    existingModal.scrollTop = prevModalScrollTop;
+    existingContent.scrollTop = prevContentScrollTop;
     return;
   }
-  document.getElementById('modal-root').innerHTML = modalShell(t('notifications'), choose('تنبيهاتك داخل مساحة العمل والبريد.', 'Your workspace and email notifications.'), body, 'notifications', 'modal-notifications');
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  const wrappedBody = `<div class="notif-modal-content">${body}</div>`;
+  modalRoot.innerHTML = modalShell(t('notifications'), choose('تنبيهاتك داخل مساحة العمل والبريد.', 'Your workspace and email notifications.'), wrappedBody, 'notifications', 'modal-notifications');
 }

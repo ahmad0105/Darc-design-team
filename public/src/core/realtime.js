@@ -207,6 +207,12 @@ export function updateNotificationDotInDom() {
   }
 }
 
+function refreshNotificationsUiIfOpen() {
+  if (typeof showNotifications === 'function' && typeof document !== 'undefined' && document.querySelector('.modal[data-modal="notifications"], .modal-notifications')) {
+    showNotifications();
+  }
+}
+
 /**
  * Play subtle, elegant chime using native Web Audio API (0 KB audio files, Singleton AudioContext)
  */
@@ -584,7 +590,8 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
   const oldRecord = rawOldRecord ? sanitizeRecord(snakeToCamel(rawOldRecord)) : null;
   const targetId = (record && record.id) || (oldRecord && oldRecord.id);
 
-  if (!targetId && actionType !== 'BATCH_REORDER') return false;
+  const isNotificationBatchAction = tableName === 'notifications' && (actionType === 'READ_ALL' || actionType === 'MARK_ALL_READ' || actionType === 'CLEAR_READ');
+  if (!targetId && actionType !== 'BATCH_REORDER' && !isNotificationBatchAction) return false;
 
   // 1. Deduplication: Check if this was an echo of a local mutation performed by this client
   const clientMutId = record?._clientMutationId || record?.clientMutationId || oldRecord?._clientMutationId;
@@ -614,9 +621,10 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
 
   // 1b. Authorization Guard: Prevent cross-project or cross-user data leakage for non-admins
   const isGlobalAdmin = (state.data?.user?.roleId === 'admin') || (state.data?.user?.role_id === 'admin');
-  if (record && tableName === 'notifications') {
-    const targetUserId = record.userId || record.user_id;
-    if (targetUserId && targetUserId !== state.data?.user?.id) {
+  if (tableName === 'notifications') {
+    const authNotif = record || oldRecord;
+    const targetUserId = authNotif?.userId || authNotif?.user_id;
+    if (targetUserId && state.data?.user?.id && targetUserId !== state.data.user.id) {
       return false; // Drop notifications meant for other users
     }
   } else if (!isGlobalAdmin && record) {
@@ -639,7 +647,29 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
   let stateMutated = false;
   const isSoftDeleted = Boolean(record?.deletedAt || record?.deleted_at);
 
-  if (actionType === 'BATCH_REORDER' && Array.isArray(record?.items)) {
+  if (isNotificationBatchAction) {
+    const idSet = Array.isArray(record?.ids) && record.ids.length ? new Set(record.ids) : null;
+    if (actionType === 'READ_ALL' || actionType === 'MARK_ALL_READ') {
+      const nowIso = record?.readAt || new Date().toISOString();
+      collection.forEach((n) => {
+        if (!isNotificationRead(n) || (idSet && idSet.has(n.id) && !n.read)) {
+          n.read = true;
+          n.readAt = n.readAt || nowIso;
+          stateMutated = true;
+        }
+      });
+    } else if (actionType === 'CLEAR_READ') {
+      const prevLen = collection.length;
+      state.data[tableName] = collection.filter((n) => !isNotificationRead(n) && !(idSet && idSet.has(n.id)));
+      if (state.data[tableName].length !== prevLen) {
+        stateMutated = true;
+      }
+    }
+    if (stateMutated) {
+      updateNotificationDotInDom();
+      refreshNotificationsUiIfOpen();
+    }
+  } else if (actionType === 'BATCH_REORDER' && Array.isArray(record?.items)) {
     const affectedProjectIds = new Set();
     const userProjectIds = new Set((state.data?.projects || []).map(p => p.id));
     for (const item of record.items) {
@@ -709,9 +739,7 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
       }
     } else if (tableName === 'notifications') {
       updateNotificationDotInDom();
-      if (typeof showNotifications === 'function' && document.querySelector('.modal[data-modal="notifications"], .modal-notifications')) {
-        showNotifications();
-      }
+      refreshNotificationsUiIfOpen();
     }
   } else if (actionType === 'UPDATE' && record) {
     const idx = collection.findIndex((item) => item.id === targetId);
@@ -735,6 +763,9 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
           collection[idx][key] = val;
         }
       }
+      if (tableName === 'notifications' && record.isRead !== undefined && record.read === undefined) {
+        collection[idx].read = Boolean(record.isRead);
+      }
       stateMutated = true;
     } else {
       collection.unshift(record);
@@ -749,13 +780,14 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
       }
     } else if (tableName === 'notifications') {
       updateNotificationDotInDom();
-      if (typeof showNotifications === 'function' && document.querySelector('.modal[data-modal="notifications"], .modal-notifications')) {
-        showNotifications();
-      }
+      refreshNotificationsUiIfOpen();
     }
   } else if (actionType === 'INSERT' && record) {
     const exists = collection.some((item) => item.id === targetId);
     if (!exists) {
+      if (tableName === 'notifications' && record.isRead !== undefined && record.read === undefined) {
+        record.read = Boolean(record.isRead);
+      }
       collection.unshift(record);
       stateMutated = true;
     }
@@ -766,9 +798,11 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
     } else if (tableName === 'notifications') {
       const currentUserId = state.data?.user?.id;
       const targetUserId = record.userId || record.user_id;
+      const belongsToCurrentUser = !targetUserId || (currentUserId && targetUserId === currentUserId);
       const isRead = isNotificationRead(record);
-      if (currentUserId && targetUserId === currentUserId && !isRead) {
-        updateNotificationDotInDom();
+      updateNotificationDotInDom();
+      refreshNotificationsUiIfOpen();
+      if (belongsToCurrentUser && !isRead) {
         const title = state.lang === 'ar'
           ? (record.titleAr || record.messageAr || record.bodyAr || record.content || record.titleEn || choose('إشعار جديد', 'New notification'))
           : (record.titleEn || record.messageEn || record.bodyEn || (record.content !== record.titleAr && record.content !== record.messageAr ? record.content : '') || record.titleAr || choose('إشعار جديد', 'New notification'));
@@ -793,10 +827,6 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
           tag: record.id || 'darc-alert',
           url: notifUrl
         }).catch(() => {});
-
-        if (typeof showNotifications === 'function' && document.querySelector('.modal-notifications')) {
-          showNotifications();
-        }
       }
     }
   }
@@ -805,8 +835,8 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
     // Invalidate local ETag so next periodic or manual sync knows state progressed
     invalidateBootstrapEtag();
 
-    // 1. Surgical DOM update for tasks and kanban columns (instant response, zero flicker)
-    let didPatchSurgically = false;
+    // 1. Surgical DOM update for tasks, kanban columns, and notifications (instant response, zero flicker)
+    let didPatchSurgically = tableName === 'notifications';
     if (tableName === 'tasks') {
       if ((actionType === 'UPDATE' || actionType === 'DELETE' || isSoftDeleted) && (record || targetId)) {
         didPatchSurgically = patchTaskDomSurgically(targetId, record, isSoftDeleted ? 'DELETE' : actionType);
@@ -919,6 +949,8 @@ export function triggerImmediateSync(source = 'realtime', immediate = false) {
   const runSync = async () => {
     try {
       await loadData(true); // Silent high-performance ETag sync (HTTP 304 if unchanged)
+      updateNotificationDotInDom();
+      refreshNotificationsUiIfOpen();
     } catch (e) {
       console.warn('[Realtime] Sync error:', String(source), e.message);
     }

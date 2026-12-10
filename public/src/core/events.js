@@ -9,7 +9,7 @@ import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskMod
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
 import { exportPortfolioXLS, exportProjectXLS, exportProjectPDF, exportPortfolioPDF, openProjectModal, openCloneModal } from '../features/projects/projects.js';
 import { renderActivation, renderLogin, renderResetPassword, openForcePasswordModal } from '../features/auth/auth.js';
-import { playNotificationChime, isDemoSession, ensureRealtimeConnected, updateNotificationDotInDom } from './realtime.js';
+import { playNotificationChime, isDemoSession, ensureRealtimeConnected, updateNotificationDotInDom, notifyStateMutation, recordRecentLocalMutation } from './realtime.js';
 import { openTemplateModal, getNextAvailableTemplateCode, isTemplateCodeReserved } from '../features/templates/templates.js';
 import { showNotifications } from '../features/notifications/notifications.js';
 import { requestUniversalNotificationPermission, dispatchUniversalNotification, showIOSNotificationGuide } from '../features/notifications/notification-manager.js';
@@ -546,6 +546,39 @@ export async function handleSubmit(event) {
 
 
 
+function refreshOpenNotificationsModal() {
+  if (typeof document !== 'undefined' && document.querySelector('.modal[data-modal="notifications"], .modal-notifications')) {
+    showNotifications();
+  }
+}
+
+async function syncNotificationsFromServer() {
+  const lockKey = 'notif_sync_list';
+  if (_inFlightTaskActions.has(lockKey)) return;
+  _inFlightTaskActions.add(lockKey);
+  try {
+    const res = await api('/api/notifications', { silent: true });
+    if (Array.isArray(res?.notifications) && state.data) {
+      const prev = state.data.notifications || [];
+      const next = res.notifications;
+      const changed = prev.length !== next.length || next.some((n, idx) => {
+        const p = prev[idx];
+        return !p || p.id !== n.id || isNotificationRead(p) !== isNotificationRead(n);
+      });
+      if (changed) {
+        state.data.notifications = next;
+        updateNotificationDotInDom();
+        refreshOpenNotificationsModal();
+        saveOfflineBootstrap(state.data);
+      }
+    }
+  } catch (_) {
+    // Non-fatal silent background refresh
+  } finally {
+    _inFlightTaskActions.delete(lockKey);
+  }
+}
+
 export async function handleClick(event) {
   const dropdown = document.getElementById('mention-dropdown');
   const projectMenu = document.getElementById('project-menu');
@@ -827,39 +860,90 @@ export async function handleClick(event) {
     closeModal();
     return;
   }
+
   if (action === 'show-notifications') {
     const existing = document.querySelector('.modal[data-modal="notifications"], .modal-notifications');
-    if (existing) closeModal();
-    else showNotifications();
+    if (existing) {
+      closeModal();
+    } else {
+      showNotifications();
+      if (!isDemoSession() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        syncNotificationsFromServer();
+      }
+    }
     return;
   }
   if (action === 'delete-notification') {
     event.stopPropagation();
     const notifId = target.dataset.notificationId || target.closest('[data-notification-id]')?.dataset.notificationId;
     if (!notifId) return;
+    const lockKey = `notif_del_${notifId}`;
+    if (_inFlightTaskActions.has(lockKey)) return;
+    _inFlightTaskActions.add(lockKey);
+
+    const list = state.data?.notifications || [];
+    const prevIdx = list.findIndex(n => n.id === notifId);
+    const removedNotif = prevIdx !== -1 ? list[prevIdx] : null;
     if (state.data?.notifications) {
-      state.data.notifications = state.data.notifications.filter(n => n.id !== notifId);
+      state.data.notifications = list.filter(n => n.id !== notifId);
     }
     updateNotificationDotInDom();
-    showNotifications();
-    api(`/api/notifications/${encodeURIComponent(notifId)}`, { method: 'DELETE' }).catch((err) => {
-      console.warn('[Notifications] Failed to delete notification:', err);
-    });
+    refreshOpenNotificationsModal();
+
+    api(`/api/notifications/${encodeURIComponent(notifId)}`, { method: 'DELETE', skipCrossTabBroadcast: true })
+      .then(() => {
+        recordRecentLocalMutation(notifId);
+        notifyStateMutation({ table: 'notifications', action: 'DELETE', record: { id: notifId, userId: state.data?.user?.id } });
+      })
+      .catch((err) => {
+        console.warn('[Notifications] Failed to delete notification:', err);
+        if (removedNotif && state.data) {
+          if (!Array.isArray(state.data.notifications)) state.data.notifications = [];
+          if (!state.data.notifications.some(n => n.id === notifId)) {
+            state.data.notifications.splice(Math.min(prevIdx, state.data.notifications.length), 0, removedNotif);
+          }
+          updateNotificationDotInDom();
+          refreshOpenNotificationsModal();
+        }
+        showToast(err.message || choose('تعذر حذف الإشعار.', 'Failed to delete notification.'), true);
+      })
+      .finally(() => {
+        _inFlightTaskActions.delete(lockKey);
+      });
     return;
   }
   if (action === 'clear-read-notifications') {
     event.stopPropagation();
     const readCount = (state.data?.notifications || []).filter(n => isNotificationRead(n)).length;
     if (!readCount) return;
+    const lockKey = 'notif_clear_read';
+    if (_inFlightTaskActions.has(lockKey)) return;
+    _inFlightTaskActions.add(lockKey);
+
+    const prevNotifications = [...(state.data?.notifications || [])];
     if (state.data?.notifications) {
-      state.data.notifications = state.data.notifications.filter(n => !isNotificationRead(n));
+      state.data.notifications = prevNotifications.filter(n => !isNotificationRead(n));
     }
     updateNotificationDotInDom();
-    showNotifications();
-    showToast(choose('تم مسح التنبيهات المقروءة بنجاح.', 'Read notifications cleared successfully.'));
-    api('/api/notifications/clear-read', { method: 'POST' }).catch((err) => {
-      console.warn('[Notifications] Failed to clear read notifications:', err);
-    });
+    refreshOpenNotificationsModal();
+
+    api('/api/notifications/clear-read', { method: 'POST', skipCrossTabBroadcast: true })
+      .then(() => {
+        notifyStateMutation({ table: 'notifications', action: 'CLEAR_READ', record: { userId: state.data?.user?.id } });
+        showToast(choose('تم مسح التنبيهات المقروءة بنجاح.', 'Read notifications cleared successfully.'));
+      })
+      .catch((err) => {
+        console.warn('[Notifications] Failed to clear read notifications:', err);
+        if (state.data) {
+          state.data.notifications = prevNotifications;
+          updateNotificationDotInDom();
+          refreshOpenNotificationsModal();
+        }
+        showToast(err.message || choose('تعذر مسح التنبيهات المقروءة.', 'Failed to clear read notifications.'), true);
+      })
+      .finally(() => {
+        _inFlightTaskActions.delete(lockKey);
+      });
     return;
   }
   if (action === 'filter-notifications') {
@@ -872,23 +956,45 @@ export async function handleClick(event) {
     event.stopPropagation();
     const notifId = target.dataset.notificationId || target.closest('[data-notification-id]')?.dataset.notificationId;
     if (!notifId) return;
+    const lockKey = `notif_toggle_${notifId}`;
+    if (_inFlightTaskActions.has(lockKey)) return;
     const notif = (state.data?.notifications || []).find(n => n.id === notifId);
     if (!notif) return;
+    _inFlightTaskActions.add(lockKey);
 
+    const prevRead = notif.read;
+    const prevReadAt = notif.readAt;
     const currentRead = isNotificationRead(notif);
     const newRead = !currentRead;
     notif.read = newRead;
     notif.readAt = newRead ? new Date().toISOString() : null;
 
     updateNotificationDotInDom();
-    showNotifications();
+    refreshOpenNotificationsModal();
 
     api(`/api/notifications/${encodeURIComponent(notifId)}`, {
       method: 'PATCH',
+      skipCrossTabBroadcast: true,
       body: JSON.stringify({ read: newRead })
-    }).catch(err => {
-      console.warn('[Notifications] Failed to toggle read status in background:', err);
-    });
+    })
+      .then((res) => {
+        if (res?.notification) Object.assign(notif, res.notification);
+        recordRecentLocalMutation(notifId);
+        notifyStateMutation({ table: 'notifications', action: 'UPDATE', record: res?.notification || notif });
+        updateNotificationDotInDom();
+        refreshOpenNotificationsModal();
+      })
+      .catch((err) => {
+        console.warn('[Notifications] Failed to toggle read status in background:', err);
+        notif.read = prevRead;
+        notif.readAt = prevReadAt;
+        updateNotificationDotInDom();
+        refreshOpenNotificationsModal();
+        showToast(err.message || choose('تعذر تحديث حالة الإشعار.', 'Failed to update notification status.'), true);
+      })
+      .finally(() => {
+        _inFlightTaskActions.delete(lockKey);
+      });
     return;
   }
   if (action === 'enable-browser-notifications') {
@@ -941,11 +1047,12 @@ export async function handleClick(event) {
     showToast(choose('جاري إرسال إشعار تجريبي من السيرفر...', 'Sending test notification from server...'));
     api('/api/notifications/test', {
       method: 'POST',
+      skipCrossTabBroadcast: true,
       body: JSON.stringify({
         messageAr: 'إشعار فحص النظام المباشر — السيرفر والربط اللحظي يعملان بكفاءة',
         messageEn: 'Live System Test — Backend and Realtime are operating smoothly'
       })
-    }).then((res) => {
+    }).then(async (res) => {
       showToast(choose('تم إرسال الإشعار من السيرفر بنجاح!', 'Test notification dispatched from server!'));
 
       const testTitle = res?.notification?.titleAr || choose('إشعار فحص النظام المباشر', 'Live System Test');
@@ -964,10 +1071,13 @@ export async function handleClick(event) {
           state.data.notifications.unshift(res.notification);
         }
         if (state.notificationTab === 'read') state.notificationTab = 'all';
+        recordRecentLocalMutation(res.notification.id);
+        notifyStateMutation({ table: 'notifications', action: 'INSERT', record: res.notification });
         updateNotificationDotInDom();
-        if (document.querySelector('.modal[data-modal="notifications"], .modal-notifications')) {
-          showNotifications();
-        }
+        refreshOpenNotificationsModal();
+      } else {
+        if (state.notificationTab === 'read') state.notificationTab = 'all';
+        await syncNotificationsFromServer();
       }
     }).catch(err => {
       showToast(err.message || choose('فشل إرسال الإشعار التجريبي', 'Failed to send test notification'), true);
@@ -997,16 +1107,34 @@ export async function handleClick(event) {
     const notifId = target.dataset.notificationId || target.closest('[data-notification-id]')?.dataset.notificationId;
     const notif = (state.data?.notifications || []).find(n => n.id === notifId);
 
-    // 1. التحديث الفوري المتفائل (Optimistic Instant Update)
+    // 1. Optimistic instant DOM update (update dot in-place without tearing down modal shell)
     if (notif && !isNotificationRead(notif)) {
+      const prevRead = notif.read;
+      const prevReadAt = notif.readAt;
       notif.read = true;
       notif.readAt = new Date().toISOString();
-      renderApp();
+      updateNotificationDotInDom();
 
       if (notifId) {
-        api(`/api/notifications/${encodeURIComponent(notifId)}`, { method: 'PATCH', body: JSON.stringify({ read: true }) }).catch((err) => {
-          console.warn('[Notifications] Failed to patch read status in background:', err);
-        });
+        api(`/api/notifications/${encodeURIComponent(notifId)}`, {
+          method: 'PATCH',
+          skipCrossTabBroadcast: true,
+          body: JSON.stringify({ read: true })
+        })
+          .then((res) => {
+            if (res?.notification) Object.assign(notif, res.notification);
+            recordRecentLocalMutation(notifId);
+            notifyStateMutation({ table: 'notifications', action: 'UPDATE', record: res?.notification || notif });
+            updateNotificationDotInDom();
+          })
+          .catch((err) => {
+            console.warn('[Notifications] Failed to patch read status in background:', err);
+            notif.read = prevRead;
+            notif.readAt = prevReadAt;
+            updateNotificationDotInDom();
+            refreshOpenNotificationsModal();
+            showToast(err.message || choose('تعذر تحديث حالة الإشعار.', 'Failed to update notification status.'), true);
+          });
       }
     }
 
@@ -1075,14 +1203,30 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'mark-all-notifications-read') {
+    event.stopPropagation();
+    const lockKey = 'notif_read_all';
+    if (_inFlightTaskActions.has(lockKey)) return;
+    _inFlightTaskActions.add(lockKey);
+    const list = state.data?.notifications || [];
+    const prevSnapshots = list.map(n => ({ n, read: n.read, readAt: n.readAt }));
+    const nowIso = new Date().toISOString();
+    list.forEach(n => { n.read = true; n.readAt = n.readAt || nowIso; });
+    updateNotificationDotInDom();
+    refreshOpenNotificationsModal();
     try {
-      await api('/api/notifications/read-all', { method: 'POST' });
-      (state.data?.notifications || []).forEach(n => { n.read = true; n.readAt = new Date().toISOString(); });
-      updateNotificationDotInDom();
-      showNotifications();
+      await api('/api/notifications/read-all', { method: 'POST', skipCrossTabBroadcast: true });
+      notifyStateMutation({ table: 'notifications', action: 'MARK_ALL_READ', record: { userId: state.data?.user?.id, readAt: nowIso } });
       showToast(choose('تم تحديد كافة التنبيهات كمقروءة.', 'All notifications marked as read.'));
     } catch (e) {
-      showToast(e.message, true);
+      prevSnapshots.forEach(({ n, read, readAt }) => {
+        n.read = read;
+        n.readAt = readAt;
+      });
+      updateNotificationDotInDom();
+      refreshOpenNotificationsModal();
+      showToast(e.message || choose('تعذر تحديد التنبيهات كمقروءة.', 'Failed to mark notifications as read.'), true);
+    } finally {
+      _inFlightTaskActions.delete(lockKey);
     }
     return;
   }

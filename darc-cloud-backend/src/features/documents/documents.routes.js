@@ -821,6 +821,8 @@ app.get('/:id', async (c) => {
     if (isThumbnail) {
       const ext = filename.toLowerCase().split('.').pop();
       if (WEB_IMAGE_EXTENSIONS.has(ext) || ext === 'svg') {
+        c.header('Cache-Control', 'private, max-age=86400');
+        c.header('Vary', 'Origin, Cookie');
         return c.redirect(`/assets/${encodeURIComponent(filename)}`, 302);
       }
       return c.json({ error: 'لا تتوفر صورة مصغرة لهذا الملف في بيئة العرض' }, 404);
@@ -854,15 +856,38 @@ app.get('/:id', async (c) => {
     const driveFileId = extractDriveFileId(doc);
 
     if (driveFileId) {
+      const thumbEtag = `"thumb-${doc.id}-${driveFileId}-${thumbSize}"`;
+      const rawFallbackEtag = `"thumb-${doc.id}-${driveFileId}-raw"`;
+      const thumbCacheControl = 'private, max-age=86400, stale-while-revalidate=604800';
+      const fallbackCacheControl = 'private, max-age=3600';
+      const buildThumbHeaders = (etag, cacheControl, contentType = null) => {
+        const headers = new Headers();
+        if (contentType) headers.set('Content-Type', contentType);
+        headers.set('X-Content-Type-Options', 'nosniff');
+        headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+        headers.set('Cache-Control', cacheControl);
+        headers.set('Vary', 'Origin, Cookie');
+        headers.set('ETag', etag);
+        return headers;
+      };
+      const ifNoneMatch = (c.req.header('if-none-match') || '').trim();
+      const clientEtags = ifNoneMatch
+        ? ifNoneMatch.split(',').map((tag) => tag.replace(/^W\//i, '').trim())
+        : [];
+      const matchesEtag = (expected) => clientEtags.includes('*') || clientEtags.includes(expected);
+
+      if (matchesEtag(thumbEtag)) {
+        return new Response(null, { status: 304, headers: buildThumbHeaders(thumbEtag, thumbCacheControl) });
+      }
+
       try {
         const thumbRes = await fetchDriveThumbnail(c.env, driveFileId, thumbSize);
         if (thumbRes && thumbRes.ok) {
-          const headers = new Headers();
-          headers.set('Content-Type', thumbRes.headers.get('content-type') || 'image/jpeg');
-          headers.set('X-Content-Type-Options', 'nosniff');
-          headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
-          headers.set('Cache-Control', 'private, max-age=600');
-          headers.set('Vary', 'Origin, Cookie');
+          const headers = buildThumbHeaders(
+            thumbEtag,
+            thumbCacheControl,
+            thumbRes.headers.get('content-type') || 'image/jpeg'
+          );
           const thumbLen = thumbRes.headers.get('content-length');
           if (thumbLen) headers.set('Content-Length', thumbLen);
           if (isHead) {
@@ -879,6 +904,9 @@ app.get('/:id', async (c) => {
       const ext = String(doc.original_name || '').trim().toLowerCase().split('.').pop();
       const docSize = Number(doc.size) || 0;
       if (WEB_IMAGE_EXTENSIONS.has(ext) && docSize < 8 * 1024 * 1024) {
+        if (matchesEtag(rawFallbackEtag)) {
+          return new Response(null, { status: 304, headers: buildThumbHeaders(rawFallbackEtag, fallbackCacheControl) });
+        }
         try {
           const fallbackRange = isHead ? 'bytes=0-0' : null;
           const upstream = await streamDriveFile(c.env, driveFileId, fallbackRange);
@@ -889,12 +917,7 @@ app.get('/:id', async (c) => {
               upstream.headers.get('content-type') || '',
               { isStream: true, isDownload: false }
             );
-            const headers = new Headers();
-            headers.set('Content-Type', safeMime);
-            headers.set('X-Content-Type-Options', 'nosniff');
-            headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
-            headers.set('Cache-Control', 'private, max-age=300');
-            headers.set('Vary', 'Origin, Cookie');
+            const headers = buildThumbHeaders(rawFallbackEtag, fallbackCacheControl, safeMime);
             if (isHead) {
               const cr = upstream.headers.get('content-range');
               const totalMatch = cr && cr.match(/\/(\d+)$/);
