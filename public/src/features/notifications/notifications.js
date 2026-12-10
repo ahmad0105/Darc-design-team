@@ -190,5 +190,13 @@ export function showNotifications() {
   }
 
   const body = `${headerActions}${browserBanner}${listHtml}`;
+  const existingModal = document.querySelector('.modal-notifications');
+  const existingBody = existingModal?.querySelector('.modal-body');
+  if (existingBody) {
+    const prevScrollTop = existingBody.scrollTop;
+    existingBody.innerHTML = body;
+    existingBody.scrollTop = prevScrollTop;
+    return;
+  }
   document.getElementById('modal-root').innerHTML = modalShell(t('notifications'), choose('تنبيهاتك داخل مساحة العمل والبريد.', 'Your workspace and email notifications.'), body, 'notifications', 'modal-notifications');
 }
