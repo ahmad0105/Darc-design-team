@@ -191,24 +191,65 @@ app.post('/test', async (c) => {
   const userId = c.get('userId');
   const supabase = c.get('supabase');
   const body = await c.req.json().catch(() => ({}));
-  
+
+  const reqLang = String(body.lang || '').trim().toLowerCase() === 'en' ? 'en' : 'ar';
   const safeType = (typeof body.type === 'string' && NOTIFICATION_CATALOG[body.type]) ? body.type : 'general';
+
+  const DEFAULT_TEST_COPY = {
+    ar: {
+      title: 'إشعار فحص النظام المباشر',
+      message: 'هذا إشعار تجريبي مباشر للتأكد من اتصال السيرفر والربط اللحظي بنجاح!'
+    },
+    en: {
+      title: 'Live System Test Notification',
+      message: 'This live test notification verifies backend dispatch and real-time connectivity!'
+    }
+  };
+
+  const localizedTitleRaw = reqLang === 'en'
+    ? (body.titleEn || body.title_en || body.title || DEFAULT_TEST_COPY.en.title)
+    : (body.titleAr || body.title_ar || body.title || DEFAULT_TEST_COPY.ar.title);
+  const localizedMessageRaw = reqLang === 'en'
+    ? (body.messageEn || body.message_en || body.bodyEn || body.body_en || body.message || body.content || DEFAULT_TEST_COPY.en.message)
+    : (body.messageAr || body.message_ar || body.bodyAr || body.body_ar || body.message || body.content || DEFAULT_TEST_COPY.ar.message);
+
+  const localizedTitle = sanitizeString(String(localizedTitleRaw)).slice(0, 200) || DEFAULT_TEST_COPY[reqLang].title;
+  const localizedMessage = sanitizeString(String(localizedMessageRaw)).slice(0, 1000) || DEFAULT_TEST_COPY[reqLang].message;
+  const responseMsg = reqLang === 'en' ? 'Test notification sent successfully' : 'تم إرسال الإشعار التجريبي بنجاح';
+
   const testEntry = {
     userId,
     type: safeType,
-    titleAr: sanitizeString(String(body.titleAr || 'إشعار فحص النظام المباشر 🔔')).slice(0, 200),
-    titleEn: sanitizeString(String(body.titleEn || 'Live System Test Notification 🔔')).slice(0, 200),
-    messageAr: sanitizeString(String(body.messageAr || 'هذا إشعار تجريبي مباشر للتأكد من اتصال السيرفر والربط اللحظي بنجاح!')).slice(0, 1000),
-    messageEn: sanitizeString(String(body.messageEn || 'This live test notification verifies backend dispatch and real-time connectivity!')).slice(0, 1000)
+    lang: reqLang,
+    titleAr: localizedTitle,
+    titleEn: localizedTitle,
+    messageAr: localizedMessage,
+    messageEn: localizedMessage,
+    bodyAr: localizedMessage,
+    bodyEn: localizedMessage,
+    content: localizedMessage
   };
 
   if (isDemo) {
     const { addDemoNotification } = await import('../demo/demo.service.js');
     const notif = addDemoNotification(testEntry);
-    return c.json({ ok: true, isDemo: true, notification: toCamelCase(notif), message: 'تم إرسال الإشعار التجريبي بنجاح' });
+    const localizedDemoNotif = {
+      ...toCamelCase(notif),
+      titleAr: localizedTitle,
+      titleEn: localizedTitle,
+      messageAr: localizedMessage,
+      messageEn: localizedMessage,
+      bodyAr: localizedMessage,
+      bodyEn: localizedMessage,
+      content: localizedMessage,
+      lang: reqLang
+    };
+    return c.json({ ok: true, isDemo: true, lang: reqLang, notification: localizedDemoNotif, message: responseMsg });
   }
 
-  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
+  if (!supabase) {
+    return c.json({ error: reqLang === 'en' ? 'Database is unavailable' : 'قاعدة البيانات غير متاحة' }, 503);
+  }
   await createNotification(supabase, testEntry);
   const { data: latestNotif } = await supabase
     .from('notifications')
@@ -218,7 +259,9 @@ app.post('/test', async (c) => {
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
-  const camelNotif = latestNotif ? toCamelCase(latestNotif) : null;
+  const camelNotif = latestNotif
+    ? { ...toCamelCase(latestNotif), lang: reqLang }
+    : null;
   invalidateBootstrapCache();
   if (camelNotif) {
     c.set('mutationDelta', {
@@ -229,8 +272,9 @@ app.post('/test', async (c) => {
   }
   return c.json({
     ok: true,
+    lang: reqLang,
     ...(camelNotif ? { notification: camelNotif } : {}),
-    message: 'تم إرسال الإشعار التجريبي بنجاح'
+    message: responseMsg
   });
 });
 

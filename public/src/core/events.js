@@ -1044,19 +1044,28 @@ export async function handleClick(event) {
   }
   if (action === 'send-test-notification') {
     event.stopPropagation();
+    const activeLang = state.lang === 'en' ? 'en' : 'ar';
     showToast(choose('جاري إرسال إشعار تجريبي من السيرفر...', 'Sending test notification from server...'));
     api('/api/notifications/test', {
       method: 'POST',
       skipCrossTabBroadcast: true,
       body: JSON.stringify({
+        lang: activeLang,
+        titleAr: 'إشعار فحص النظام المباشر',
+        titleEn: 'Live System Test',
         messageAr: 'إشعار فحص النظام المباشر — السيرفر والربط اللحظي يعملان بكفاءة',
         messageEn: 'Live System Test — Backend and Realtime are operating smoothly'
       })
     }).then(async (res) => {
       showToast(choose('تم إرسال الإشعار من السيرفر بنجاح!', 'Test notification dispatched from server!'));
 
-      const testTitle = res?.notification?.titleAr || choose('إشعار فحص النظام المباشر', 'Live System Test');
-      const testBody = res?.notification?.messageAr || choose('السيرفر والربط اللحظي يعملان بكفاءة على كافة الأجهزة!', 'Backend and realtime operating smoothly on all devices!');
+      const notif = res?.notification;
+      const testTitle = activeLang === 'ar'
+        ? (notif?.titleAr || notif?.titleEn || 'إشعار فحص النظام المباشر')
+        : (notif?.titleEn || notif?.titleAr || 'Live System Test');
+      const testBody = activeLang === 'ar'
+        ? (notif?.messageAr || notif?.bodyAr || notif?.content || notif?.messageEn || 'السيرفر والربط اللحظي يعملان بكفاءة على كافة الأجهزة!')
+        : (notif?.messageEn || notif?.bodyEn || (notif?.content !== notif?.titleAr && notif?.content !== notif?.messageAr ? notif?.content : '') || notif?.messageAr || 'Backend and realtime operating smoothly on all devices!');
 
       // Universal Device Notification (Web Audio + Haptics + ServiceWorker / Notification API / Toast)
       dispatchUniversalNotification({
