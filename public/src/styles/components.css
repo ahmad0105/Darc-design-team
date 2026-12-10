@@ -1226,19 +1226,23 @@ kbd.shortcut-kbd {
   gap: 8px;
   position: relative;
 }
+.chip-item {
+  min-height: 30px;
+  box-sizing: border-box;
+}
 .task-comment-sticky-form textarea {
   flex: 1;
-  min-height: 38px;
+  min-height: 40px;
   max-height: 110px;
   resize: none;
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-soft);
   color: var(--ink);
   font-family: inherit;
   font-size: 12.5px;
-  line-height: 1.45;
+  line-height: 1.4;
   outline: 0;
 }
 .task-comment-sticky-form textarea:focus {

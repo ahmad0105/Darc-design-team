@@ -839,10 +839,10 @@ export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals =
 
   selectedExternals.forEach(ext => {
     html += `
-      <span class="chip-item" style="display:inline-flex;align-items:center;gap:5px;background:var(--teal-soft);border:1px solid var(--teal);border-radius:16px;padding-block:2px;padding-inline:6px 8px;font-size:11px;color:var(--teal);">
-        <span style="display:inline-flex;align-items:center;">${icon('globe', 11)}</span>
+      <span class="chip-item chip-item-external" style="display:inline-flex;align-items:center;gap:5px;background:var(--teal-soft);border:1px solid var(--teal);border-radius:16px;padding-block:2px;padding-inline:4px 8px;font-size:11px;color:var(--teal);min-height:30px;box-sizing:border-box;">
+        <span style="width:24px;height:24px;border-radius:50%;background:var(--teal);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${icon('globe', 12)}</span>
         <span style="font-weight:600;">${esc(ext)}</span>
-        <span style="font-size:9px;background:var(--teal);color:#fff;border-radius:8px;padding:1px 4px;">${choose('خارجي', 'Ext')}</span>
+        <span style="font-size:9px;background:var(--teal);color:#fff;border-radius:8px;padding:1px 5px;">${choose('خارجي', 'Ext')}</span>
         ${canEdit ? `<button type="button" class="btn-remove-chip-ext" data-action="task-remove-external" data-ext="${esc(ext)}" style="border:none;background:none;cursor:pointer;color:var(--teal);padding:0 2px;font-size:13px;line-height:1;" title="${choose('إزالة', 'Remove')}">×</button>` : ''}
       </span>
     `;
@@ -878,16 +878,16 @@ export function renderCollaboratorDropdownHtml(users = [], selectedUserIds = [],
     filteredUsers.forEach(u => {
       const isChecked = selectedUserIds.includes(u.id);
       itemsHtml += `
-        <div class="combobox-user-row" data-action="task-pick-collaborator" data-uid="${esc(u.id)}" style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;border-radius:6px;cursor:pointer;transition:background 0.1s;font-size:12px;margin-bottom:2px;">
-          <div style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
-            <input type="checkbox" class="user-chk" data-uid="${esc(u.id)}" ${isChecked ? 'checked' : ''} style="margin:0;cursor:pointer;pointer-events:none;" />
+        <div class="combobox-user-row" data-action="task-pick-collaborator" data-uid="${esc(u.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:start;box-sizing:border-box;padding:7px 10px;border-radius:6px;cursor:pointer;transition:background 0.1s;font-size:12px;margin-bottom:2px;">
+          <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:start;">
+            <input type="checkbox" class="user-chk" data-uid="${esc(u.id)}" ${isChecked ? 'checked' : ''} style="margin:0;cursor:pointer;pointer-events:none;flex-shrink:0;" />
             ${avatar(u, 'mini-avatar')}
-            <div style="min-width:0;">
-              <strong style="color:var(--ink);display:block;">${esc(choose(u.name, u.nameEn || u.name))}</strong>
-              <span style="font-size:10px;color:var(--muted);display:block;">${esc(choose(u.jobTitleAr, u.jobTitleEn) || u.email || '')}</span>
+            <div style="flex:1;min-width:0;text-align:start;">
+              <strong style="color:var(--ink);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(choose(u.name, u.nameEn || u.name))}</strong>
+              <span style="font-size:10px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(choose(u.jobTitleAr, u.jobTitleEn) || u.email || '')}</span>
             </div>
           </div>
-          ${isChecked ? `<span style="display:inline-flex;align-items:center;color:var(--teal);">${icon('check', 13)}</span>` : ''}
+          ${isChecked ? `<span style="display:inline-flex;align-items:center;color:var(--teal);flex-shrink:0;">${icon('check', 13)}</span>` : ''}
         </div>
       `;
     });
@@ -1360,7 +1360,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
                 </div>
                 <div id="task-comments-list" class="task-comments-list">${renderTaskComments(task)}</div>
                 <form id="task-comment-form" data-task-id="${esc(task.id)}" class="task-comment-sticky-form">
-                  <textarea name="content" id="task-comment-input" rows="1" autocomplete="off" placeholder="${choose('اكتب تعليقاً... (@ للإشارة، Enter للإرسال)', 'Write a comment... (@ mention, Enter to send)')}" required></textarea>
+                  <textarea name="content" id="task-comment-input" rows="1" autocomplete="off" placeholder="${choose('اكتب تعليقاً... (@ للذكر)', 'Write a comment... (@ to mention)')}" required></textarea>
                   <button type="submit" class="btn btn-primary btn-sm" style="flex-shrink:0;">${choose('إرسال', 'Send')}</button>
                   <div id="mention-dropdown" class="task-mention-dropdown" style="display:none;"></div>
                 </form>
