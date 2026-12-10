@@ -6,6 +6,7 @@ import { modalShell, renderLoading, showToast, hideSplashScreen } from '../../sh
 import { loadData, renderApp } from '../../core/router.js';
 import { getOfflineBootstrap, saveOfflineBootstrap, clearOfflineBootstrap } from '../../core/offline.js';
 import { ensureRealtimeConnected } from '../../core/realtime.js';
+import { isPasskeySupported, loginWithPasskey } from './passkey-client.js';
 
 function getAuthCompanyLogo() {
   let logo = '/company-logo.png';
@@ -465,6 +466,11 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         <div id="login-error-container">${messageHtml}</div>
         <div id="turnstile-container" style="margin-bottom:12px;min-height:0;display:flex;justify-content:center;"></div>
         <button class="btn btn-primary btn-block" type="submit">${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrowRight', 16)} ${t('login')}</button>
+        ${isPasskeySupported() ? `
+        <button type="button" id="passkey-login-btn" class="btn btn-soft btn-block" style="margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);">
+          ${icon('lock', 15)}
+          <span>${choose('الدخول باستخدام Apple Passkey / البصمة', 'Sign in with Apple Passkey')}</span>
+        </button>` : ''}
       </form>
       <div class="demo-showcase-box" style="margin-top:20px;padding:14px 16px;border-radius:10px;background:var(--surface-soft, rgba(13,98,105,0.06));border:1px dashed rgba(20,184,166,0.4);display:flex;flex-direction:column;gap:10px;">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
@@ -579,11 +585,19 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
     }
     
     try {
-      const loginRes = await api('/api/auth/login', {
+      let loginRes = await api('/api/auth/login', {
         method: 'POST',
         signal: _loginAbortController.signal,
         body: JSON.stringify({ email, password, turnstileToken, theme: state.theme, lang: state.lang })
       });
+
+      if (loginRes?.requiresPasskey2fa) {
+        if (button) {
+          button.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${icon('lock', 15)} ${choose('يرجى التأكيد عبر Apple Passkey...', 'Confirm with Apple Passkey...')}</span>`;
+        }
+        loginRes = await loginWithPasskey(loginRes.email || email);
+      }
+
       _isLoginSubmitting = false;
       cleanupTurnstile();
       if (typeof localStorage !== 'undefined') {
@@ -697,6 +711,47 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       }
 
       showLoginError(friendlyMessage);
+    }
+  });
+
+  document.getElementById('passkey-login-btn')?.addEventListener('click', async () => {
+    const passkeyBtn = document.getElementById('passkey-login-btn');
+    const typedEmail = String(document.getElementById('login-email')?.value || '').trim();
+    const defaultHtml = passkeyBtn?.innerHTML || '';
+    showLoginError('');
+    if (passkeyBtn) {
+      passkeyBtn.disabled = true;
+      passkeyBtn.innerHTML = `<span>${choose('جاري التحقق عبر Apple Passkey...', 'Verifying Apple Passkey...')}</span>`;
+    }
+    try {
+      const loginRes = await loginWithPasskey(typedEmail);
+      cleanupTurnstile();
+      setSessionIndicator(true);
+      savePreferencesCookies({ theme: state.theme, lang: state.lang });
+      state.view = 'dashboard';
+      if (loginRes?.bootstrap) {
+        state.data = loginRes.bootstrap;
+        saveOfflineBootstrap(loginRes.bootstrap);
+        renderApp();
+        ensureRealtimeConnected();
+        if (typeof window.startLiveSync === 'function') window.startLiveSync();
+        if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
+        loadData(true).catch(() => {});
+        return;
+      }
+      invalidateBootstrapEtag();
+      renderLoading();
+      await loadData();
+      renderApp();
+      ensureRealtimeConnected();
+      if (typeof window.startLiveSync === 'function') window.startLiveSync();
+      if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
+    } catch (err) {
+      if (passkeyBtn) {
+        passkeyBtn.disabled = false;
+        passkeyBtn.innerHTML = defaultHtml;
+      }
+      showLoginError(err?.message || choose('فشل تسجيل الدخول عبر Apple Passkey.', 'Apple Passkey sign-in failed.'));
     }
   });
 

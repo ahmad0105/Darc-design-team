@@ -18,7 +18,7 @@ test('translateArToEn uses primary Llama model and strips quotes/HTML tags', asy
     }
   };
   const translated = await translateArToEn(env, 'مخططات الإنارة الكهربائية');
-  assert.equal(translated, 'alert(1)Electrical Lighting Plans');
+  assert.equal(translated, 'Electrical Lighting Plans');
 });
 
 test('translateArToEn falls back to m2m100 when primary model fails', async () => {

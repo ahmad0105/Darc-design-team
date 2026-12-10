@@ -1106,6 +1106,57 @@ export async function handleClick(event) {
     renderLogin();
     return;
   }
+  if (action === 'register-admin-passkey') {
+    if (!isAdmin() || isDemoSession()) return;
+    const defaultName = (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent || ''))
+      ? 'Apple Passkey'
+      : 'Device Passkey';
+    try {
+      const { registerAdminPasskey } = await import('../features/auth/passkey-client.js');
+      const res = await registerAdminPasskey(defaultName);
+      if (res?.passkey) {
+        state._adminPasskeys = [...(state._adminPasskeys || []), res.passkey];
+        renderView();
+        showToast(choose('تم تسجيل Apple Passkey بنجاح.', 'Apple Passkey registered successfully.'));
+      }
+    } catch (err) {
+      showToast(err?.message || choose('فشل تسجيل Apple Passkey.', 'Failed to register Apple Passkey.'), true);
+    }
+    return;
+  }
+  if (action === 'delete-admin-passkey') {
+    if (!isAdmin() || isDemoSession()) return;
+    const credId = target.dataset.credId;
+    if (!credId) return;
+    try {
+      const res = await api(`/api/auth/passkeys/${encodeURIComponent(credId)}`, { method: 'DELETE' });
+      state._adminPasskeys = (state._adminPasskeys || []).filter((pk) => pk.id !== credId);
+      if (typeof res?.requirePasskey2fa === 'boolean') state._requirePasskey2fa = res.requirePasskey2fa;
+      renderView();
+      showToast(choose('تم حذف مفتاح المرور.', 'Passkey removed.'));
+    } catch (err) {
+      showToast(err?.message || choose('تعذر حذف مفتاح المرور.', 'Failed to remove passkey.'), true);
+    }
+    return;
+  }
+  if (action === 'toggle-passkey-2fa') {
+    if (!isAdmin() || isDemoSession()) return;
+    const nextVal = Boolean(target.checked);
+    try {
+      const res = await api('/api/auth/passkeys/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ requirePasskey2fa: nextVal })
+      });
+      state._requirePasskey2fa = Boolean(res?.requirePasskey2fa);
+      showToast(state._requirePasskey2fa
+        ? choose('تم تفعيل التحقق الثنائي بـ Apple Passkey.', 'Apple Passkey 2FA enabled.')
+        : choose('تم إيقاف التحقق الثنائي بـ Apple Passkey.', 'Apple Passkey 2FA disabled.'));
+    } catch (err) {
+      target.checked = !nextVal;
+      showToast(err?.message || choose('تعذر تحديث إعداد التحقق الثنائي.', 'Failed to update 2FA setting.'), true);
+    }
+    return;
+  }
   if (action === 'logout-all') {
     if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
       window.disconnectSupabaseRealtime('logout_all');
@@ -2371,6 +2422,15 @@ export async function handleClick(event) {
 
     resetScroll();
 
+    if (state.settingsSection === 'security' && isAdmin() && !isDemoSession()) {
+      api('/api/auth/passkeys', { silent: true }).then((pkRes) => {
+        state._adminPasskeys = Array.isArray(pkRes?.passkeys) ? pkRes.passkeys : [];
+        state._requirePasskey2fa = Boolean(pkRes?.requirePasskey2fa);
+        renderView();
+      }).catch(() => {
+        state._adminPasskeys = [];
+      });
+    }
     if (state.settingsSection === 'analytics') {
       getAnalytics().then(({ fetchAnalyticsData }) => {
         fetchAnalyticsData(true).then(() => {

@@ -10,6 +10,7 @@ import { Buffer } from 'node:buffer';
 import projectsApp      from './features/projects/projects.routes.js';
 import tasksApp         from './features/tasks/tasks.routes.js';
 import authApp          from './features/auth/auth.routes.js';
+import { passkeyManageApp, passkeyLoginApp } from './features/auth/passkeys.routes.js';
 import usersApp         from './features/users/users.routes.js';
 import rolesApp         from './features/roles/roles.routes.js';
 import companyApp       from './features/company/company.routes.js';
@@ -32,7 +33,7 @@ import { createErrorHandler } from './core/errors.js';
 import { securityHeadersMiddleware, csrfGuardMiddleware, correlationIdMiddleware, payloadLimitMiddleware, edgeSentryMiddleware, computeClientFingerprint, computeDeviceFingerprint, isAllowedOrigin, runInBackground } from './core/security.js';
 import { authRateLimiter, forgotPasswordRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter, isTurnstileMandatoryForAccount, getAccountAuthLockRemainingSeconds, recordAccountAuthFailure, clearAccountAuthFailure } from './core/rate-limit.js';
 import { getDB } from './core/db.js';
-import { getUserTokenRecord, invalidateBootstrapCache, getBootstrapCache } from './core/cache.js';
+import { getUserTokenRecord, invalidateBootstrapCache, getBootstrapCache, addRevokedJti } from './core/cache.js';
 import { 
   getDemoPayload, 
   resetDemoPayload,
@@ -128,6 +129,7 @@ app.get('/', (c) => c.json({ status: 'success', message: '🚀 DARC Edge API v2'
 
 // Protect sensitive public auth routes against brute-force and credential stuffing
 app.use('/api/auth/login', authRateLimiter());
+app.use('/api/auth/passkey/*', authRateLimiter());
 app.use('/api/auth/forgot-password', forgotPasswordRateLimiter());
 app.use('/api/auth/reset-password', forgotPasswordRateLimiter());
 app.use('/api/auth/activate', authRateLimiter());
@@ -261,9 +263,18 @@ app.post('/api/auth/login', async (c) => {
     updatedCustomFields.lang = preferredLang;
   }
 
+  // Enforce Passkey 2FA when enabled on admin account
+  if (user.custom_fields?.requirePasskey2fa === true && Array.isArray(user.custom_fields?.passkeys) && user.custom_fields.passkeys.length > 0) {
+    return c.json({
+      ok: false,
+      requiresPasskey2fa: true,
+      email: user.email
+    });
+  }
+
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
-  const payload = { userId: user.id, roleId: user.role_id, v: tokenVer, fpt: clientFpt, dfpt: clientDeviceFpt, exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60 };
+  const payload = { userId: user.id, roleId: user.role_id, v: tokenVer, jti: crypto.randomUUID(), fpt: clientFpt, dfpt: clientDeviceFpt, exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60 };
   const token = await sign(payload, c.env.JWT_SECRET);
   setSessionCookie(c, token, 604800);
 
@@ -313,6 +324,34 @@ app.post('/api/auth/login', async (c) => {
 });
 
 app.post('/api/auth/logout', async (c) => {
+  const token = getSessionToken(c);
+  if (token && c.env?.JWT_SECRET) {
+    try {
+      const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
+      if (payload?.userId && payload.userId !== 'usr_demo' && payload?.jti) {
+        addRevokedJti(payload.userId, payload.jti, payload.exp);
+        const persistRevoke = async () => {
+          try {
+            const supabase = getDB(c.env);
+            if (!supabase) return;
+            const { data: uRow } = await supabase.from('users').select('custom_fields').eq('id', payload.userId).maybeSingle();
+            if (uRow) {
+              const nowSec = Math.floor(Date.now() / 1000);
+              const existing = Array.isArray(uRow.custom_fields?.revokedJtis)
+                ? uRow.custom_fields.revokedJtis.filter((r) => r && r.jti && r.jti !== payload.jti && (!r.exp || r.exp > nowSec))
+                : [];
+              const nextRevoked = [...existing, { jti: payload.jti, exp: payload.exp || (nowSec + 7 * 24 * 3600) }].slice(-25);
+              await supabase.from('users').update({
+                custom_fields: { ...(uRow.custom_fields || {}), revokedJtis: nextRevoked },
+                updated_at: new Date().toISOString()
+              }).eq('id', payload.userId);
+            }
+          } catch (e) { /* non-blocking revoke persist */ }
+        };
+        runInBackground(c, persistRevoke());
+      }
+    } catch (e) { /* invalid/expired token on logout */ }
+  }
   clearSessionCookie(c);
   return c.json({ success: true });
 });
@@ -324,6 +363,8 @@ app.use('/api/*', async (c, next) => {
   const publicApiPaths = [
     '/api/auth/login',
     '/api/auth/logout',
+    '/api/auth/passkey/login/options',
+    '/api/auth/passkey/login/verify',
     '/api/auth/forgot-password',
     '/api/auth/reset-password',
     '/api/auth/activate',
@@ -363,6 +404,10 @@ app.use('/api/*', async (c, next) => {
       clearSessionCookie(c);
       return c.json({ error: 'تم تسجيل الخروج من هذه الجلسة، يرجى تسجيل الدخول مجدداً' }, 401);
     }
+    if (payload.jti && Array.isArray(userRec.revokedJtis) && userRec.revokedJtis.some((r) => r && r.jti === payload.jti)) {
+      clearSessionCookie(c);
+      return c.json({ error: 'تم تسجيل الخروج من هذه الجلسة، يرجى تسجيل الدخول مجدداً' }, 401);
+    }
     // Anti-Session Hijacking: Verify cryptographic client fingerprint if bound to token
     if (payload.fpt && payload.userId !== 'usr_demo') {
       const currentFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
@@ -395,6 +440,7 @@ app.use('/api/*', async (c, next) => {
           userId: payload.userId,
           roleId: userRec.roleId || payload.roleId,
           v: userRec.ver || payload.v || 1,
+          jti: crypto.randomUUID(),
           fpt: payload.fpt,
           dfpt: payload.dfpt,
           exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60
@@ -869,6 +915,8 @@ app.use('*', async (c, next) => {
 app.route('/api/audit',          auditApp);
 app.route('/api/projects',      projectsApp);
 app.route('/api/tasks',         tasksApp);
+app.route('/api/auth/passkeys', passkeyManageApp);
+app.route('/api/auth/passkey',  passkeyLoginApp);
 app.route('/api/auth',          authApp);
 app.route('/api/users',         usersApp);
 app.route('/api/roles',         rolesApp);

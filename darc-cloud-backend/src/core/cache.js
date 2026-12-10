@@ -47,7 +47,11 @@ export async function getUserTokenRecord(supabase, userId) {
     const ver = Number(data?.custom_fields?.tokenVersion || 1);
     const status = data?.status || 'active';
     const roleId = data?.role_id || 'team_member';
-    const record = { ver, status, roleId, time: now };
+    const nowSec = Math.floor(now / 1000);
+    const revokedJtis = Array.isArray(data?.custom_fields?.revokedJtis)
+      ? data.custom_fields.revokedJtis.filter((r) => r && r.jti && (!r.exp || r.exp > nowSec))
+      : [];
+    const record = { ver, status, roleId, revokedJtis, time: now };
     _userTokenVersions.set(userId, record);
     return record;
   }).catch(() => ({ ver: 0, status: 'inactive', roleId: 'team_member', transientError: true, time: now }));
@@ -62,6 +66,20 @@ export function setUserTokenVersion(userId, ver) {
   const cached = _userTokenVersions.get(userId);
   if (cached) {
     _userTokenVersions.set(userId, { ...cached, ver, time: Date.now() });
+  }
+}
+
+export function addRevokedJti(userId, jti, exp = 0) {
+  if (!userId || !jti) return;
+  const now = Date.now();
+  const nowSec = Math.floor(now / 1000);
+  const cached = _userTokenVersions.get(userId);
+  if (cached) {
+    const existing = Array.isArray(cached.revokedJtis)
+      ? cached.revokedJtis.filter((r) => r && r.jti && r.jti !== jti && (!r.exp || r.exp > nowSec))
+      : [];
+    const updated = [...existing, { jti, exp: exp || (nowSec + 7 * 24 * 3600) }].slice(-25);
+    _userTokenVersions.set(userId, { ...cached, revokedJtis: updated, time: now });
   }
 }
 

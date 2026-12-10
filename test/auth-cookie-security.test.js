@@ -313,4 +313,32 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     assert.ok(eventsCode.includes('markPendingLogout'), 'events.js must record pending logout when offline');
     assert.ok(realtimeCode.includes('flushPendingLogout'), 'realtime.js online handler must flush pending logout before syncing');
   });
+
+  await t.test('10. Frontend CSP, JTI Revocation, and Admin Passkey Security Guards', async () => {
+    const netlifyToml = fs.readFileSync(path.resolve('netlify.toml'), 'utf8');
+    assert.ok(netlifyToml.includes('Content-Security-Policy ='), 'netlify.toml must enforce frontend Content-Security-Policy');
+    assert.ok(netlifyToml.includes("object-src 'none'"), 'Frontend CSP must forbid object/Flash plugins');
+    assert.ok(netlifyToml.includes("frame-ancestors 'self'"), 'Frontend CSP must restrict frame-ancestors');
+
+    const { sanitizeUserCustomFields } = await import('../darc-cloud-backend/src/utils/transformers.js');
+    const sanitized = sanitizeUserCustomFields({
+      lang: 'ar',
+      revokedJtis: [{ jti: 'secret-jti', exp: 9999999999 }],
+      passkeys: [{ id: 'cred1', publicKey: 'secret-pk' }],
+      webauthnChallenge: { challenge: 'secret-ch' }
+    });
+    assert.strictEqual(sanitized.revokedJtis, undefined, 'revokedJtis must never leak via sanitizeUserCustomFields');
+    assert.strictEqual(sanitized.passkeys, undefined, 'passkeys public keys must never leak via sanitizeUserCustomFields');
+    assert.strictEqual(sanitized.webauthnChallenge, undefined, 'webauthnChallenge must never leak via sanitizeUserCustomFields');
+    assert.strictEqual(sanitized.lang, 'ar', 'safe preferences must be preserved');
+
+    const passkeysUnauthRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkeys', {
+        method: 'GET',
+        headers: { 'Origin': 'https://panel.darc-design.bond' }
+      }),
+      { JWT_SECRET: 'test-jwt-secret-must-be-32-chars-minimum' }
+    );
+    assert.strictEqual(passkeysUnauthRes.status, 401, 'Unauthenticated /api/auth/passkeys must be rejected with 401');
+  });
 });

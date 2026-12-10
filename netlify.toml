@@ -23,6 +23,7 @@
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
     Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://api.darc-design.bond https://darc-cloud-backend.ahmad-hashmi-c.workers.dev https://*.googleusercontent.com https://drive.google.com https://*.supabase.co; media-src 'self' blob: https://api.darc-design.bond https://darc-cloud-backend.ahmad-hashmi-c.workers.dev; connect-src 'self' https://api.darc-design.bond https://darc-cloud-backend.ahmad-hashmi-c.workers.dev wss://yjfmrpwkjstxldnwegob.supabase.co https://yjfmrpwkjstxldnwegob.supabase.co https://challenges.cloudflare.com https://*.googleapis.com; frame-src 'self' blob: https://challenges.cloudflare.com https://drive.google.com https://docs.google.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests"
 
 # Service Worker should never be cached permanently
 [[headers]]

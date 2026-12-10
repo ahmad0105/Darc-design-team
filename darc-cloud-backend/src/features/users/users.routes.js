@@ -631,7 +631,7 @@ app.post('/:id/impersonate', requireAdmin, async (c) => {
   const exp = Math.floor(Date.now() / 1000) + 60 * 60 * 4; // 4 hours
   const clientFpt = await computeClientFingerprint(c, secret);
   const clientDeviceFpt = await computeDeviceFingerprint(c, secret);
-  const token = await sign({ userId: user.id, roleId: user.role_id, v: tokenVer, fpt: clientFpt, dfpt: clientDeviceFpt, exp }, secret);
+  const token = await sign({ userId: user.id, roleId: user.role_id, v: tokenVer, jti: crypto.randomUUID(), fpt: clientFpt, dfpt: clientDeviceFpt, exp }, secret);
   setSessionCookie(c, token, 60 * 60 * 4);
   await logAudit(supabase, { userId: currentUserId, action: 'impersonate', entityType: 'user', entityId: targetId });
   return c.json({ ok: true, user: { id: user.id, roleId: user.role_id } });

@@ -828,6 +828,48 @@ export function renderSettings() {
           <div class="form-actions" style="margin-top:20px"><button type="submit" class="btn btn-primary">${t('save')}</button></div>
         </form>
         <hr style="margin:28px 0;border:0;border-top:1px solid var(--line)">
+        ${isAdmin() && !isDemoSession() ? `
+        <div style="margin-bottom:28px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+            <div>
+              <h3 style="font-size:15px;margin:0 0 4px;display:flex;align-items:center;gap:6px;">
+                ${icon('lock', 16)}
+                <span>${choose('مفاتيح المرور (Apple Passkeys / Touch ID)', 'Apple Passkeys / Biometric Auth')}</span>
+              </h3>
+              <p style="color:var(--muted);font-size:12px;margin:0;">
+                ${choose('تسجيل دخول فوري أو تحقق ثنائي (2FA) لحسابك الإداري عبر Face ID / Touch ID / iCloud Keychain.', 'Passwordless sign-in or 2FA for your admin account via Face ID / Touch ID / iCloud Keychain.')}
+              </p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" data-action="register-admin-passkey">
+              ${icon('plus', 14)} ${choose('إضافة Apple Passkey', 'Add Apple Passkey')}
+            </button>
+          </div>
+          ${Array.isArray(state._adminPasskeys) ? (
+            state._adminPasskeys.length > 0 ? `
+              <div style="display:grid;gap:10px;margin-bottom:14px;">
+                ${state._adminPasskeys.map((pk) => `
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface);">
+                    <div>
+                      <div style="font-weight:700;font-size:13px;color:var(--ink);">${esc(pk.name || 'Apple Passkey')}</div>
+                      <div style="font-size:11px;color:var(--muted);margin-top:2px;">
+                        ${choose('أُضيف:', 'Added:')} ${pk.createdAt ? dateLabel(pk.createdAt) : '-'}
+                        ${pk.lastUsedAt ? ` · ${choose('آخر استخدام:', 'Last used:')} ${dateLabel(pk.lastUsedAt)}` : ''}
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-ghost btn-sm" style="color:var(--red);" data-action="delete-admin-passkey" data-cred-id="${esc(pk.id)}">
+                      ${icon('trash', 14)} ${choose('حذف', 'Remove')}
+                    </button>
+                  </div>
+                `).join('')}
+              </div>
+              <label style="display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:var(--surface-soft);border:1px solid var(--line);cursor:pointer;font-size:12px;">
+                <input type="checkbox" data-action="toggle-passkey-2fa" ${state._requirePasskey2fa ? 'checked' : ''} style="accent-color:var(--teal);width:16px;height:16px;" />
+                <span><strong>${choose('إلزام التحقق عبر Passkey بعد كلمة المرور (2FA)', 'Require Apple Passkey 2FA after password')}</strong></span>
+              </label>
+            ` : `<p style="font-size:12px;color:var(--muted);margin:0;">${choose('لا توجد مفاتيح مرور مسجلة بعد. اضغط "إضافة Apple Passkey" لتسجيل جهازك.', 'No passkeys registered yet. Click "Add Apple Passkey" to enroll this device.')}</p>`
+          ) : `<p style="font-size:12px;color:var(--muted);margin:0;">${choose('جاري تحميل مفاتيح المرور...', 'Loading passkeys...')}</p>`}
+        </div>
+        <hr style="margin:28px 0;border:0;border-top:1px solid var(--line)">` : ''}
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;">
           <div>
             <h3 style="font-size:14px;margin:0 0 4px">${choose('تسجيل الخروج من كل الأجهزة', 'Sign out of all devices')}</h3>

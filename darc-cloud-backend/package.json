@@ -13,6 +13,7 @@
   "type": "module",
   "description": "",
   "dependencies": {
+    "@simplewebauthn/server": "^14.2.0",
     "@supabase/supabase-js": "^2.115.0",
     "hono": "^4.13.7"
   },

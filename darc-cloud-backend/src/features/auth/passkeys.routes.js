@@ -1,0 +1,578 @@
+import { Hono } from 'hono';
+import { sign } from 'hono/jwt';
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import {
+  generateRegistrationOptions,
+  verifyRegistrationResponse,
+  generateAuthenticationOptions,
+  verifyAuthenticationResponse
+} from '@simplewebauthn/server';
+import { getDB } from '../../core/db.js';
+import { getBootstrapCache } from '../../core/cache.js';
+import { setSessionCookie, isSecureRequest } from '../../core/cookie.js';
+import { computeClientFingerprint, computeDeviceFingerprint, isAllowedOrigin, runInBackground } from '../../core/security.js';
+import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
+
+const WEBAUTHN_CHALLENGE_COOKIE = 'darc_webauthn_ch';
+const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const MAX_PASSKEYS_PER_ADMIN = 10;
+
+function isAdminUserRecord(user) {
+  if (!user) return false;
+  const roleId = user.role_id || user.roleId;
+  return roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || user.id === 'usr_ahmad';
+}
+
+function resolveWebAuthnContext(c) {
+  const rawOrigin = c.req.header('origin');
+  let origin = 'https://panel.darc-design.bond';
+  if (rawOrigin && isAllowedOrigin(rawOrigin)) {
+    try {
+      origin = new URL(rawOrigin).origin;
+    } catch (_) {}
+  }
+  let hostname = 'panel.darc-design.bond';
+  try {
+    hostname = new URL(origin).hostname.toLowerCase();
+  } catch (_) {}
+
+  const rpID = (hostname === 'darc-design.bond' || hostname.endsWith('.darc-design.bond'))
+    ? 'darc-design.bond'
+    : hostname;
+
+  return { origin, rpID, rpName: 'DARC Design Team' };
+}
+
+function bufferToBase64Url(buf) {
+  return Buffer.from(buf).toString('base64url');
+}
+
+function base64UrlToUint8Array(str) {
+  return new Uint8Array(Buffer.from(str, 'base64url'));
+}
+
+async function signChallengeCookieValue(payloadObj, secret) {
+  const encoded = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(String(secret || 'darc-webauthn-fallback')),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(encoded));
+  const sig = Buffer.from(sigBuf).toString('base64url');
+  return `${encoded}.${sig}`;
+}
+
+async function verifyChallengeCookieValue(cookieVal, secret) {
+  if (!cookieVal || typeof cookieVal !== 'string' || !cookieVal.includes('.')) return null;
+  const [encoded, sig] = cookieVal.split('.');
+  if (!encoded || !sig) return null;
+  try {
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(String(secret || 'darc-webauthn-fallback')),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    const sigBytes = base64UrlToUint8Array(sig);
+    const valid = await crypto.subtle.verify('HMAC', key, sigBytes, new TextEncoder().encode(encoded));
+    if (!valid) return null;
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (!parsed || !parsed.challenge || !parsed.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function toSafeUserProfile(row) {
+  const { password_hash, invite_token, ...safe } = row;
+  if (safe.custom_fields) {
+    safe.custom_fields = sanitizeUserCustomFields(safe.custom_fields);
+  }
+  return toCamelCase(safe);
+}
+
+// 1. Authenticated Admin Passkey Management Routes (/api/auth/passkeys/*)
+export const passkeyManageApp = new Hono();
+
+passkeyManageApp.get('/', async (c) => {
+  if (c.get('isDemo')) {
+    return c.json({ passkeys: [], requirePasskey2fa: false, isDemo: true });
+  }
+  const userId = c.get('userId');
+  const roleId = c.get('roleId');
+  if (!isAdminUserRecord({ id: userId, roleId })) {
+    return c.json({ error: 'مفاتيح المرور (Passkeys) متاحة لحساب مدير النظام فقط.' }, 403);
+  }
+  const supabase = getDB(c.env);
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+
+  const { data: user, error } = await supabase
+    .from('users')
+    .select('id, custom_fields')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error || !user) {
+    return c.json({ error: 'المستخدم غير موجود' }, 404);
+  }
+
+  const rawPasskeys = Array.isArray(user.custom_fields?.passkeys) ? user.custom_fields.passkeys : [];
+  const safePasskeys = rawPasskeys.map((pk) => ({
+    id: pk.id,
+    name: pk.name || 'Apple Passkey',
+    deviceType: pk.deviceType || 'multiDevice',
+    backedUp: Boolean(pk.backedUp),
+    createdAt: pk.createdAt || null,
+    lastUsedAt: pk.lastUsedAt || null
+  }));
+
+  return c.json({
+    passkeys: safePasskeys,
+    requirePasskey2fa: Boolean(user.custom_fields?.requirePasskey2fa && safePasskeys.length > 0)
+  });
+});
+
+passkeyManageApp.post('/register/options', async (c) => {
+  if (c.get('isDemo')) {
+    return c.json({ error: 'غير متاح في الوضع التجريبي' }, 403);
+  }
+  const userId = c.get('userId');
+  const roleId = c.get('roleId');
+  if (!isAdminUserRecord({ id: userId, roleId })) {
+    return c.json({ error: 'تسجيل Passkey متاح لحساب مدير النظام فقط.' }, 403);
+  }
+  const supabase = getDB(c.env);
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+
+  const { data: user, error } = await supabase
+    .from('users')
+    .select('id, email, name, role_id, status, custom_fields')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error || !user || user.status !== 'active') {
+    return c.json({ error: 'الحساب غير متاح' }, 404);
+  }
+
+  const existingPasskeys = Array.isArray(user.custom_fields?.passkeys) ? user.custom_fields.passkeys : [];
+  if (existingPasskeys.length >= MAX_PASSKEYS_PER_ADMIN) {
+    return c.json({ error: 'تم الوصول إلى الحد الأقصى لمفاتيح المرور المسجلة (10).' }, 400);
+  }
+
+  const { origin, rpID, rpName } = resolveWebAuthnContext(c);
+  const options = await generateRegistrationOptions({
+    rpName,
+    rpID,
+    userName: user.email || user.id,
+    userDisplayName: user.name || user.email || 'Admin',
+    attestationType: 'none',
+    authenticatorSelection: {
+      residentKey: 'required',
+      requireResidentKey: true,
+      userVerification: 'required'
+    },
+    excludeCredentials: existingPasskeys.map((pk) => ({
+      id: pk.id,
+      transports: Array.isArray(pk.transports) ? pk.transports : undefined
+    }))
+  });
+
+  const nextCustomFields = {
+    ...(user.custom_fields || {}),
+    webauthnChallenge: {
+      challenge: options.challenge,
+      rpID,
+      origin,
+      exp: Date.now() + CHALLENGE_TTL_MS
+    }
+  };
+
+  const { error: upErr } = await supabase
+    .from('users')
+    .update({ custom_fields: nextCustomFields, updated_at: new Date().toISOString() })
+    .eq('id', user.id);
+
+  if (upErr) {
+    return c.json({ error: 'تعذر حفظ تحدي التحقق' }, 500);
+  }
+
+  return c.json(options);
+});
+
+passkeyManageApp.post('/register/verify', async (c) => {
+  if (c.get('isDemo')) {
+    return c.json({ error: 'غير متاح في الوضع التجريبي' }, 403);
+  }
+  const userId = c.get('userId');
+  const roleId = c.get('roleId');
+  if (!isAdminUserRecord({ id: userId, roleId })) {
+    return c.json({ error: 'تسجيل Passkey متاح لحساب مدير النظام فقط.' }, 403);
+  }
+  const supabase = getDB(c.env);
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+
+  const body = await c.req.json().catch(() => ({}));
+  const credential = body.credential;
+  const label = typeof body.name === 'string' && body.name.trim()
+    ? body.name.trim().slice(0, 60)
+    : 'Apple Passkey';
+
+  if (!credential || !credential.id || !credential.response) {
+    return c.json({ error: 'بيانات مفتاح المرور غير مكتملة.' }, 400);
+  }
+
+  const { data: user, error } = await supabase
+    .from('users')
+    .select('id, custom_fields')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error || !user) {
+    return c.json({ error: 'المستخدم غير موجود' }, 404);
+  }
+
+  const pending = user.custom_fields?.webauthnChallenge;
+  if (!pending || !pending.challenge || !pending.exp || Date.now() > pending.exp) {
+    return c.json({ error: 'انتهت صلاحية جلسة تسجيل Passkey، يرجى المحاولة مجدداً.' }, 400);
+  }
+
+  let verification;
+  try {
+    verification = await verifyRegistrationResponse({
+      response: credential,
+      expectedChallenge: pending.challenge,
+      expectedOrigin: pending.origin,
+      expectedRPID: pending.rpID,
+      requireUserVerification: true
+    });
+  } catch (err) {
+    return c.json({ error: 'فشل التحقق من التوقيع الرقمي لـ Passkey.' }, 400);
+  }
+
+  if (!verification.verified || !verification.registrationInfo) {
+    return c.json({ error: 'لم يتم اعتماد مفتاح المرور.' }, 400);
+  }
+
+  const { credential: regCred, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
+  const existingPasskeys = Array.isArray(user.custom_fields?.passkeys) ? user.custom_fields.passkeys : [];
+  const filtered = existingPasskeys.filter((pk) => pk.id !== regCred.id);
+  const nowIso = new Date().toISOString();
+
+  const newEntry = {
+    id: regCred.id,
+    publicKey: bufferToBase64Url(regCred.publicKey),
+    counter: regCred.counter || 0,
+    transports: Array.isArray(credential.response?.transports) ? credential.response.transports : ['internal'],
+    deviceType: credentialDeviceType || 'multiDevice',
+    backedUp: Boolean(credentialBackedUp),
+    name: label,
+    createdAt: nowIso,
+    lastUsedAt: null
+  };
+
+  const nextCustomFields = {
+    ...(user.custom_fields || {}),
+    passkeys: [...filtered, newEntry].slice(-MAX_PASSKEYS_PER_ADMIN)
+  };
+  delete nextCustomFields.webauthnChallenge;
+
+  const { error: saveErr } = await supabase
+    .from('users')
+    .update({ custom_fields: nextCustomFields, updated_at: nowIso })
+    .eq('id', user.id);
+
+  if (saveErr) {
+    return c.json({ error: 'تعذر حفظ مفتاح المرور.' }, 500);
+  }
+
+  await supabase.from('audit_logs').insert([{
+    user_id: user.id,
+    action: 'register_passkey',
+    entity_type: 'user',
+    entity_id: user.id,
+    details: { name: label, deviceType: newEntry.deviceType, backedUp: newEntry.backedUp }
+  }]).catch(() => {});
+
+  return c.json({
+    ok: true,
+    passkey: {
+      id: newEntry.id,
+      name: newEntry.name,
+      deviceType: newEntry.deviceType,
+      backedUp: newEntry.backedUp,
+      createdAt: newEntry.createdAt,
+      lastUsedAt: null
+    }
+  });
+});
+
+passkeyManageApp.patch('/settings', async (c) => {
+  if (c.get('isDemo')) {
+    return c.json({ error: 'غير متاح في الوضع التجريبي' }, 403);
+  }
+  const userId = c.get('userId');
+  const roleId = c.get('roleId');
+  if (!isAdminUserRecord({ id: userId, roleId })) {
+    return c.json({ error: 'غير مصرح.' }, 403);
+  }
+  const supabase = getDB(c.env);
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+
+  const body = await c.req.json().catch(() => ({}));
+  const requirePasskey2fa = Boolean(body.requirePasskey2fa);
+
+  const { data: user, error } = await supabase
+    .from('users')
+    .select('id, custom_fields')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error || !user) {
+    return c.json({ error: 'المستخدم غير موجود' }, 404);
+  }
+
+  const existingPasskeys = Array.isArray(user.custom_fields?.passkeys) ? user.custom_fields.passkeys : [];
+  if (requirePasskey2fa && existingPasskeys.length === 0) {
+    return c.json({ error: 'يجب تسجيل Apple Passkey واحد على الأقل قبل تفعيل التحقق الثنائي الإلزامي.' }, 400);
+  }
+
+  const nextCustomFields = {
+    ...(user.custom_fields || {}),
+    requirePasskey2fa
+  };
+
+  const { error: upErr } = await supabase
+    .from('users')
+    .update({ custom_fields: nextCustomFields, updated_at: new Date().toISOString() })
+    .eq('id', user.id);
+
+  if (upErr) return c.json({ error: 'فشل تحديث الإعداد.' }, 500);
+
+  return c.json({ ok: true, requirePasskey2fa });
+});
+
+passkeyManageApp.delete('/:credId', async (c) => {
+  if (c.get('isDemo')) {
+    return c.json({ error: 'غير متاح في الوضع التجريبي' }, 403);
+  }
+  const userId = c.get('userId');
+  const roleId = c.get('roleId');
+  if (!isAdminUserRecord({ id: userId, roleId })) {
+    return c.json({ error: 'غير مصرح.' }, 403);
+  }
+  const credId = decodeURIComponent(c.req.param('credId') || '');
+  if (!credId) return c.json({ error: 'معرف المفتاح مطلوب.' }, 400);
+
+  const supabase = getDB(c.env);
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+
+  const { data: user, error } = await supabase
+    .from('users')
+    .select('id, custom_fields')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error || !user) return c.json({ error: 'المستخدم غير موجود' }, 404);
+
+  const existingPasskeys = Array.isArray(user.custom_fields?.passkeys) ? user.custom_fields.passkeys : [];
+  const remaining = existingPasskeys.filter((pk) => pk.id !== credId);
+  const nextCustomFields = {
+    ...(user.custom_fields || {}),
+    passkeys: remaining,
+    requirePasskey2fa: remaining.length > 0 ? Boolean(user.custom_fields?.requirePasskey2fa) : false
+  };
+
+  const { error: upErr } = await supabase
+    .from('users')
+    .update({ custom_fields: nextCustomFields, updated_at: new Date().toISOString() })
+    .eq('id', user.id);
+
+  if (upErr) return c.json({ error: 'تعذر حذف المفتاح.' }, 500);
+
+  return c.json({ ok: true, requirePasskey2fa: nextCustomFields.requirePasskey2fa });
+});
+
+// 2. Public Passkey Login Routes (/api/auth/passkey/*)
+export const passkeyLoginApp = new Hono();
+
+passkeyLoginApp.post('/login/options', async (c) => {
+  const supabase = getDB(c.env);
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+
+  const body = await c.req.json().catch(() => ({}));
+  const cleanEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+
+  let allowCredentials = [];
+  if (cleanEmail) {
+    const { data: user } = await supabase
+      .from('users')
+      .select('id, role_id, status, custom_fields')
+      .ilike('email', cleanEmail)
+      .maybeSingle();
+
+    if (user && user.status === 'active' && isAdminUserRecord(user)) {
+      const pks = Array.isArray(user.custom_fields?.passkeys) ? user.custom_fields.passkeys : [];
+      allowCredentials = pks.map((pk) => ({
+        id: pk.id,
+        transports: Array.isArray(pk.transports) ? pk.transports : undefined
+      }));
+    }
+    if (allowCredentials.length === 0) {
+      return c.json({ error: 'لا يوجد Apple Passkey مسجل لهذا الحساب الإداري.' }, 404);
+    }
+  }
+
+  const { origin, rpID } = resolveWebAuthnContext(c);
+  const options = await generateAuthenticationOptions({
+    rpID,
+    userVerification: 'required',
+    allowCredentials: allowCredentials.length > 0 ? allowCredentials : undefined
+  });
+
+  const signedChallenge = await signChallengeCookieValue(
+    { challenge: options.challenge, rpID, origin, exp: Date.now() + CHALLENGE_TTL_MS },
+    c.env?.JWT_SECRET
+  );
+
+  setCookie(c, WEBAUTHN_CHALLENGE_COOKIE, signedChallenge, {
+    path: '/',
+    httpOnly: true,
+    secure: isSecureRequest(c),
+    sameSite: 'Strict',
+    maxAge: 300
+  });
+
+  return c.json(options);
+});
+
+passkeyLoginApp.post('/login/verify', async (c) => {
+  const supabase = getDB(c.env);
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+
+  const rawChallengeCookie = getCookie(c, WEBAUTHN_CHALLENGE_COOKIE);
+  deleteCookie(c, WEBAUTHN_CHALLENGE_COOKIE, {
+    path: '/',
+    httpOnly: true,
+    secure: isSecureRequest(c),
+    sameSite: 'Strict'
+  });
+
+  const challengeData = await verifyChallengeCookieValue(rawChallengeCookie, c.env?.JWT_SECRET);
+  if (!challengeData) {
+    return c.json({ error: 'انتهت صلاحية جلسة التحقق بـ Passkey، يرجى المحاولة مجدداً.' }, 400);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const credential = body.credential;
+  if (!credential || !credential.id || !credential.response) {
+    return c.json({ error: 'بيانات التحقق غير صالحة.' }, 400);
+  }
+
+  const { data: admins, error: queryErr } = await supabase
+    .from('users')
+    .select('*')
+    .in('role_id', ['admin', 'owner', 'superadmin']);
+
+  if (queryErr || !Array.isArray(admins)) {
+    return c.json({ error: 'تعذر التحقق من بيانات الحساب.' }, 500);
+  }
+
+  let matchedUser = null;
+  let matchedPasskey = null;
+  for (const candidate of admins) {
+    if (!candidate || candidate.status !== 'active' || !isAdminUserRecord(candidate)) continue;
+    const pks = Array.isArray(candidate.custom_fields?.passkeys) ? candidate.custom_fields.passkeys : [];
+    const found = pks.find((pk) => pk && pk.id === credential.id);
+    if (found) {
+      matchedUser = candidate;
+      matchedPasskey = found;
+      break;
+    }
+  }
+
+  if (!matchedUser || !matchedPasskey) {
+    return c.json({ error: 'مفتاح المرور غير مسجل أو الحساب غير نشط.' }, 401);
+  }
+
+  let verification;
+  try {
+    verification = await verifyAuthenticationResponse({
+      response: credential,
+      expectedChallenge: challengeData.challenge,
+      expectedOrigin: challengeData.origin,
+      expectedRPID: challengeData.rpID,
+      credential: {
+        id: matchedPasskey.id,
+        publicKey: base64UrlToUint8Array(matchedPasskey.publicKey),
+        counter: Number(matchedPasskey.counter || 0),
+        transports: Array.isArray(matchedPasskey.transports) ? matchedPasskey.transports : undefined
+      },
+      requireUserVerification: true
+    });
+  } catch (err) {
+    return c.json({ error: 'فشل التحقق البيومتري من Apple Passkey.' }, 401);
+  }
+
+  if (!verification.verified) {
+    return c.json({ error: 'لم يتم تأكيد الهوية عبر Passkey.' }, 401);
+  }
+
+  const nowIso = new Date().toISOString();
+  const updatedPasskeys = (matchedUser.custom_fields?.passkeys || []).map((pk) => (
+    pk.id === matchedPasskey.id
+      ? { ...pk, counter: verification.authenticationInfo.newCounter, lastUsedAt: nowIso }
+      : pk
+  ));
+  const updatedCustomFields = {
+    ...(matchedUser.custom_fields || {}),
+    passkeys: updatedPasskeys,
+    lastLoginAt: nowIso,
+    lastActiveAt: nowIso
+  };
+  if (body.theme === 'dark' || body.theme === 'light') updatedCustomFields.theme = body.theme;
+  if (body.lang === 'ar' || body.lang === 'en') updatedCustomFields.lang = body.lang;
+
+  const tokenVer = Number(matchedUser.custom_fields?.tokenVersion || 1);
+  const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
+  const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
+  const jwtPayload = {
+    userId: matchedUser.id,
+    roleId: matchedUser.role_id,
+    v: tokenVer,
+    jti: crypto.randomUUID(),
+    fpt: clientFpt,
+    dfpt: clientDeviceFpt,
+    exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60
+  };
+  const sessionToken = await sign(jwtPayload, c.env.JWT_SECRET);
+  setSessionCookie(c, sessionToken, 604800);
+
+  runInBackground(c, (async () => {
+    try {
+      await supabase.from('users').update({
+        custom_fields: updatedCustomFields,
+        last_login_at: nowIso,
+        last_active_at: nowIso,
+        updated_at: nowIso
+      }).eq('id', matchedUser.id);
+      await supabase.from('audit_logs').insert([{
+        user_id: matchedUser.id,
+        action: 'login_passkey',
+        entity_type: 'user',
+        entity_id: matchedUser.id
+      }]);
+    } catch (_) {}
+  })());
+
+  const warmCache = getBootstrapCache(`${matchedUser.id}:${matchedUser.role_id}`);
+  return c.json({
+    ok: true,
+    user: toSafeUserProfile({ ...matchedUser, custom_fields: updatedCustomFields, last_login_at: nowIso, last_active_at: nowIso }),
+    bootstrap: warmCache?.payload || null
+  });
+});
