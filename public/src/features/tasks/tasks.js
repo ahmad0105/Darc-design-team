@@ -851,6 +851,47 @@ export function buildAssigneeChipsHtml(selectedUserIds = [], selectedExternals =
   return html;
 }
 
+export function renderPrimaryAssigneeDropdownHtml(users = [], selectedAssigneeId = '', searchTerm = '') {
+  const term = (searchTerm || '').trim().toLowerCase();
+  const filteredUsers = users.filter(u => {
+    if (!u || (u.status === 'inactive' && u.id !== selectedAssigneeId)) return false;
+    if (!term) return true;
+    const n1 = (u.name || '').toLowerCase();
+    const n2 = (u.nameEn || '').toLowerCase();
+    const email = (u.email || '').toLowerCase();
+    return n1.includes(term) || n2.includes(term) || email.includes(term);
+  });
+
+  let html = `
+    <button type="button" class="combobox-user-row ${!selectedAssigneeId ? 'is-selected' : ''}" data-action="task-set-assignee" data-user-id="">
+      <div class="combobox-user-text">
+        <strong>${choose('— بدون تحديد —', '— Unassigned —')}</strong>
+        <span>${choose('إزالة المسؤول الأساسي', 'Clear primary assignee')}</span>
+      </div>
+      ${!selectedAssigneeId ? `<span class="combobox-user-check">${icon('check', 14)}</span>` : ''}
+    </button>
+  `;
+
+  filteredUsers.forEach(u => {
+    const isSel = selectedAssigneeId === u.id;
+    html += `
+      <button type="button" class="combobox-user-row ${isSel ? 'is-selected' : ''}" data-action="task-set-assignee" data-user-id="${esc(u.id)}">
+        ${avatar(u, 'mini-avatar')}
+        <div class="combobox-user-text">
+          <strong>${esc(choose(u.name, u.nameEn || u.name))}</strong>
+          <span>${esc(choose(u.jobTitleAr, u.jobTitleEn) || u.email || '')}</span>
+        </div>
+        ${isSel ? `<span class="combobox-user-check">${icon('check', 14)}</span>` : ''}
+      </button>
+    `;
+  });
+
+  if (!filteredUsers.length && term) {
+    html += `<div class="task-library-empty">${choose('لا توجد نتائج مطابقة', 'No matching users')}</div>`;
+  }
+  return html;
+}
+
 export function renderCollaboratorDropdownHtml(users = [], selectedUserIds = [], primaryAssigneeId = '', searchTerm = '') {
   const term = (searchTerm || '').trim().toLowerCase();
   const filteredUsers = users.filter(u => {
@@ -878,17 +919,15 @@ export function renderCollaboratorDropdownHtml(users = [], selectedUserIds = [],
     filteredUsers.forEach(u => {
       const isChecked = selectedUserIds.includes(u.id);
       itemsHtml += `
-        <div class="combobox-user-row" data-action="task-pick-collaborator" data-uid="${esc(u.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:start;box-sizing:border-box;padding:7px 10px;border-radius:6px;cursor:pointer;transition:background 0.1s;font-size:12px;margin-bottom:2px;">
-          <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:start;">
-            <input type="checkbox" class="user-chk" data-uid="${esc(u.id)}" ${isChecked ? 'checked' : ''} style="margin:0;cursor:pointer;pointer-events:none;flex-shrink:0;" />
-            ${avatar(u, 'mini-avatar')}
-            <div style="flex:1;min-width:0;text-align:start;">
-              <strong style="color:var(--ink);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(choose(u.name, u.nameEn || u.name))}</strong>
-              <span style="font-size:10px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(choose(u.jobTitleAr, u.jobTitleEn) || u.email || '')}</span>
-            </div>
+        <button type="button" class="combobox-user-row ${isChecked ? 'is-selected' : ''}" data-action="task-pick-collaborator" data-uid="${esc(u.id)}">
+          <input type="checkbox" class="user-chk" data-uid="${esc(u.id)}" ${isChecked ? 'checked' : ''} tabindex="-1" />
+          ${avatar(u, 'mini-avatar')}
+          <div class="combobox-user-text">
+            <strong>${esc(choose(u.name, u.nameEn || u.name))}</strong>
+            <span>${esc(choose(u.jobTitleAr, u.jobTitleEn) || u.email || '')}</span>
           </div>
-          ${isChecked ? `<span style="display:inline-flex;align-items:center;color:var(--teal);flex-shrink:0;">${icon('check', 13)}</span>` : ''}
-        </div>
+          ${isChecked ? `<span class="combobox-user-check">${icon('check', 14)}</span>` : ''}
+        </button>
       `;
     });
   }
@@ -993,11 +1032,10 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
   const activePriority = task?.priority || 'medium';
   const templatesList = state.data?.templates || [];
 
-  const projectMemberIds = Array.isArray(activeProject?.memberIds) ? activeProject.memberIds : [];
-  const quickUsersPool = [
-    ...activeUsers.filter(u => u.id === currentUserId || u.id === selectedAssigneeId || projectMemberIds.includes(u.id)),
-    ...activeUsers.filter(u => u.id !== currentUserId && u.id !== selectedAssigneeId && !projectMemberIds.includes(u.id))
-  ].slice(0, 6);
+  const selectedAssigneeUser = activeUsers.find(u => u.id === selectedAssigneeId) || null;
+  const selectedAssigneeLabel = selectedAssigneeUser
+    ? choose(selectedAssigneeUser.name, selectedAssigneeUser.nameEn || selectedAssigneeUser.name)
+    : '';
 
   const canSelectStatus = (key) => {
     if (task?.status === key) return true;
@@ -1095,24 +1133,23 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
         ` : ''}
       </div>
 
-      <div class="field" style="margin-bottom:10px;">
+      <div class="field" style="position:relative;margin-bottom:10px;">
         <label>${choose('المسؤول الأساسي', 'Primary Assignee')}</label>
-        <div class="task-quick-assignees" id="task-quick-assignees">
-          ${quickUsersPool.map(u => {
-            const isSelected = selectedAssigneeId === u.id;
-            const shortName = (choose(u.name, u.nameEn || u.name) || '').trim().split(/\s+/)[0];
-            return `
-              <button type="button" class="task-avatar-chip ${isSelected ? 'is-active' : ''}" data-action="task-set-assignee" data-user-id="${esc(u.id)}" title="${esc(choose(u.name, u.nameEn || u.name))}" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
-                ${avatar(u, 'mini-avatar')}
-                <span>${esc(shortName)}</span>
-              </button>
-            `;
-          }).join('')}
-        </div>
-        <select name="assigneeId" id="task-primary-assignee" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
+        <select name="assigneeId" id="task-primary-assignee" class="task-sr-select" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
           <option value="">${choose('— بدون تحديد —', '— Unassigned —')}</option>
           ${activeUsers.map((user) => `<option value="${esc(user.id)}" ${selectedAssigneeId === user.id ? 'selected' : ''}>${esc(choose(user.name, user.nameEn || user.name))}${user.status === 'inactive' ? ` (${t('inactiveAccount')})` : ''}</option>`).join('')}
         </select>
+        <div id="primary-assignee-combobox" class="primary-assignee-input-wrap">
+          <span id="primary-assignee-avatar" style="display:inline-flex;align-items:center;flex-shrink:0;">
+            ${selectedAssigneeUser ? avatar(selectedAssigneeUser, 'mini-avatar') : `<span style="width:24px;height:24px;border-radius:50%;background:var(--surface-soft);border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;color:var(--muted);">${icon('user', 13)}</span>`}
+          </span>
+          <input type="text" id="primary-assignee-search" value="${esc(selectedAssigneeLabel)}" placeholder="${choose('ابحث عن المسؤول الأساسي...', 'Search primary assignee...')}" autocomplete="off" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''} />
+        </div>
+        ${(canEditTask && canManageAssignees) ? `
+          <div id="primary-assignee-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:110;margin-top:4px;box-shadow:0 8px 24px rgba(0,0,0,0.14);">
+            ${renderPrimaryAssigneeDropdownHtml(activeUsers, selectedAssigneeId, '')}
+          </div>
+        ` : ''}
       </div>
 
       <div class="field" style="position:relative;margin-bottom:0;">

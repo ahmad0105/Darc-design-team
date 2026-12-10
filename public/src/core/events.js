@@ -5,7 +5,7 @@ import { switchView, refreshView, renderView, renderApp, canAccessView, getFirst
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
 import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
-import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows, buildAssigneeChipsHtml, renderCollaboratorDropdownHtml, renderLibraryDropdownHtml } from '../features/tasks/tasks.js';
+import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows, buildAssigneeChipsHtml, renderCollaboratorDropdownHtml, renderLibraryDropdownHtml, renderPrimaryAssigneeDropdownHtml } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
 import { exportPortfolioXLS, exportProjectXLS, exportProjectPDF, exportPortfolioPDF, openProjectModal, openCloneModal } from '../features/projects/projects.js';
 import { renderActivation, renderLogin, renderResetPassword, openForcePasswordModal } from '../features/auth/auth.js';
@@ -550,6 +550,7 @@ export async function handleSubmit(event) {
 
 const TASK_HELPER_INPUT_IDS = new Set([
   'task-library-search',
+  'primary-assignee-search',
   'assignee-combobox-search',
   'new-reminder-datetime',
   'new-reminder-note'
@@ -679,23 +680,45 @@ function writeTaskCollaborators(selectedUserIds, selectedExternals, shouldMarkDi
   if (shouldMarkDirty) markTaskFormDirty(form);
 }
 
+function renderPrimaryAssigneeDropdown(searchTerm = '') {
+  const form = document.getElementById('task-form');
+  const dropdown = document.getElementById('primary-assignee-dropdown');
+  const selectEl = document.getElementById('task-primary-assignee');
+  if (!dropdown || form?.dataset?.readonly === 'true' || selectEl?.disabled) return;
+  const users = (state.data?.users || []).filter(u => u.status !== 'inactive' || (selectEl?.value && u.id === selectEl.value));
+  dropdown.innerHTML = renderPrimaryAssigneeDropdownHtml(users, selectEl?.value || '', searchTerm);
+  dropdown.style.display = 'block';
+}
+
 function syncTaskAssigneeUI(form, userId) {
   const selectEl = form?.querySelector('#task-primary-assignee') || document.getElementById('task-primary-assignee');
   if (selectEl && userId !== undefined) {
     selectEl.value = userId || '';
   }
-  document.querySelectorAll('.task-avatar-chip[data-action="task-set-assignee"]').forEach((chip) => {
-    chip.classList.toggle('is-active', Boolean(userId) && chip.dataset.userId === userId);
-  });
+  const avatarWrap = document.getElementById('primary-assignee-avatar');
+  const searchInput = document.getElementById('primary-assignee-search');
+  const primaryDropdown = document.getElementById('primary-assignee-dropdown');
+  const user = userId ? (state.data?.users || []).find(u => u.id === userId) : null;
+  if (avatarWrap) {
+    avatarWrap.innerHTML = user
+      ? avatar(user, 'mini-avatar')
+      : `<span style="width:24px;height:24px;border-radius:50%;background:var(--surface-soft);border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;color:var(--muted);">${icon('user', 13)}</span>`;
+  }
+  if (searchInput) {
+    searchInput.value = user ? choose(user.name, user.nameEn || user.name) : '';
+  }
+  if (primaryDropdown) {
+    primaryDropdown.style.display = 'none';
+  }
   if (userId) {
     const { selectedUserIds, selectedExternals } = readTaskCollaborators();
     if (selectedUserIds.includes(userId)) {
       writeTaskCollaborators(selectedUserIds.filter(id => id !== userId), selectedExternals, false);
     } else {
       const dropdown = document.getElementById('assignee-combobox-dropdown');
-      const searchInput = document.getElementById('assignee-combobox-search');
+      const collabSearch = document.getElementById('assignee-combobox-search');
       if (dropdown && dropdown.style.display === 'block') {
-        renderTaskCollaboratorDropdown(searchInput?.value || '');
+        renderTaskCollaboratorDropdown(collabSearch?.value || '');
       }
     }
   }
@@ -844,6 +867,10 @@ export async function handleClick(event) {
   const collabDropdown = document.getElementById('assignee-combobox-dropdown');
   if (collabDropdown && collabDropdown.style.display !== 'none' && !event.target.closest('#assignee-combobox-dropdown') && !event.target.closest('#assignee-combobox-search') && !event.target.closest('#btn-add-external-quick')) {
     collabDropdown.style.display = 'none';
+  }
+  const primaryDropdown = document.getElementById('primary-assignee-dropdown');
+  if (primaryDropdown && primaryDropdown.style.display !== 'none' && !event.target.closest('#primary-assignee-dropdown') && !event.target.closest('#primary-assignee-combobox')) {
+    primaryDropdown.style.display = 'none';
   }
   if (event.target.classList.contains('modal-backdrop')) {
     if (!confirmCloseDirtyTaskModal()) return;
@@ -1144,9 +1171,8 @@ export async function handleClick(event) {
     const form = document.getElementById('task-form');
     const selectEl = document.getElementById('task-primary-assignee');
     if (!form || form.dataset.readonly === 'true' || selectEl?.disabled) return;
-    const uid = target.dataset.userId || '';
-    const nextUid = (selectEl?.value === uid) ? '' : uid;
-    syncTaskAssigneeUI(form, nextUid);
+    const uid = target.dataset.userId ?? '';
+    syncTaskAssigneeUI(form, uid);
     markTaskFormDirty(form);
     return;
   }
@@ -2748,6 +2774,10 @@ export function handleInput(event) {
     if (optionsEl) {
       optionsEl.innerHTML = renderLibraryDropdownHtml(state.data?.templates || [], selectEl?.value || '', targetEl.value || '');
     }
+    return;
+  }
+  if (targetEl.id === 'primary-assignee-search') {
+    renderPrimaryAssigneeDropdown(targetEl.value || '');
     return;
   }
   if (targetEl.id === 'assignee-combobox-search') {
@@ -4797,6 +4827,11 @@ if (typeof document !== 'undefined' && !window._taskModalInteractionsSet) {
   window._taskModalInteractionsSet = true;
 
   document.addEventListener('focusin', (e) => {
+    if (e.target?.id === 'primary-assignee-search') {
+      renderPrimaryAssigneeDropdown('');
+      try { e.target.select(); } catch (_) {}
+      return;
+    }
     if (e.target?.id === 'assignee-combobox-search') {
       renderTaskCollaboratorDropdown(e.target.value || '');
     }
@@ -4858,6 +4893,13 @@ if (typeof document !== 'undefined' && !window._taskModalInteractionsSet) {
         e.preventDefault();
         e.stopImmediatePropagation();
         collabDropdown.style.display = 'none';
+        return;
+      }
+      const primaryDropdown = document.getElementById('primary-assignee-dropdown');
+      if (primaryDropdown && primaryDropdown.style.display !== 'none' && primaryDropdown.style.display !== '') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        primaryDropdown.style.display = 'none';
         return;
       }
       const mentionDropdown = document.getElementById('mention-dropdown');
