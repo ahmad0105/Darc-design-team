@@ -29,6 +29,49 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Global Vertical Centering & Optical Font Metric Alignment (RTL & LTR) */
+.btn,
+.icon-btn,
+.modal-close,
+.badge,
+.mini-badge,
+.status-badge,
+.priority-badge,
+.chip-item,
+.filter-tab,
+.tab-btn,
+.nav-item,
+.task-seg-pill,
+.task-quick-chip,
+.task-avatar-chip,
+.task-modal-project-badge,
+.task-modal-weight-badge,
+.file-format-badge,
+.version-badge,
+.stealth-dev-badge {
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.btn svg,
+.icon-btn svg,
+.modal-close svg,
+.badge svg,
+.mini-badge svg,
+.status-badge svg,
+.priority-badge svg,
+.chip-item svg,
+.filter-tab svg,
+.tab-btn svg,
+.task-seg-pill svg,
+.task-quick-chip svg,
+.task-avatar-chip svg,
+.search-box svg,
+.nav-item svg {
+  display: block;
+  flex-shrink: 0;
+}
+
 .global-top-progress { display: none !important; }
 
 /* Submitting / Loading Button Animation */
