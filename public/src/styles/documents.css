@@ -7,6 +7,13 @@
  */
 
 /* Documents Fluid 2-Tier Toolbar Engine */
+.documents-stats-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
 .documents-toolbar {
   display: flex;
   flex-direction: column;

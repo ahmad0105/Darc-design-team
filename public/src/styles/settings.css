@@ -963,13 +963,12 @@ body.is-ltr .toast-stack {
     display: none !important;
   }
   .topbar-search-trigger {
-    padding: 6px 8px !important;
-    min-width: 34px !important;
-    height: 34px !important;
-    width: 34px !important;
-    justify-content: center !important;
+    padding: 6px 10px !important;
+    min-width: 140px !important;
+    height: 36px !important;
+    width: auto !important;
+    justify-content: space-between !important;
   }
-  .topbar-search-trigger span,
   .topbar-search-trigger .shortcut-kbd {
     display: none !important;
   }
@@ -1195,6 +1194,7 @@ body.is-ltr .toast-stack {
   }
   .segmented-control {
     width: 100% !important;
+    display: flex !important;
     overflow-x: auto !important;
     overflow-y: hidden !important;
     -webkit-overflow-scrolling: touch !important;
@@ -1202,7 +1202,7 @@ body.is-ltr .toast-stack {
     justify-content: flex-start !important;
   }
   .segmented-control::-webkit-scrollbar { display: none !important; }
-  .segmented-tab { flex-shrink: 0 !important; }
+  .segmented-tab { flex: 1 0 auto !important; }
   .tasks-toolbar-row-bottom {
     flex-direction: column !important;
     align-items: stretch !important;
@@ -1266,8 +1266,21 @@ body.is-ltr .toast-stack {
     gap: 8px !important;
     margin: 0 !important;
   }
+  .documents-stats-strip {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+  .documents-stats-strip .mini-badge {
+    width: 100% !important;
+    justify-content: center !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
   .documents-filter-label {
-    min-width: 65px !important;
+    width: 92px !important;
+    min-width: 92px !important;
     flex-shrink: 0 !important;
     font-size: 12px !important;
     font-weight: 600 !important;
@@ -1433,6 +1446,12 @@ body.is-ltr .toast-stack {
   }
   .page-head { display: block; }
   .page-actions { margin-top: 12px; }
+  .documents-stats-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .documents-stats-strip .mini-badge:last-child {
+    grid-column: 1 / -1;
+  }
   .documents-toolbar-filters,
   .audit-toolbar-filters {
     grid-template-columns: 1fr !important;
@@ -1518,14 +1537,15 @@ body.is-ltr .toast-stack {
   /* Mobile Topbar & Search Polish */
   .topbar-search-trigger span,
   .topbar-search-trigger .shortcut-kbd {
-    display: none;
+    display: none !important;
   }
   .topbar-search-trigger {
-    padding: 7px 9px;
-    border-radius: 9px;
-    min-width: 36px;
-    height: 36px;
-    justify-content: center;
+    padding: 0 !important;
+    border-radius: 9px !important;
+    min-width: 36px !important;
+    width: 36px !important;
+    height: 36px !important;
+    justify-content: center !important;
   }
   [data-action="open-cheatsheet"] {
     display: none !important;
