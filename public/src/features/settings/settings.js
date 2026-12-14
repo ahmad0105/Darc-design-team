@@ -881,7 +881,7 @@ export function renderSettings() {
               </div>
               <label style="display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:var(--surface-soft);border:1px solid var(--line);cursor:pointer;font-size:12px;">
                 <input type="checkbox" data-action="toggle-passkey-2fa" ${state._requirePasskey2fa ? 'checked' : ''} style="accent-color:var(--teal);width:16px;height:16px;" />
-                <span><strong>${choose('إلزام التحقق عبر Passkey بعد كلمة المرور (2FA)', 'Require Apple Passkey 2FA after password')}</strong></span>
+                <span><strong>${choose('إلزام التحقق عبر Passkey عند الدخول بكلمة المرور (2FA) — مع بقاء الدخول المباشر بالبصمة متاحاً', 'Require Apple Passkey 2FA on password sign-in (direct Passkey sign-in remains enabled)')}</strong></span>
               </label>
             ` : `<p style="font-size:12px;color:var(--muted);margin:0;">${choose('لا توجد مفاتيح مرور مسجلة بعد. اضغط "إضافة Apple Passkey" لتسجيل جهازك.', 'No passkeys registered yet. Click "Add Apple Passkey" to enroll this device.')}</p>`
           ) : `<p style="font-size:12px;color:var(--muted);margin:0;">${choose('جاري تحميل مفاتيح المرور...', 'Loading passkeys...')}</p>`}

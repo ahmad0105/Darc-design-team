@@ -466,10 +466,12 @@ passkeyLoginApp.post('/login/options', async (c) => {
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
   if (!c.env?.JWT_SECRET) return c.json({ error: 'إعدادات المصادقة غير مكتملة' }, 500);
 
-  // Zero-Enumeration: Only attach allowCredentials when the caller holds a verified password-preauth cookie.
-  // Unauthenticated passwordless requests use resident/discoverable WebAuthn credentials without leaking account existence.
+  const reqBody = await c.req.json().catch(() => ({}));
+
+  // Zero-Enumeration: Only attach allowCredentials when completing the password-2FA step with a verified preauth cookie.
+  // Direct Passkey sign-in (mode === 'direct') uses resident/discoverable credentials cleanly without stale 2FA filtering.
   let allowCredentials = [];
-  const rawPreauth = getCookie(c, WEBAUTHN_MFA_COOKIE_NAME);
+  const rawPreauth = reqBody.mode === '2fa' ? getCookie(c, WEBAUTHN_MFA_COOKIE_NAME) : null;
   if (rawPreauth) {
     const preauth = await verifyChallengeCookieValue(rawPreauth, c.env.JWT_SECRET, PURPOSE_MFA_PREAUTH, 'userId');
     if (preauth?.userId) {
@@ -571,20 +573,24 @@ passkeyLoginApp.post('/login/verify', async (c) => {
     return c.json({ error: 'مفتاح المرور غير مسجل أو الحساب غير نشط.' }, 401);
   }
 
-  // Cryptographic 2FA enforcement: Verify password-preauth cookie without consuming it before biometric verification succeeds
-  // so transient biometric cancellation/retries within the 5m TTL do not force re-entering password + Turnstile.
+  // FIDO2/WebAuthn MFA Separation:
+  // - mode === '2fa' (password -> Passkey second step): requires a valid password-preauth cookie matching matchedUser.id.
+  // - mode === 'direct' ("Sign in with Apple Passkey"): proceeds directly to verifyAuthenticationResponse({ requireUserVerification: true }),
+  //   which cryptographically proves both Keychain private key possession AND biometric user verification (UV=1).
+  const is2faStep = body.mode === '2fa';
   const preauth = await verifyPasskey2faPreauthCookie(c);
-  if (matchedUser.custom_fields?.requirePasskey2fa === true) {
-    if (!preauth || preauth.userId !== matchedUser.id) {
+  if (is2faStep) {
+    if (!preauth) {
       return c.json({
-        error: 'يتطلب هذا الحساب الإداري إدخال كلمة المرور أولاً ثم التأكيد عبر Apple Passkey (2FA).'
+        error: 'انتهت صلاحية خطوة كلمة المرور، يرجى إعادة إدخال كلمة المرور والمحاولة مجدداً.'
       }, 401);
     }
-  } else if (preauth && preauth.userId !== matchedUser.id) {
-    consumePasskey2faPreauthCookie(c);
-    return c.json({
-      error: 'مفتاح المرور المختار لا يطابق الحساب الذي تم إدخال كلمة مروره.'
-    }, 401);
+    if (preauth.userId !== matchedUser.id) {
+      consumePasskey2faPreauthCookie(c);
+      return c.json({
+        error: 'مفتاح المرور المختار لا يطابق الحساب الذي تم إدخال كلمة مروره.'
+      }, 401);
+    }
   }
 
   let verification;
@@ -610,8 +616,8 @@ passkeyLoginApp.post('/login/verify', async (c) => {
     return c.json({ error: 'لم يتم تأكيد الهوية عبر Passkey.' }, 401);
   }
 
-  // Consume single-use password-preauth cookie strictly AFTER biometric verification succeeds
-  if (preauth) {
+  // Consume any MFA preauth cookie strictly AFTER biometric verification succeeds
+  if (preauth || getCookie(c, WEBAUTHN_MFA_COOKIE_NAME)) {
     consumePasskey2faPreauthCookie(c);
   }
 
@@ -655,7 +661,7 @@ passkeyLoginApp.post('/login/verify', async (c) => {
       }).eq('id', matchedUser.id);
       await supabase.from('audit_logs').insert([{
         user_id: matchedUser.id,
-        action: 'login_passkey',
+        action: is2faStep ? 'login_password_passkey_2fa' : 'login_passkey',
         entity_type: 'user',
         entity_id: matchedUser.id
       }]);

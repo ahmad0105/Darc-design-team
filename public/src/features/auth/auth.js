@@ -595,7 +595,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         if (button) {
           button.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${icon('lock', 15)} ${choose('يرجى التأكيد عبر Apple Passkey...', 'Confirm with Apple Passkey...')}</span>`;
         }
-        loginRes = await loginWithPasskey(loginRes.email || email);
+        loginRes = await loginWithPasskey(loginRes.email || email, { mode: '2fa' });
       }
 
       _isLoginSubmitting = false;

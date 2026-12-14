@@ -74,14 +74,16 @@ export async function registerAdminPasskey(name = 'Apple Passkey') {
   });
 }
 
-export async function loginWithPasskey(email = '') {
+export async function loginWithPasskey(email = '', { mode = 'direct' } = {}) {
   if (!isPasskeySupported()) {
     throw new Error('المتصفح الحالي لا يدعم Apple Passkeys / WebAuthn.');
   }
 
+  const authMode = mode === '2fa' ? '2fa' : 'direct';
+
   const options = await api('/api/auth/passkey/login/options', {
     method: 'POST',
-    body: JSON.stringify({ email: email || undefined })
+    body: JSON.stringify({ email: email || undefined, mode: authMode })
   });
 
   const publicKey = {
@@ -115,6 +117,7 @@ export async function loginWithPasskey(email = '') {
     method: 'POST',
     body: JSON.stringify({
       credential: serialized,
+      mode: authMode,
       theme: state.theme,
       lang: state.lang
     })

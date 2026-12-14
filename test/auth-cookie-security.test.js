@@ -434,8 +434,8 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     assert.ok(challengeSetCookie, 'Options endpoint must emit darc_webauthn_ch cookie');
     const challengeCookiePair = challengeSetCookie.split(';')[0];
 
-    // 2) Attempting Passkey login when requirePasskey2fa=true WITHOUT darc_mfa_ch must be rejected (401)
-    const bypassAttemptRes = await worker.fetch(
+    // 2) Attempting Passkey 2FA step (mode: '2fa') WITHOUT darc_mfa_ch must be rejected (401)
+    const missing2faCookieRes = await worker.fetch(
       new Request('https://api.darc-design.bond/api/auth/passkey/login/verify', {
         method: 'POST',
         headers: {
@@ -445,15 +445,97 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
           'CF-Connecting-IP': '203.0.113.11',
           'Cookie': challengeCookiePair
         },
-        body: JSON.stringify({ credential: { id: 'cred_mfa_1', response: {} } })
+        body: JSON.stringify({ mode: '2fa', credential: { id: 'cred_mfa_1', response: {} } })
       }),
       passkeyTestEnv
     );
-    assert.strictEqual(bypassAttemptRes.status, 401, 'requirePasskey2fa account must reject passwordless Passkey login without MFA preauth cookie');
-    const bypassJson = await bypassAttemptRes.json();
-    assert.ok(bypassJson.error.includes('2FA'), 'Rejection must explain 2FA password prerequisite');
+    assert.strictEqual(missing2faCookieRes.status, 401, 'Passkey 2FA step without darc_mfa_ch cookie must be rejected');
+    const missing2faJson = await missing2faCookieRes.json();
+    assert.ok(missing2faJson.error.includes('كلمة المرور'), 'Rejection must explain expired password 2FA prerequisite');
 
-    // 3) Obtain fresh challenge + valid darc_mfa_ch, fail biometric check, verify darc_mfa_ch is NOT deleted before success
+    // 2b) Attempting Passkey 2FA step (mode: '2fa') with darc_mfa_ch for a DIFFERENT user must be rejected (401) & consume cookie
+    const optsResMismatch = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkey/login/options', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.14'
+        },
+        body: JSON.stringify({ mode: '2fa' })
+      }),
+      passkeyTestEnv
+    );
+    const challengeCookiePairMismatch = getSetCookies(optsResMismatch.headers).find((c) => c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`)).split(';')[0];
+    const reqForFptMismatch = new Request('https://api.darc-design.bond/api/auth/passkey/login/verify', {
+      headers: { 'User-Agent': 'DARC-Test-Agent/1.0', 'CF-Connecting-IP': '203.0.113.15' }
+    });
+    const fptMismatch = await computeClientFingerprint({ req: { header: (n) => reqForFptMismatch.headers.get(n) } }, secretKey);
+    const wrongUserPreauthVal = await signChallengeCookieValue(
+      { userId: 'usr_other_admin', fpt: fptMismatch, exp: Date.now() + 60000 },
+      secretKey,
+      PURPOSE_MFA_PREAUTH
+    );
+    const mismatchRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkey/login/verify', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.15',
+          'Cookie': `${challengeCookiePairMismatch}; ${WEBAUTHN_MFA_COOKIE_NAME}=${wrongUserPreauthVal}`
+        },
+        body: JSON.stringify({ mode: '2fa', credential: { id: 'cred_mfa_1', response: {} } })
+      }),
+      passkeyTestEnv
+    );
+    assert.strictEqual(mismatchRes.status, 401, 'Passkey 2FA step with mismatched userId cookie must be rejected');
+    assert.ok(
+      getSetCookies(mismatchRes.headers).some((c) => c.startsWith(`${WEBAUTHN_MFA_COOKIE_NAME}=`)),
+      'Mismatched userId preauth cookie must be consumed immediately'
+    );
+
+    // 2c) Direct Passkey sign-in (mode: 'direct') on requirePasskey2fa=true account must NOT be blocked by password preauth check;
+    // it proceeds directly to WebAuthn biometric cryptographic verification (UV=1).
+    const optsResDirect = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkey/login/options', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.16'
+        },
+        body: JSON.stringify({ mode: 'direct' })
+      }),
+      passkeyTestEnv
+    );
+    const challengeCookiePairDirect = getSetCookies(optsResDirect.headers).find((c) => c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`)).split(';')[0];
+    const directAttemptRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkey/login/verify', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.17',
+          'Cookie': challengeCookiePairDirect
+        },
+        body: JSON.stringify({ mode: 'direct', credential: { id: 'cred_mfa_1', response: { clientDataJSON: 'invalid' } } })
+      }),
+      passkeyTestEnv
+    );
+    assert.strictEqual(directAttemptRes.status, 401);
+    const directJson = await directAttemptRes.json();
+    assert.strictEqual(
+      directJson.error,
+      'فشل التحقق البيومتري من Apple Passkey.',
+      'Direct Passkey flow must reach verifyAuthenticationResponse rather than demanding password preauth'
+    );
+
+    // 3) Obtain fresh challenge + valid darc_mfa_ch, fail biometric check in 2FA mode, verify darc_mfa_ch is NOT deleted before success
     const optsRes2 = await worker.fetch(
       new Request('https://api.darc-design.bond/api/auth/passkey/login/options', {
         method: 'POST',
@@ -463,7 +545,7 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
           'User-Agent': 'DARC-Test-Agent/1.0',
           'CF-Connecting-IP': '203.0.113.12'
         },
-        body: JSON.stringify({})
+        body: JSON.stringify({ mode: '2fa' })
       }),
       passkeyTestEnv
     );
@@ -487,7 +569,7 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
           'CF-Connecting-IP': '203.0.113.13',
           'Cookie': `${challengeCookiePair2}; ${WEBAUTHN_MFA_COOKIE_NAME}=${preauthCookieVal}`
         },
-        body: JSON.stringify({ credential: { id: 'cred_mfa_1', response: { clientDataJSON: 'invalid' } } })
+        body: JSON.stringify({ mode: '2fa', credential: { id: 'cred_mfa_1', response: { clientDataJSON: 'invalid' } } })
       }),
       passkeyTestEnv
     );
