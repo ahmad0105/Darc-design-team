@@ -131,6 +131,8 @@ app.post('/', async (c) => {
   runInBackground(c, autoTranslateEntity(c.env, supabase, {
     table: 'templates',
     id: data.id,
+    isDemo: Boolean(c.get('isDemo')),
+    userId,
     pairs: [
       { sourceText: data.name_ar, targetValue: data.name_en, targetColumn: 'name_en', maxLen: 100, force: !body.nameEn },
       { sourceText: data.type_ar, targetValue: data.type_en, targetColumn: 'type_en', maxLen: 50, force: !body.typeEn },
@@ -231,14 +233,16 @@ app.patch('/:id', async (c) => {
   const tplCatChanged = updates.category_ar !== undefined && updates.category_ar !== existingTpl.category_ar;
   const tplCatEnExplicit = updates.category_en !== undefined && updates.category_en !== existingTpl.category_en;
 
-  if (tplNameChanged || tplTypeChanged || tplCatChanged) {
+  if ((tplNameChanged && !tplNameEnExplicit) || (tplTypeChanged && !tplTypeEnExplicit) || (tplCatChanged && !tplCatEnExplicit)) {
     runInBackground(c, autoTranslateEntity(c.env, supabase, {
       table: 'templates',
       id: templateId,
+      isDemo: Boolean(c.get('isDemo')),
+      userId,
       pairs: [
-        { sourceText: data.name_ar, targetValue: data.name_en, targetColumn: 'name_en', maxLen: 100, force: tplNameChanged && !tplNameEnExplicit },
-        { sourceText: data.type_ar, targetValue: data.type_en, targetColumn: 'type_en', maxLen: 50, force: tplTypeChanged && !tplTypeEnExplicit },
-        { sourceText: data.category_ar, targetValue: data.category_en, targetColumn: 'category_en', maxLen: 50, force: tplCatChanged && !tplCatEnExplicit }
+        ...(tplNameChanged && !tplNameEnExplicit ? [{ sourceText: data.name_ar, targetValue: data.name_en, targetColumn: 'name_en', maxLen: 100, force: true }] : []),
+        ...(tplTypeChanged && !tplTypeEnExplicit ? [{ sourceText: data.type_ar, targetValue: data.type_en, targetColumn: 'type_en', maxLen: 50, force: true }] : []),
+        ...(tplCatChanged && !tplCatEnExplicit ? [{ sourceText: data.category_ar, targetValue: data.category_en, targetColumn: 'category_en', maxLen: 50, force: true }] : [])
       ]
     }));
   }

@@ -495,7 +495,9 @@ app.post('/', async (c) => {
     titleAr: task.title_ar,
     titleEn: task.title_en,
     descriptionAr: task.description_ar,
-    descriptionEn: task.description_en
+    descriptionEn: task.description_en,
+    isDemo: Boolean(c.get('isDemo')),
+    userId
   }));
 
   // Notify assignee on task creation if assigned to a team member
@@ -1067,13 +1069,6 @@ app.patch('/:id', async (c) => {
 
   invalidateBootstrapCache();
 
-  runInBackground(c, autoTranslateTaskFields(c.env, supabase, task.id, {
-    titleAr: task.title_ar,
-    titleEn: task.title_en,
-    descriptionAr: task.description_ar,
-    descriptionEn: task.description_en
-  }));
-
   if (updates.status === 'done' || updates.status === 'canceled') {
     runInBackground(c, cleanupPendingRemindersForTasks(supabase, [taskId]));
   }
@@ -1106,14 +1101,18 @@ app.patch('/:id', async (c) => {
   const descChanged = updates.description_ar !== undefined && updates.description_ar !== task.description_ar;
   const descEnExplicitlyChanged = updates.description_en !== undefined && updates.description_en !== task.description_en;
 
-  runInBackground(c, autoTranslateTaskFields(c.env, supabase, taskId, {
-    titleAr: updatedTask.title_ar,
-    titleEn: updatedTask.title_en,
-    descriptionAr: updatedTask.description_ar,
-    descriptionEn: updatedTask.description_en,
-    forceTitle: titleChanged && !titleEnExplicitlyChanged,
-    forceDescription: descChanged && !descEnExplicitlyChanged
-  }));
+  if ((titleChanged && !titleEnExplicitlyChanged) || (descChanged && !descEnExplicitlyChanged)) {
+    runInBackground(c, autoTranslateTaskFields(c.env, supabase, taskId, {
+      titleAr: titleChanged ? updatedTask.title_ar : '',
+      titleEn: updatedTask.title_en,
+      descriptionAr: descChanged ? updatedTask.description_ar : '',
+      descriptionEn: updatedTask.description_en,
+      forceTitle: titleChanged && !titleEnExplicitlyChanged,
+      forceDescription: descChanged && !descEnExplicitlyChanged,
+      isDemo: Boolean(c.get('isDemo')),
+      userId
+    }));
+  }
 
   const formattedUpdated = formatTaskForResponse(updatedTask);
   c.set('mutationDelta', {

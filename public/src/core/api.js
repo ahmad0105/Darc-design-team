@@ -256,10 +256,6 @@ export async function api(path, options = {}) {
     throw err;
   }
 
-  if (path === '/api/auth/login') {
-    clearPendingLogout();
-  }
-
   const etag = response.headers.get('ETag');
   if (etag && path === '/api/bootstrap') {
     _lastBootstrapEtag = etag;
@@ -280,6 +276,15 @@ export async function api(path, options = {}) {
       throw new Error(choose('فشل استلام بيانات النظام بشكل صحيح من الخادم.', 'Failed to parse workspace data from server.'));
     }
     result = { ok: true };
+  }
+
+  if (
+    (path === '/api/auth/login' && !result?.requiresPasskey2fa) ||
+    path === '/api/auth/passkey/login/verify' ||
+    path === '/api/auth/activate' ||
+    path === '/api/auth/reset-password'
+  ) {
+    clearPendingLogout();
   }
 
   // On successful mutations, invalidate local ETag and broadcast to other open tabs to trigger immediate sync

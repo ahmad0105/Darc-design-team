@@ -79,6 +79,8 @@ app.post('/', requireManageRoles, async (c) => {
   runInBackground(c, autoTranslateEntity(c.env, supabase, {
     table: 'roles',
     id: data.id,
+    isDemo: Boolean(c.get('isDemo')),
+    userId: c.get('userId'),
     pairs: [
       { sourceText: data.name_ar, targetValue: data.name_en, targetColumn: 'name_en', maxLen: 100 },
       { sourceText: data.description_ar, targetValue: data.description_en, targetColumn: 'description_en', maxLen: 500 }
@@ -160,14 +162,18 @@ app.patch('/:id', requireManageRoles, async (c) => {
   const roleDescChanged = updates.description_ar !== undefined && updates.description_ar !== existingRole?.description_ar;
   const roleDescEnExplicit = updates.description_en !== undefined && updates.description_en !== existingRole?.description_en;
 
-  runInBackground(c, autoTranslateEntity(c.env, supabase, {
-    table: 'roles',
-    id: roleId,
-    pairs: [
-      { sourceText: data.name_ar, targetValue: data.name_en, targetColumn: 'name_en', maxLen: 100, force: roleNameChanged && !roleNameEnExplicit },
-      { sourceText: data.description_ar, targetValue: data.description_en, targetColumn: 'description_en', maxLen: 500, force: roleDescChanged && !roleDescEnExplicit }
-    ]
-  }));
+  if ((roleNameChanged && !roleNameEnExplicit) || (roleDescChanged && !roleDescEnExplicit)) {
+    runInBackground(c, autoTranslateEntity(c.env, supabase, {
+      table: 'roles',
+      id: roleId,
+      isDemo: Boolean(c.get('isDemo')),
+      userId: c.get('userId'),
+      pairs: [
+        ...(roleNameChanged && !roleNameEnExplicit ? [{ sourceText: data.name_ar, targetValue: data.name_en, targetColumn: 'name_en', maxLen: 100, force: true }] : []),
+        ...(roleDescChanged && !roleDescEnExplicit ? [{ sourceText: data.description_ar, targetValue: data.description_en, targetColumn: 'description_en', maxLen: 500, force: true }] : [])
+      ]
+    }));
+  }
 
   return c.json({ ok: true, role: toCamelCase(data) });
 });

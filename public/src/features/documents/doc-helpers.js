@@ -15,7 +15,14 @@ const KNOWN_MASTER_ASSETS = new Set([
 ]);
 
 function isDemoActive() {
-  return Boolean(state.data?.isDemo || state.data?.user?.id === 'usr_demo');
+  if (typeof window === 'undefined') return Boolean(state.data?.isDemo || state.data?.user?.id === 'usr_demo');
+  return Boolean(
+    state.data?.isDemo ||
+    state.currentUser?.isDemo ||
+    (state.data?.user && (state.data.user.id === 'usr_demo' || state.data.user.isDemo)) ||
+    (state.currentUser && (state.currentUser.id === 'usr_demo' || state.currentUser.isDemo)) ||
+    (typeof localStorage !== 'undefined' && localStorage.getItem('darc_user_id') === 'usr_demo')
+  );
 }
 
 function parseSafeHttpUrl(rawUrl) {

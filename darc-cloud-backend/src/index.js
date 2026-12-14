@@ -10,7 +10,7 @@ import { Buffer } from 'node:buffer';
 import projectsApp      from './features/projects/projects.routes.js';
 import tasksApp         from './features/tasks/tasks.routes.js';
 import authApp          from './features/auth/auth.routes.js';
-import { passkeyManageApp, passkeyLoginApp } from './features/auth/passkeys.routes.js';
+import { passkeyManageApp, passkeyLoginApp, setPasskey2faPreauthCookie } from './features/auth/passkeys.routes.js';
 import usersApp         from './features/users/users.routes.js';
 import rolesApp         from './features/roles/roles.routes.js';
 import companyApp       from './features/company/company.routes.js';
@@ -263,8 +263,12 @@ app.post('/api/auth/login', async (c) => {
     updatedCustomFields.lang = preferredLang;
   }
 
-  // Enforce Passkey 2FA when enabled on admin account
+  // Enforce Passkey 2FA when enabled on admin account: issue short-lived signed preauth cookie
   if (user.custom_fields?.requirePasskey2fa === true && Array.isArray(user.custom_fields?.passkeys) && user.custom_fields.passkeys.length > 0) {
+    const preauthSet = await setPasskey2faPreauthCookie(c, user.id);
+    if (!preauthSet) {
+      return c.json({ error: 'تعذر تهيئة جلسة التحقق الثنائي.' }, 500);
+    }
     return c.json({
       ok: false,
       requiresPasskey2fa: true,

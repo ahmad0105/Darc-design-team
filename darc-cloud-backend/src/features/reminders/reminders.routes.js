@@ -149,6 +149,8 @@ app.post('/', async (c) => {
     runInBackground(c, autoTranslateEntity(c.env, supabase, {
       table: 'reminders',
       id: data.id,
+      isDemo: Boolean(c.get('isDemo')),
+      userId,
       pairs: [
         { sourceText: data.note_ar, targetValue: data.note_en, targetColumn: 'note_en', maxLen: 500, force: true },
         { sourceText: data.title_ar, targetValue: data.title_en, targetColumn: 'title_en', maxLen: 500, force: true }

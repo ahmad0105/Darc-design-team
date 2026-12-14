@@ -4,6 +4,85 @@ import { generateSecureId } from '../../core/security.js';
 
 const VALID_DEMO_TASK_STATUSES = ['not_started', 'in_progress', 'review', 'approval', 'done', 'blocked', 'canceled'];
 const VALID_DEMO_TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'];
+const DEMO_ARABIC_REGEX = /[\u0600-\u06FF]/;
+
+const DEMO_AEC_PHRASES = [
+  [/مسقط\s+أفقي|مساقط\s+أفقية/g, 'Floor Plan'],
+  [/تصميم\s+داخلي/g, 'Interior Design'],
+  [/تنسيق\s+مواقع|لاندسكيب/g, 'Landscape Design'],
+  [/مدير\s+مشروع|مدير\s+المشروع/g, 'Project Manager'],
+  [/مهندس\s+معماري\s+أول/g, 'Senior Architect'],
+  [/مهندس\s+معماري/g, 'Architectural Engineer'],
+  [/مهندس\s+إنشائي/g, 'Structural Engineer'],
+  [/مهندس\s+كهرباء/g, 'Electrical Engineer'],
+  [/مهندس\s+ميكانيك/g, 'Mechanical Engineer'],
+  [/جدول\s+كميات|مقايسة/g, 'BOQ'],
+  [/مخططات/g, 'Plans'],
+  [/مخطط/g, 'Plan'],
+  [/واجهات/g, 'Elevations'],
+  [/واجهة/g, 'Elevation'],
+  [/مقاطع|قطاعات/g, 'Sections'],
+  [/مقطع|قطاع/g, 'Section'],
+  [/مناظير/g, '3D Perspectives'],
+  [/منظور/g, '3D Perspective'],
+  [/تعديلات/g, 'Revisions'],
+  [/تعديل/g, 'Revision'],
+  [/تشطيبات|تشطيب/g, 'Finishing'],
+  [/اعتماد/g, 'Approval'],
+  [/مراجعة/g, 'Review'],
+  [/معمارية|معماري/g, 'Architectural'],
+  [/إنشائية|إنشائي/g, 'Structural'],
+  [/كهربائية|كهرباء/g, 'Electrical'],
+  [/إنارة|إضاءة/g, 'Lighting'],
+  [/تكييف/g, 'HVAC'],
+  [/سباكة|صحي/g, 'Plumbing'],
+  [/تفاصيل|تفصيلة/g, 'Details'],
+  [/جدران|حوائط/g, 'Walls'],
+  [/أسقف|سقف/g, 'Ceiling'],
+  [/أرضيات/g, 'Flooring'],
+  [/فيلا/g, 'Villa'],
+  [/برج/g, 'Tower'],
+  [/منتجع/g, 'Resort'],
+  [/مبنى/g, 'Building'],
+  [/مشروع/g, 'Project'],
+  [/مهمة/g, 'Task'],
+  [/قالب/g, 'Template'],
+  [/دور/g, 'Role'],
+  [/مهندس/g, 'Engineer'],
+  [/مصمم/g, 'Designer'],
+  [/مراجع/g, 'Reviewer'],
+  [/تذكير/g, 'Reminder'],
+  [/نسخة/g, 'Copy'],
+  [/تجريبية|تجريبي/g, 'Demo'],
+  [/هندسية|هندسي/g, 'Engineering'],
+  [/جديدة|جديد/g, 'New']
+];
+
+/**
+ * Zero-Neuron deterministic local AEC glossary translator strictly for public Demo Mode.
+ * Never calls Cloudflare Workers AI so anonymous demo sessions consume 0 Neurons.
+ */
+export function translateDemoArToEn(text, fallbackEn = '') {
+  const raw = sanitizeString(String(text || '')).trim();
+  if (!raw) return fallbackEn;
+  if (!DEMO_ARABIC_REGEX.test(raw)) return raw;
+
+  let out = raw.replace(/\bال(?=[\u0600-\u06FF]{2,})/g, '');
+  for (const [pattern, en] of DEMO_AEC_PHRASES) {
+    out = out.replace(pattern, ` ${en} `);
+  }
+  // Remove remaining Arabic characters/particles while preserving English words, numbers, and punctuation
+  const stripped = out
+    .replace(/[\u0600-\u06FF\u064B-\u065F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\(\s*\)/g, '')
+    .trim();
+
+  if (stripped && /[A-Za-z]/.test(stripped)) {
+    return sanitizeString(stripped);
+  }
+  return fallbackEn || raw;
+}
 
 function parseDemoStrictNumber(val) {
   if (typeof val === 'number') {
@@ -217,8 +296,10 @@ export function updateDemoTaskStrict(taskId, updates = {}) {
   }
 
   const titleEnIn = cleanUpdates.titleEn !== undefined ? cleanUpdates.titleEn : cleanUpdates.title_en;
-  if (titleEnIn !== undefined) {
-    normalizedUpdates.titleEn = sanitizeString(String(titleEnIn || '')).slice(0, 255);
+  if (titleEnIn !== undefined && String(titleEnIn).trim()) {
+    normalizedUpdates.titleEn = sanitizeString(String(titleEnIn)).slice(0, 255);
+  } else if (normalizedUpdates.titleAr && normalizedUpdates.titleAr !== task.titleAr) {
+    normalizedUpdates.titleEn = translateDemoArToEn(normalizedUpdates.titleAr, task.titleEn || 'Demo Task').slice(0, 255);
   }
 
   const descArIn = cleanUpdates.descriptionAr !== undefined ? cleanUpdates.descriptionAr : cleanUpdates.description_ar;
@@ -227,8 +308,12 @@ export function updateDemoTaskStrict(taskId, updates = {}) {
   }
 
   const descEnIn = cleanUpdates.descriptionEn !== undefined ? cleanUpdates.descriptionEn : cleanUpdates.description_en;
-  if (descEnIn !== undefined) {
-    normalizedUpdates.descriptionEn = sanitizeString(String(descEnIn || '')).slice(0, 4000);
+  if (descEnIn !== undefined && String(descEnIn).trim()) {
+    normalizedUpdates.descriptionEn = sanitizeString(String(descEnIn)).slice(0, 4000);
+  } else if (normalizedUpdates.descriptionAr !== undefined && normalizedUpdates.descriptionAr !== task.descriptionAr) {
+    normalizedUpdates.descriptionEn = normalizedUpdates.descriptionAr
+      ? translateDemoArToEn(normalizedUpdates.descriptionAr, '').slice(0, 4000)
+      : '';
   }
 
   const typeArIn = cleanUpdates.typeAr !== undefined ? cleanUpdates.typeAr : cleanUpdates.type_ar;
@@ -518,8 +603,10 @@ export function createDemoTaskStrict(taskData = {}) {
   if (!titleAr) {
     return { task: null, error: 'اسم المهمة مطلوب', status: 400 };
   }
-  const rawTitleEn = taskData.titleEn !== undefined ? taskData.titleEn : (taskData.title_en !== undefined ? taskData.title_en : taskData.title);
-  const titleEn = sanitizeString(String(rawTitleEn || titleAr || 'New Demo Task')).slice(0, 255);
+  const rawTitleEn = taskData.titleEn !== undefined ? taskData.titleEn : (taskData.title_en !== undefined ? taskData.title_en : '');
+  const titleEn = sanitizeString(
+    String((rawTitleEn && String(rawTitleEn).trim()) ? rawTitleEn : translateDemoArToEn(titleAr, 'New Demo Task'))
+  ).slice(0, 255);
 
   const status = VALID_DEMO_TASK_STATUSES.includes(taskData.status) ? taskData.status : 'not_started';
 
@@ -574,7 +661,9 @@ export function createDemoTaskStrict(taskData = {}) {
     titleAr,
     titleEn,
     descriptionAr: sanitizeString(String(taskData.descriptionAr || taskData.description_ar || '')).slice(0, 4000),
-    descriptionEn: sanitizeString(String(taskData.descriptionEn || taskData.description_en || '')).slice(0, 4000),
+    descriptionEn: sanitizeString(
+      String(taskData.descriptionEn || taskData.description_en || translateDemoArToEn(taskData.descriptionAr || taskData.description_ar || '', ''))
+    ).slice(0, 4000),
     status,
     priority: VALID_DEMO_TASK_PRIORITIES.includes(taskData.priority) ? taskData.priority : 'medium',
     weight,
@@ -803,15 +892,17 @@ export function createDemoProject(data = {}) {
   const defaultCode = `DARC-${year}-${String(maxNum + 1).padStart(maxDigits, '0')}`;
   const code = (data.code && String(data.code).trim().toUpperCase()) || defaultCode;
 
+  const projNameAr = data.nameAr || data.name_ar || data.name || 'مشروع هندسي تجريبي جديد';
+  const projDescAr = data.descriptionAr || data.description_ar || '';
   const newProject = {
     id: data.id || ('prj_demo_' + Math.random().toString(36).substring(2, 8)),
     code,
-    nameAr: data.nameAr || data.name_ar || data.name || 'مشروع هندسي تجريبي جديد',
-    nameEn: data.nameEn || data.name_en || 'New Demo Engineering Project',
+    nameAr: projNameAr,
+    nameEn: data.nameEn || data.name_en || translateDemoArToEn(projNameAr, 'New Demo Engineering Project'),
     clientAr: data.clientAr || data.client_ar || 'مجموعة استثمارية',
-    clientEn: data.clientEn || data.client_en || 'Investment Group',
-    descriptionAr: data.descriptionAr || data.description_ar || '',
-    descriptionEn: data.descriptionEn || data.description_en || '',
+    clientEn: data.clientEn || data.client_en || data.clientAr || data.client_ar || 'Investment Group',
+    descriptionAr: projDescAr,
+    descriptionEn: data.descriptionEn || data.description_en || (projDescAr ? translateDemoArToEn(projDescAr, '') : ''),
     lifecycle: data.lifecycle || 'active',
     health: data.health || 'on_track',
     startDate: data.startDate || data.start_date || new Date().toISOString().split('T')[0],
@@ -837,6 +928,12 @@ export function updateDemoProject(id, updates = {}) {
   const proj = _demoStore.projects.find(p => p.id === id);
   if (proj) {
     const cleanUpdates = sanitizeDemoPatch(updates);
+    if (cleanUpdates.nameAr && !cleanUpdates.nameEn && cleanUpdates.nameAr !== proj.nameAr) {
+      cleanUpdates.nameEn = translateDemoArToEn(cleanUpdates.nameAr, proj.nameEn || 'Demo Project');
+    }
+    if (cleanUpdates.descriptionAr !== undefined && !cleanUpdates.descriptionEn && cleanUpdates.descriptionAr !== proj.descriptionAr) {
+      cleanUpdates.descriptionEn = cleanUpdates.descriptionAr ? translateDemoArToEn(cleanUpdates.descriptionAr, '') : '';
+    }
     Object.assign(proj, cleanUpdates, { updatedAt: new Date().toISOString() });
     bumpDemoVersion();
     return proj;
@@ -1074,7 +1171,9 @@ export function createDemoReminder(data = {}) {
   const now = new Date().toISOString();
   const id = generateSecureId('rem_demo_');
   const noteAr = sanitizeString(String(data.noteAr || (task ? `تذكير بمهمة: ${task.titleAr}` : 'تذكير'))).slice(0, 500);
-  const noteEn = sanitizeString(String(data.noteEn || (task ? `Task reminder: ${task.titleEn || task.titleAr}` : 'Reminder'))).slice(0, 500);
+  const noteEn = sanitizeString(
+    String(data.noteEn || (data.noteAr ? translateDemoArToEn(data.noteAr, 'Task Reminder') : (task ? `Task reminder: ${task.titleEn || task.titleAr}` : 'Reminder')))
+  ).slice(0, 500);
   const reminder = {
     id,
     taskId: data.taskId || null,
@@ -1188,9 +1287,14 @@ export function updateDemoSelfProfile(updates = {}) {
   checkAndAutoReset();
   if (!_demoStore.user) return null;
   if (updates.name) _demoStore.user.name = updates.name;
-  if (updates.nameEn) _demoStore.user.nameEn = updates.nameEn;
-  if (updates.jobTitleAr) _demoStore.user.jobTitleAr = updates.jobTitleAr;
-  if (updates.jobTitleEn) _demoStore.user.jobTitleEn = updates.jobTitleEn;
+  if (updates.nameEn !== undefined) _demoStore.user.nameEn = updates.nameEn;
+  if (updates.jobTitleAr !== undefined) {
+    _demoStore.user.jobTitleAr = updates.jobTitleAr;
+    if (updates.jobTitleEn === undefined) {
+      _demoStore.user.jobTitleEn = translateDemoArToEn(updates.jobTitleAr, _demoStore.user.jobTitleEn || 'Engineer');
+    }
+  }
+  if (updates.jobTitleEn !== undefined) _demoStore.user.jobTitleEn = updates.jobTitleEn;
   if (updates.phone) _demoStore.user.phone = updates.phone;
   bumpDemoVersion();
   return _demoStore.user;
@@ -1199,13 +1303,15 @@ export function updateDemoSelfProfile(updates = {}) {
 export function createDemoUser(userData = {}) {
   checkAndAutoReset();
   if (!_demoStore.users) _demoStore.users = [];
+  const rawName = userData.name || userData.nameAr || 'مهندس تجريبي جديد';
+  const rawJobAr = userData.jobTitleAr || 'مهندس معماري';
   const newUser = {
     id: userData.id || ('usr_demo_' + Math.random().toString(36).substring(2, 8)),
-    name: userData.name || userData.nameAr || 'مهندس تجريبي جديد',
-    nameEn: userData.nameEn || 'New Demo Engineer',
+    name: rawName,
+    nameEn: userData.nameEn || rawName,
     email: userData.email || `engineer_${Math.random().toString(36).substring(2, 6)}@darc.demo`,
-    jobTitleAr: userData.jobTitleAr || 'مهندس معماري',
-    jobTitleEn: userData.jobTitleEn || 'Architectural Engineer',
+    jobTitleAr: rawJobAr,
+    jobTitleEn: userData.jobTitleEn || translateDemoArToEn(rawJobAr, 'Architectural Engineer'),
     roleId: userData.roleId || 'team_member',
     status: userData.status || 'active',
     avatarColor: userData.avatarColor || '#0d6269',
@@ -1220,7 +1326,11 @@ export function updateDemoUser(userId, updates = {}) {
   if (!_demoStore.users) return null;
   const user = _demoStore.users.find(u => u.id === userId);
   if (user) {
-    Object.assign(user, sanitizeDemoPatch(updates));
+    const clean = sanitizeDemoPatch(updates);
+    if (clean.jobTitleAr !== undefined && clean.jobTitleEn === undefined && clean.jobTitleAr !== user.jobTitleAr) {
+      clean.jobTitleEn = translateDemoArToEn(clean.jobTitleAr, user.jobTitleEn || 'Engineer');
+    }
+    Object.assign(user, clean);
     bumpDemoVersion();
     return user;
   }
@@ -1230,11 +1340,15 @@ export function updateDemoUser(userId, updates = {}) {
 export function createDemoTemplate(tplData = {}) {
   checkAndAutoReset();
   if (!_demoStore.templates) _demoStore.templates = [];
+  const rawNameAr = tplData.nameAr || 'قالب مخرج هندسي جديد';
+  const rawTypeAr = tplData.typeAr || 'مخطط';
   const newTpl = {
     id: tplData.id || ('tpl_demo_' + Math.random().toString(36).substring(2, 8)),
     code: tplData.code || String(_demoStore.templates.length + 1).padStart(2, '0'),
-    nameAr: tplData.nameAr || 'قالب مخرج هندسي جديد',
-    nameEn: tplData.nameEn || 'New Engineering Template',
+    nameAr: rawNameAr,
+    nameEn: tplData.nameEn || translateDemoArToEn(rawNameAr, 'New Engineering Template'),
+    typeAr: rawTypeAr,
+    typeEn: tplData.typeEn || translateDemoArToEn(rawTypeAr, 'Drawing'),
     defaultWeight: Number(tplData.defaultWeight) || 5,
     categoryId: tplData.categoryId || 'architectural'
   };
@@ -1248,7 +1362,14 @@ export function updateDemoTemplate(tplId, updates = {}) {
   if (!_demoStore.templates) return null;
   const tpl = _demoStore.templates.find(t => t.id === tplId);
   if (tpl) {
-    Object.assign(tpl, sanitizeDemoPatch(updates));
+    const clean = sanitizeDemoPatch(updates);
+    if (clean.nameAr && !clean.nameEn && clean.nameAr !== tpl.nameAr) {
+      clean.nameEn = translateDemoArToEn(clean.nameAr, tpl.nameEn || 'Engineering Template');
+    }
+    if (clean.typeAr && !clean.typeEn && clean.typeAr !== tpl.typeAr) {
+      clean.typeEn = translateDemoArToEn(clean.typeAr, tpl.typeEn || 'Drawing');
+    }
+    Object.assign(tpl, clean);
     bumpDemoVersion();
     return tpl;
   }
@@ -1270,10 +1391,14 @@ export function deleteDemoTemplate(tplId) {
 export function createDemoRole(roleData = {}) {
   checkAndAutoReset();
   if (!_demoStore.roles) _demoStore.roles = [];
+  const rawNameAr = roleData.nameAr || 'دور وظيفي جديد';
+  const rawDescAr = roleData.descriptionAr || '';
   const newRole = {
     id: roleData.id || ('role_demo_' + Math.random().toString(36).substring(2, 8)),
-    nameAr: roleData.nameAr || 'دور وظيفي جديد',
-    nameEn: roleData.nameEn || 'New Role',
+    nameAr: rawNameAr,
+    nameEn: roleData.nameEn || translateDemoArToEn(rawNameAr, 'New Role'),
+    descriptionAr: rawDescAr,
+    descriptionEn: roleData.descriptionEn || (rawDescAr ? translateDemoArToEn(rawDescAr, '') : ''),
     permissions: Array.isArray(roleData.permissions) ? roleData.permissions : ['view_projects'],
     builtIn: false
   };
@@ -1287,7 +1412,14 @@ export function updateDemoRole(roleId, updates = {}) {
   if (!_demoStore.roles) return null;
   const role = _demoStore.roles.find(r => r.id === roleId);
   if (role) {
-    Object.assign(role, sanitizeDemoPatch(updates));
+    const clean = sanitizeDemoPatch(updates);
+    if (clean.nameAr && !clean.nameEn && clean.nameAr !== role.nameAr) {
+      clean.nameEn = translateDemoArToEn(clean.nameAr, role.nameEn || 'Role');
+    }
+    if (clean.descriptionAr !== undefined && !clean.descriptionEn && clean.descriptionAr !== role.descriptionAr) {
+      clean.descriptionEn = clean.descriptionAr ? translateDemoArToEn(clean.descriptionAr, '') : '';
+    }
+    Object.assign(role, clean);
     bumpDemoVersion();
     return role;
   }

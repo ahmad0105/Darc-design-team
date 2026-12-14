@@ -35,9 +35,15 @@ let _dragDropLoaded = false;
 function ensureDragDropLoaded() {
   if (_dragDropLoaded || typeof window === 'undefined') return;
   _dragDropLoaded = true;
-  import('./dragdrop.js').catch(() => {
-    _dragDropLoaded = false;
-  });
+  import('./dragdrop.js')
+    .then((mod) => {
+      if (mod && typeof mod.bindDragDropRouter === 'function') {
+        mod.bindDragDropRouter(renderView);
+      }
+    })
+    .catch(() => {
+      _dragDropLoaded = false;
+    });
 }
 
 export function renderApp() {

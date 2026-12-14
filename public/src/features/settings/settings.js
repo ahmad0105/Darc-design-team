@@ -9,6 +9,26 @@ import { renderVaultSection, fetchVaultData, attachVaultEvents } from './vault.j
 import { teamMetrics } from '../../core/utils.js';
 import { getNotificationPermission, isIOSDevice, isStandalonePWA } from '../notifications/notification-manager.js';
 
+export function ensureAdminPasskeysLoaded(force = false) {
+  if (!isAdmin() || isDemoSession()) return;
+  if (!force && (Array.isArray(state._adminPasskeys) || state._adminPasskeysLoading)) return;
+  state._adminPasskeysLoading = true;
+  api('/api/auth/passkeys', { silent: true })
+    .then((pkRes) => {
+      state._adminPasskeys = Array.isArray(pkRes?.passkeys) ? pkRes.passkeys : [];
+      state._requirePasskey2fa = Boolean(pkRes?.requirePasskey2fa);
+    })
+    .catch(() => {
+      state._adminPasskeys = [];
+    })
+    .finally(() => {
+      state._adminPasskeysLoading = false;
+      if (typeof window !== 'undefined' && typeof window.renderView === 'function' && state.view === 'settings' && state.settingsSection === 'security') {
+        window.renderView(true);
+      }
+    });
+}
+
 export function renderTeam() {
   if (!isAdmin() && !can('manage_users')) {
     return `<section class="panel"><div class="empty">${icon('alert', 18)}<span>${choose('غير مصرح لك بعرض هذه الصفحة.', 'You are not authorized to view this page.')}</span></div></section>`;
@@ -816,6 +836,7 @@ export function renderSettings() {
             <p>${choose('تغيير كلمة المرور أو تسجيل الخروج من كافة الأجهزة.', 'Change your password or sign out from all devices.')}</p>
           </div>
         </div>
+        ${(() => { ensureAdminPasskeysLoaded(); return ''; })()}
         <form data-action="change-password">
           <div class="form-grid" style="margin-top:18px">
             <div class="field"><label>${choose('كلمة المرور الحالية', 'Current password')}</label><input type="password" name="oldPassword" autocomplete="current-password" required /></div>

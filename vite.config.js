@@ -41,13 +41,12 @@ export default defineConfig({
     chunkSizeWarningLimit: 1200,
     modulePreload: {
       resolveDependencies(filename, deps) {
-        // Exclude heavy deferred chunks from render-blocking initial modulepreload in <head>
+        // Exclude genuinely lazy dynamic-import chunks from render-blocking initial modulepreload in <head>
         return deps.filter(dep => 
           !dep.includes('feature-settings') &&
           !dep.includes('feature-documents') &&
           !dep.includes('feature-reports') &&
-          !dep.includes('core-dragdrop') &&
-          !dep.includes('feature-workspace')
+          !dep.includes('dragdrop')
         );
       }
     },
@@ -60,11 +59,11 @@ export default defineConfig({
           if (id.includes('/features/reports/')) return 'feature-reports';
           if (id.includes('/features/documents/doc-helpers')) return 'feature-workspace';
           if (id.includes('/features/documents/')) return 'feature-documents';
-          if (id.includes('/features/auth/')) return 'feature-auth';
-          if (id.includes('/core/events')) return 'core-events';
-          if (id.includes('/core/realtime')) return 'core-realtime';
-          if (id.includes('/core/dragdrop')) return 'core-dragdrop';
           if (id.includes('/features/settings/')) return 'feature-settings';
+          if (id.includes('/core/dragdrop')) return undefined;
+          if (id.includes('/core/events')) return 'core-events';
+          if (id.includes('/features/auth/')) return 'feature-auth';
+          if (id.includes('/core/realtime')) return 'core-realtime';
           if (id.includes('/features/projects/') || id.includes('/features/tasks/')) return 'feature-workspace';
         }
       }

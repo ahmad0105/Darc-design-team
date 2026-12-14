@@ -315,10 +315,22 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
   });
 
   await t.test('10. Frontend CSP, JTI Revocation, and Admin Passkey Security Guards', async () => {
+    const staticHeaders = fs.readFileSync(path.resolve('static/_headers'), 'utf8');
     const netlifyToml = fs.readFileSync(path.resolve('netlify.toml'), 'utf8');
-    assert.ok(netlifyToml.includes('Content-Security-Policy ='), 'netlify.toml must enforce frontend Content-Security-Policy');
-    assert.ok(netlifyToml.includes("object-src 'none'"), 'Frontend CSP must forbid object/Flash plugins');
-    assert.ok(netlifyToml.includes("frame-ancestors 'self'"), 'Frontend CSP must restrict frame-ancestors');
+    assert.ok(staticHeaders.includes('Content-Security-Policy:'), 'static/_headers must enforce production Content-Security-Policy on Cloudflare');
+    assert.ok(staticHeaders.includes("frame-ancestors 'none'"), 'Production CSP must forbid framing');
+    assert.ok(netlifyToml.includes('Content-Security-Policy ='), 'netlify.toml must enforce aligned Content-Security-Policy');
+    assert.ok(netlifyToml.includes("object-src 'self' blob:"), 'CSP must permit self/blob PDF object previews without unsafe wildcards');
+    assert.ok(netlifyToml.includes("frame-ancestors 'none'"), 'CSP must forbid frame-ancestors');
+
+    const passkeysCode = fs.readFileSync(path.resolve('darc-cloud-backend/src/features/auth/passkeys.routes.js'), 'utf8');
+    assert.ok(!passkeysCode.includes('darc-webauthn-fallback'), 'Passkey challenge HMAC must be fail-closed with zero hardcoded fallback secret');
+    assert.ok(!/\.insert\(\[[\s\S]*?\]\)\.catch\(/.test(passkeysCode), 'Supabase Postgrest builders must be wrapped in Promise.resolve before .catch()');
+    assert.ok(passkeysCode.includes('PASSKEY_2FA_PREAUTH_COOKIE'), 'Passkey 2FA must enforce cryptographic password-preauth cookie binding');
+
+    const apiCode = fs.readFileSync(path.resolve('public/src/core/api.js'), 'utf8');
+    assert.ok(apiCode.includes("path === '/api/auth/passkey/login/verify'"), 'api.js must clear pending offline logout after Passkey login');
+    assert.ok(apiCode.includes('!result?.requiresPasskey2fa'), 'api.js must not clear pending logout before 2FA step completes');
 
     const { sanitizeUserCustomFields } = await import('../darc-cloud-backend/src/utils/transformers.js');
     const sanitized = sanitizeUserCustomFields({
@@ -340,5 +352,28 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
       { JWT_SECRET: 'test-jwt-secret-must-be-32-chars-minimum' }
     );
     assert.strictEqual(passkeysUnauthRes.status, 401, 'Unauthenticated /api/auth/passkeys must be rejected with 401');
+
+    // Fail-closed guard: missing JWT_SECRET on /api/auth/passkey/login/options must not sign with fallback
+    const passkeyNoSecretRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkey/login/options', {
+        method: 'POST',
+        headers: { 'Origin': 'https://panel.darc-design.bond', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'unknown@example.com' })
+      }),
+      { SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'dummy-key' }
+    );
+    assert.strictEqual(passkeyNoSecretRes.status, 500, 'Passkey options without JWT_SECRET must fail-closed (500)');
+
+    // Bundle split guard: built main-*.js must not statically import dragdrop chunk
+    const distAssetsDir = path.resolve('dist/assets');
+    if (fs.existsSync(distAssetsDir)) {
+      const files = fs.readdirSync(distAssetsDir);
+      const mainFile = files.find((f) => /^main-.*\.js$/.test(f));
+      const dragdropFile = files.find((f) => /^dragdrop-.*\.js$/.test(f));
+      assert.ok(mainFile, 'Built main JS bundle must exist');
+      assert.ok(dragdropFile, 'Isolated lazy dragdrop JS chunk must exist');
+      const mainSrc = fs.readFileSync(path.join(distAssetsDir, mainFile), 'utf8');
+      assert.ok(!mainSrc.includes(dragdropFile), 'main entry bundle must not statically import lazy dragdrop chunk');
+    }
   });
 });

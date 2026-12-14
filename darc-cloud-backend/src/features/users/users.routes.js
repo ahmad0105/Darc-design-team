@@ -210,13 +210,17 @@ app.patch('/me', async (c) => {
   if (data) {
     const jtChanged = updates.job_title_ar !== undefined && updates.job_title_ar !== userRec?.job_title_ar;
     const jtEnExplicit = updates.job_title_en !== undefined && updates.job_title_en !== userRec?.job_title_en;
-    runInBackground(c, autoTranslateEntity(c.env, supabase, {
-      table: 'users',
-      id: currentUserId,
-      pairs: [
-        { sourceText: data.job_title_ar, targetValue: data.job_title_en, targetColumn: 'job_title_en', maxLen: 100, force: jtChanged && !jtEnExplicit }
-      ]
-    }));
+    if (jtChanged && !jtEnExplicit) {
+      runInBackground(c, autoTranslateEntity(c.env, supabase, {
+        table: 'users',
+        id: currentUserId,
+        isDemo: Boolean(c.get('isDemo')),
+        userId: currentUserId,
+        pairs: [
+          { sourceText: data.job_title_ar, targetValue: data.job_title_en, targetColumn: 'job_title_en', maxLen: 100, force: true }
+        ]
+      }));
+    }
     delete data.password_hash;
     delete data.invite_token;
     data.avatar_url = data.avatar_url || data.custom_fields?.avatarUrl || null;
@@ -288,6 +292,8 @@ app.post('/', requireManageUsers, async (c) => {
     runInBackground(c, autoTranslateEntity(c.env, supabase, {
       table: 'users',
       id: data.id,
+      isDemo: Boolean(c.get('isDemo')),
+      userId: c.get('userId'),
       pairs: [
         { sourceText: data.job_title_ar, targetValue: data.job_title_en, targetColumn: 'job_title_en', maxLen: 100 }
       ]
@@ -323,7 +329,7 @@ app.patch('/:id', async (c) => {
     return c.json({ error: 'غير مصرح لك بتنفيذ هذه العملية، هذه الصلاحية للمشرف فقط' }, 403);
   }
 
-  const { data: targetUser } = await supabase.from('users').select('id, email, role_id, status, custom_fields').eq('id', userId).maybeSingle();
+  const { data: targetUser } = await supabase.from('users').select('id, email, role_id, status, custom_fields, job_title_ar, job_title_en').eq('id', userId).maybeSingle();
   if (!targetUser) {
     return c.json({ error: 'المستخدم غير موجود' }, 404);
   }
@@ -453,13 +459,17 @@ app.patch('/:id', async (c) => {
   if (data) {
     const jtChanged = updates.job_title_ar !== undefined && updates.job_title_ar !== targetUser?.job_title_ar;
     const jtEnExplicit = updates.job_title_en !== undefined && updates.job_title_en !== targetUser?.job_title_en;
-    runInBackground(c, autoTranslateEntity(c.env, supabase, {
-      table: 'users',
-      id: userId,
-      pairs: [
-        { sourceText: data.job_title_ar, targetValue: data.job_title_en, targetColumn: 'job_title_en', maxLen: 100, force: jtChanged && !jtEnExplicit }
-      ]
-    }));
+    if (jtChanged && !jtEnExplicit) {
+      runInBackground(c, autoTranslateEntity(c.env, supabase, {
+        table: 'users',
+        id: userId,
+        isDemo: Boolean(c.get('isDemo')),
+        userId: currentUserId,
+        pairs: [
+          { sourceText: data.job_title_ar, targetValue: data.job_title_en, targetColumn: 'job_title_en', maxLen: 100, force: true }
+        ]
+      }));
+    }
     delete data.password_hash;
     delete data.invite_token;
     data.phone = data.phone || data.custom_fields?.phone || null;

@@ -610,6 +610,13 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       setSessionIndicator(true);
       savePreferencesCookies({ theme: state.theme, lang: state.lang });
       state.view = 'dashboard';
+      if (typeof window !== 'undefined') {
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, '', '#dashboard');
+        } else {
+          window.location.hash = '#dashboard';
+        }
+      }
 
       // 1. Ultra-Fast Zero-Latency Path: If backend pre-bundled bootstrap (e.g. demo sandbox)
       if (loginRes?.bootstrap) {
@@ -729,6 +736,13 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       setSessionIndicator(true);
       savePreferencesCookies({ theme: state.theme, lang: state.lang });
       state.view = 'dashboard';
+      if (typeof window !== 'undefined') {
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, '', '#dashboard');
+        } else {
+          window.location.hash = '#dashboard';
+        }
+      }
       if (loginRes?.bootstrap) {
         state.data = loginRes.bootstrap;
         saveOfflineBootstrap(loginRes.bootstrap);
@@ -738,6 +752,20 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
         loadData(true).catch(() => {});
         return;
+      }
+      const cached = getOfflineBootstrap();
+      if (cached && cached.user && (cached.user.id === loginRes?.user?.id || loginRes?.user?.email === cached.user?.email)) {
+        cached.user = loginRes.user || cached.user;
+        state.data = cached;
+        renderApp();
+        ensureRealtimeConnected();
+        if (typeof window.startLiveSync === 'function') window.startLiveSync();
+        if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
+        loadData(true).catch(() => {});
+        return;
+      }
+      if (cached) {
+        try { await clearOfflineBootstrap(); } catch (e) {}
       }
       invalidateBootstrapEtag();
       renderLoading();

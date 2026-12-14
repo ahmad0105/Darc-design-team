@@ -1,6 +1,6 @@
 
 import { state } from './state.js';
-import { api, API_BASE, invalidateBootstrapEtag, markPendingLogout, clearPendingLogout, PENDING_LOGOUT_KEY } from './api.js';
+import { api, API_BASE, invalidateBootstrapEtag, markPendingLogout, clearPendingLogout, flushPendingLogout, PENDING_LOGOUT_KEY } from './api.js';
 import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
 import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
@@ -1103,6 +1103,9 @@ export async function handleClick(event) {
     invalidateBootstrapEtag();
     resetPrefetchSchedule();
     resetSessionWorkspaceFilters();
+    state._adminPasskeys = null;
+    state._adminPasskeysLoading = false;
+    state._requirePasskey2fa = false;
     state.data = null;
     state.view = 'login';
     if (typeof history !== 'undefined' && history.replaceState) {
@@ -1191,6 +1194,9 @@ export async function handleClick(event) {
     invalidateBootstrapEtag();
     resetPrefetchSchedule();
     resetSessionWorkspaceFilters();
+    state._adminPasskeys = null;
+    state._adminPasskeysLoading = false;
+    state._requirePasskey2fa = false;
     state.data = null;
     state.view = 'login';
     if (typeof history !== 'undefined' && history.replaceState) {
@@ -2429,13 +2435,9 @@ export async function handleClick(event) {
     resetScroll();
 
     if (state.settingsSection === 'security' && isAdmin() && !isDemoSession()) {
-      api('/api/auth/passkeys', { silent: true }).then((pkRes) => {
-        state._adminPasskeys = Array.isArray(pkRes?.passkeys) ? pkRes.passkeys : [];
-        state._requirePasskey2fa = Boolean(pkRes?.requirePasskey2fa);
-        renderView();
-      }).catch(() => {
-        state._adminPasskeys = [];
-      });
+      getSettings().then(({ ensureAdminPasskeysLoaded }) => {
+        ensureAdminPasskeysLoaded(true);
+      }).catch(() => {});
     }
     if (state.settingsSection === 'analytics') {
       getAnalytics().then(({ fetchAnalyticsData }) => {
@@ -4554,6 +4556,10 @@ export async function init() {
     } catch (err) {}
   }
 
+  if (typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY) && typeof navigator !== 'undefined' && navigator.onLine) {
+    await flushPendingLogout();
+  }
+
   const rawHash = typeof window !== 'undefined' ? window.location.hash.replace(/^#/, '') : '';
   const authRoute = resolveAuthHashRoute(rawHash);
   const hasActiveSession = hasSessionIndicator() && !(typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY));
@@ -4562,10 +4568,9 @@ export async function init() {
   if (authRoute?.mode === 'forgot' && !hasActiveSession) return renderLogin('', 'forgot');
   if (authRoute?.mode === 'login' && !hasActiveSession) return renderLogin();
 
-  // Zero-Trust Session Verification: If session cookie indicator is absent (cookies deleted or expired),
+  // Zero-Trust Session Verification: If session cookie indicator is absent (or offline logout is pending),
   // immediately purge stale offline tokens, state, or ghost caches and render login.
-  const hasSession = hasSessionIndicator();
-  if (!hasSession) {
+  if (!hasActiveSession) {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem('darc_user_id');
     }
@@ -4615,6 +4620,16 @@ export async function init() {
 
   if (state.view === 'settings' && !state.settingsSection) {
     state.settingsSection = 'profile';
+  }
+
+  if ((authRoute?.mode === 'login' || authRoute?.mode === 'forgot') && typeof window !== 'undefined') {
+    const targetView = (!state.view || state.view === 'login' || state.view === 'forgot') ? 'dashboard' : state.view;
+    state.view = targetView;
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, '', `#${targetView}`);
+    } else {
+      window.location.hash = `#${targetView}`;
+    }
   }
 
   // Instant 0ms Paint: If offline cache is available, pre-render workspace immediately

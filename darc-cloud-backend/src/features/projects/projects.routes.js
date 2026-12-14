@@ -181,6 +181,8 @@ app.post('/', async (c) => {
   runInBackground(c, autoTranslateEntity(c.env, supabase, {
     table: 'projects',
     id: project.id,
+    isDemo: Boolean(c.get('isDemo')),
+    userId,
     pairs: [
       { sourceText: project.name_ar, targetValue: project.name_en, targetColumn: 'name_en', maxLen: 200 },
       { sourceText: project.description_ar, targetValue: project.description_en, targetColumn: 'description_en', maxLen: 4000 }
@@ -346,14 +348,18 @@ app.patch('/:id', async (c) => {
   const descChanged = updates.description_ar !== undefined && updates.description_ar !== existingProj.description_ar;
   const descEnExplicit = updates.description_en !== undefined && updates.description_en !== existingProj.description_en;
 
-  runInBackground(c, autoTranslateEntity(c.env, supabase, {
-    table: 'projects',
-    id: projectId,
-    pairs: [
-      { sourceText: project.name_ar, targetValue: project.name_en, targetColumn: 'name_en', maxLen: 200, force: nameChanged && !nameEnExplicit },
-      { sourceText: project.description_ar, targetValue: project.description_en, targetColumn: 'description_en', maxLen: 4000, force: descChanged && !descEnExplicit }
-    ]
-  }));
+  if ((nameChanged && !nameEnExplicit) || (descChanged && !descEnExplicit)) {
+    runInBackground(c, autoTranslateEntity(c.env, supabase, {
+      table: 'projects',
+      id: projectId,
+      isDemo: Boolean(c.get('isDemo')),
+      userId,
+      pairs: [
+        ...(nameChanged && !nameEnExplicit ? [{ sourceText: project.name_ar, targetValue: project.name_en, targetColumn: 'name_en', maxLen: 200, force: true }] : []),
+        ...(descChanged && !descEnExplicit ? [{ sourceText: project.description_ar, targetValue: project.description_en, targetColumn: 'description_en', maxLen: 4000, force: true }] : [])
+      ]
+    }));
+  }
 
   c.set('mutationDelta', {
     table: 'projects',
@@ -562,6 +568,8 @@ app.post('/:id/clone', async (c) => {
   runInBackground(c, autoTranslateEntity(c.env, supabase, {
     table: 'projects',
     id: newProjectId,
+    isDemo: Boolean(c.get('isDemo')),
+    userId,
     pairs: [
       { sourceText: clonedProject.name_ar, targetValue: clonedProject.name_en, targetColumn: 'name_en', maxLen: 200, force: !body.nameEn },
       { sourceText: clonedProject.description_ar, targetValue: clonedProject.description_en, targetColumn: 'description_en', maxLen: 4000 }

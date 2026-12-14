@@ -1,8 +1,16 @@
 import { state } from './state.js';
 import { api } from './api.js';
-import { renderView } from './router.js';
 import { showToast } from '../shared/ui.js';
 import { choose, esc, setSavedTaskSort, canUserMoveTask, getTaskSortOrder, hasFiniteTaskSortOrder } from '../core/utils.js';
+
+let _renderViewRef = null;
+export function bindDragDropRouter(renderViewFn) {
+  if (typeof renderViewFn === 'function') _renderViewRef = renderViewFn;
+}
+function renderView(force = false) {
+  if (typeof _renderViewRef === 'function') return _renderViewRef(force);
+  if (typeof window !== 'undefined' && typeof window.renderView === 'function') return window.renderView(force);
+}
 
 let placeholder = null;
 let activeDraggedTaskId = null;
