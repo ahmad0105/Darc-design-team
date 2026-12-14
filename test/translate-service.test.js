@@ -272,4 +272,45 @@ test('Local exact glossary, normalized cache, and smart model tiering reduce Wor
   await translateArToEn(env, longDesc, { table: 'tasks', targetColumn: 'description_en' });
   assert.equal(seenCalls.length, 2);
   assert.equal(seenCalls[1].model, '@cf/meta/llama-3.1-8b-instruct');
+
+  // 4. Partial batch JSON falls back to individual translation only for the missing field
+  resetTranslationGuardsForTest();
+  let callIndex = 0;
+  let patched = null;
+  const partialBatchEnv = {
+    AI: {
+      run: async () => {
+        callIndex += 1;
+        if (callIndex === 1) {
+          return { response: JSON.stringify({ title_en: 'Al Noor Tower' }) };
+        }
+        return { response: 'Full Structural Audit' };
+      }
+    }
+  };
+  const mockSupabase = {
+    from: () => ({
+      update: (patch) => {
+        patched = patch;
+        return {
+          eq: () => ({
+            is: async () => ({ error: null })
+          })
+        };
+      }
+    })
+  };
+  await autoTranslateEntity(partialBatchEnv, mockSupabase, {
+    table: 'tasks',
+    id: 'tsk_partial_batch',
+    pairs: [
+      { sourceText: 'برج النور السكني', targetValue: '', targetColumn: 'title_en' },
+      { sourceText: 'تدقيق إنشائي كامل للمبنى', targetValue: '', targetColumn: 'description_en' }
+    ]
+  });
+  assert.equal(callIndex, 2, 'Missing field from partial batch JSON must fall back to a single individual call');
+  assert.deepEqual(patched, {
+    title_en: 'Al Noor Tower',
+    description_en: 'Full Structural Audit'
+  });
 });

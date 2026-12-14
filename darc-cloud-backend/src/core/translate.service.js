@@ -130,9 +130,9 @@ function selectModelsForField(targetColumn = '', sourceLength = 0) {
 
 function computeMaxTokens(sourceLength, isBatch = false) {
   if (isBatch) {
-    return Math.min(768, Math.max(96, Math.ceil(sourceLength * 1.6) + 64));
+    return Math.min(1536, Math.max(96, Math.ceil(sourceLength * 1.6) + 64));
   }
-  return Math.min(512, Math.max(48, Math.ceil(sourceLength * 1.6) + 24));
+  return Math.min(1024, Math.max(48, Math.ceil(sourceLength * 1.6) + 24));
 }
 
 export function isDemoTranslationContext(options = {}, id = '') {
@@ -456,12 +456,14 @@ export async function autoTranslateEntity(env, supabase, { table, id, pairs = []
     const batched = await translateBatchFields(env, table, uncachedJobs, { isDemo, userId, entityId: id });
     if (batched !== null) {
       Object.assign(resolvedByColumn, batched);
-    } else if (_aiQuotaCooldownUntil <= Date.now()) {
-      // Fallback to individual translation if model output was non-JSON
+    }
+    const remainingJobs = uncachedJobs.filter((j) => !resolvedByColumn[j.targetColumn]);
+    if (remainingJobs.length > 0 && _aiQuotaCooldownUntil <= Date.now()) {
+      // Fallback to individual translation for any field missing or invalid in batch JSON
       const individual = await Promise.all(
-        uncachedJobs.map((j) => translateArToEn(env, j.src, { targetColumn: j.targetColumn, table, isDemo, userId, entityId: id }))
+        remainingJobs.map((j) => translateArToEn(env, j.src, { targetColumn: j.targetColumn, table, isDemo, userId, entityId: id }))
       );
-      uncachedJobs.forEach((j, idx) => {
+      remainingJobs.forEach((j, idx) => {
         if (individual[idx]) resolvedByColumn[j.targetColumn] = individual[idx];
       });
     }

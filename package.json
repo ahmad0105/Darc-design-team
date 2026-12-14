@@ -7,8 +7,9 @@
   "scripts": {
     "dev": "vite",
     "lint": "eslint public/src/",
+    "pretest": "node -e \"import fs from 'node:fs'; import { execSync } from 'node:child_process'; if (!fs.existsSync('darc-cloud-backend/node_modules/@simplewebauthn/server')) execSync('npm --prefix darc-cloud-backend ci --no-audit --no-fund', { stdio: 'inherit' });\"",
     "test": "node --test test/*.test.js",
-    "build": "node --test test/*.test.js && eslint public/src/ && vite build",
+    "build": "npm run test && npm run lint && vite build",
     "preview": "vite preview",
     "start": "vite preview",
     "deploy": "npm run test && npm run lint && vite build && wrangler deploy",
