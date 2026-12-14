@@ -123,18 +123,22 @@ export function clearSessionCookie(c) {
     secure: secure,
     sameSite: 'Strict'
   });
-  deleteCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME, {
-    path: '/',
-    httpOnly: true,
-    secure: secure,
-    sameSite: 'Strict'
-  });
-  deleteCookie(c, WEBAUTHN_MFA_COOKIE_NAME, {
-    path: '/',
-    httpOnly: true,
-    secure: secure,
-    sameSite: 'Strict'
-  });
+  if (getCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME)) {
+    deleteCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME, {
+      path: '/',
+      httpOnly: true,
+      secure: secure,
+      sameSite: 'Strict'
+    });
+  }
+  if (getCookie(c, WEBAUTHN_MFA_COOKIE_NAME)) {
+    deleteCookie(c, WEBAUTHN_MFA_COOKIE_NAME, {
+      path: '/',
+      httpOnly: true,
+      secure: secure,
+      sameSite: 'Strict'
+    });
+  }
 }
 
 /**

@@ -6,12 +6,20 @@ import { Hono } from 'hono';
 import {
   SESSION_COOKIE_NAME,
   CLIENT_INDICATOR_COOKIE,
+  WEBAUTHN_CHALLENGE_COOKIE_NAME,
+  WEBAUTHN_MFA_COOKIE_NAME,
   isSecureRequest,
   setSessionCookie,
   clearSessionCookie,
   getSessionToken
 } from '../darc-cloud-backend/src/core/cookie.js';
-import { csrfGuardMiddleware } from '../darc-cloud-backend/src/core/security.js';
+import { csrfGuardMiddleware, computeClientFingerprint } from '../darc-cloud-backend/src/core/security.js';
+import {
+  signChallengeCookieValue,
+  verifyChallengeCookieValue,
+  PURPOSE_WEBAUTHN_CHALLENGE,
+  PURPOSE_MFA_PREAUTH
+} from '../darc-cloud-backend/src/features/auth/passkeys.routes.js';
 import worker from '../darc-cloud-backend/src/index.js';
 
 function getSetCookies(headers) {
@@ -131,6 +139,24 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
       assert.ok(cookieStr.includes('SameSite=Strict'), 'Cleared session cookie must preserve SameSite=Strict');
       assert.ok(cookieStr.includes('Max-Age=0') || cookieStr.includes('Expires=Thu, 01 Jan 1970'), 'Cleared cookie must expire immediately');
     }
+    assert.ok(
+      !setCookies.some((c) => c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`) || c.startsWith(`${WEBAUTHN_MFA_COOKIE_NAME}=`)),
+      'clearSessionCookie must NOT emit redundant deletion headers for absent WebAuthn/MFA cookies'
+    );
+
+    const resWithMfa = await app.fetch(
+      new Request('https://api.darc-design.bond/logout', {
+        method: 'POST',
+        headers: { Cookie: `${WEBAUTHN_MFA_COOKIE_NAME}=pending_val` }
+      }),
+      { ENVIRONMENT: 'production' }
+    );
+    const mfaCookies = getSetCookies(resWithMfa.headers);
+    const clearedMfa = mfaCookies.find((c) => c.startsWith(`${WEBAUTHN_MFA_COOKIE_NAME}=`));
+    assert.ok(
+      clearedMfa && clearedMfa.includes('HttpOnly') && clearedMfa.includes('Secure') && clearedMfa.includes('SameSite=Strict'),
+      'clearSessionCookie must conditionally delete WebAuthn MFA cookie when present'
+    );
   });
 
   await t.test('5. End-to-End Worker Login, Protected Route, and Logout enforce HttpOnly cookie auth (zero JWT in JSON)', async () => {
@@ -326,10 +352,151 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     const passkeysCode = fs.readFileSync(path.resolve('darc-cloud-backend/src/features/auth/passkeys.routes.js'), 'utf8');
     assert.ok(!passkeysCode.includes('darc-webauthn-fallback'), 'Passkey challenge HMAC must be fail-closed with zero hardcoded fallback secret');
     assert.ok(!/\.insert\(\[[\s\S]*?\]\)\.catch\(/.test(passkeysCode), 'Supabase Postgrest builders must be wrapped in Promise.resolve before .catch()');
-    assert.ok(passkeysCode.includes('WEBAUTHN_MFA_COOKIE_NAME'), 'Passkey 2FA must enforce cryptographic password-preauth cookie binding via centralized cookie registry');
-    assert.ok(!passkeysCode.includes('PASSKEY_2FA_PREAUTH_COOKIE'), 'Passkey module must not define local secret-like cookie identifiers');
     const ggConfig = fs.readFileSync(path.resolve('.gitguardian.yaml'), 'utf8');
     assert.ok(ggConfig.includes('version: 2'), 'Enterprise GitGuardian v2 config must exist at repository root');
+    assert.ok(!ggConfig.includes('paths-ignore:'), 'GitGuardian v2 must not use deprecated v1 paths-ignore key');
+    assert.ok(/\nsecret:\n\s+ignored_paths:/.test(ggConfig), 'GitGuardian v2 must nest ignored_paths inside secret block');
+    assert.ok(!ggConfig.includes('darc_2fa_preauth'), 'GitGuardian ignored_matches should use SHA-256 digest instead of plaintext literal');
+    assert.ok(/match:\s*"[0-9a-f]{64}"/.test(ggConfig), 'GitGuardian ignored_matches must specify 64-hex SHA-256 digest');
+
+    // Cryptographic Domain Separation behavioral verification
+    const secretKey = 'test-jwt-secret-must-be-32-chars-minimum';
+    const crossPurposeToken = await signChallengeCookieValue(
+      { userId: 'usr_admin', challenge: 'ch_123', exp: Date.now() + 60000 },
+      secretKey,
+      PURPOSE_WEBAUTHN_CHALLENGE
+    );
+    assert.ok(crossPurposeToken, 'signChallengeCookieValue must sign valid challenge token');
+    assert.strictEqual(
+      await verifyChallengeCookieValue(crossPurposeToken, secretKey, PURPOSE_MFA_PREAUTH, 'userId'),
+      null,
+      'Challenge token signed for PURPOSE_WEBAUTHN_CHALLENGE must be rejected when verified as PURPOSE_MFA_PREAUTH'
+    );
+    const validMfaToken = await signChallengeCookieValue(
+      { userId: 'usr_admin', exp: Date.now() + 60000 },
+      secretKey,
+      PURPOSE_MFA_PREAUTH
+    );
+    assert.strictEqual(
+      await verifyChallengeCookieValue(validMfaToken, secretKey, PURPOSE_WEBAUTHN_CHALLENGE, 'userId'),
+      null,
+      'Token signed for PURPOSE_MFA_PREAUTH must be rejected under PURPOSE_WEBAUTHN_CHALLENGE'
+    );
+    const verifiedMfa = await verifyChallengeCookieValue(validMfaToken, secretKey, PURPOSE_MFA_PREAUTH, 'userId');
+    assert.strictEqual(verifiedMfa?.userId, 'usr_admin', 'Valid MFA token must verify under matching purpose');
+
+    // End-to-End Behavioral Passkey 2FA & Zero-Enumeration Enforcement via injected _db
+    const mockAdmin = {
+      id: 'usr_admin_mfa',
+      email: 'admin@darc.test',
+      role_id: 'admin',
+      status: 'active',
+      custom_fields: {
+        requirePasskey2fa: true,
+        passkeys: [{ id: 'cred_mfa_1', publicKey: 'AQIDBA', counter: 0 }]
+      }
+    };
+    const mockDb = {
+      from: (table) => {
+        assert.strictEqual(table, 'users');
+        return {
+          select: () => ({
+            or: async () => ({ data: [mockAdmin], error: null }),
+            eq: () => ({ maybeSingle: async () => ({ data: mockAdmin, error: null }) })
+          })
+        };
+      }
+    };
+    const passkeyTestEnv = {
+      ENVIRONMENT: 'production',
+      JWT_SECRET: secretKey,
+      _db: mockDb
+    };
+
+    // 1) Unauthenticated /login/options succeeds with generic discoverable options & sets challenge cookie
+    const optsRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkey/login/options', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.10'
+        },
+        body: JSON.stringify({ email: 'nonexistent@darc.test' })
+      }),
+      passkeyTestEnv
+    );
+    assert.strictEqual(optsRes.status, 200, 'Zero-enumeration /login/options must return 200 without leaking account status');
+    const optsJson = await optsRes.json();
+    assert.strictEqual(optsJson.allowCredentials, undefined, 'Unauthenticated /login/options must not leak allowCredentials');
+    const challengeSetCookie = getSetCookies(optsRes.headers).find((c) => c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`));
+    assert.ok(challengeSetCookie, 'Options endpoint must emit darc_webauthn_ch cookie');
+    const challengeCookiePair = challengeSetCookie.split(';')[0];
+
+    // 2) Attempting Passkey login when requirePasskey2fa=true WITHOUT darc_mfa_ch must be rejected (401)
+    const bypassAttemptRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkey/login/verify', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.11',
+          'Cookie': challengeCookiePair
+        },
+        body: JSON.stringify({ credential: { id: 'cred_mfa_1', response: {} } })
+      }),
+      passkeyTestEnv
+    );
+    assert.strictEqual(bypassAttemptRes.status, 401, 'requirePasskey2fa account must reject passwordless Passkey login without MFA preauth cookie');
+    const bypassJson = await bypassAttemptRes.json();
+    assert.ok(bypassJson.error.includes('2FA'), 'Rejection must explain 2FA password prerequisite');
+
+    // 3) Obtain fresh challenge + valid darc_mfa_ch, fail biometric check, verify darc_mfa_ch is NOT deleted before success
+    const optsRes2 = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkey/login/options', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.12'
+        },
+        body: JSON.stringify({})
+      }),
+      passkeyTestEnv
+    );
+    const challengeCookiePair2 = getSetCookies(optsRes2.headers).find((c) => c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`)).split(';')[0];
+    const reqForFpt = new Request('https://api.darc-design.bond/api/auth/passkey/login/verify', {
+      headers: { 'User-Agent': 'DARC-Test-Agent/1.0', 'CF-Connecting-IP': '203.0.113.13' }
+    });
+    const fpt = await computeClientFingerprint({ req: { header: (n) => reqForFpt.headers.get(n) } }, secretKey);
+    const preauthCookieVal = await signChallengeCookieValue(
+      { userId: 'usr_admin_mfa', fpt, exp: Date.now() + 60000 },
+      secretKey,
+      PURPOSE_MFA_PREAUTH
+    );
+    const failedBiometricRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkey/login/verify', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.13',
+          'Cookie': `${challengeCookiePair2}; ${WEBAUTHN_MFA_COOKIE_NAME}=${preauthCookieVal}`
+        },
+        body: JSON.stringify({ credential: { id: 'cred_mfa_1', response: { clientDataJSON: 'invalid' } } })
+      }),
+      passkeyTestEnv
+    );
+    assert.strictEqual(failedBiometricRes.status, 401, 'Invalid biometric signature must return 401');
+    const failedSetCookies = getSetCookies(failedBiometricRes.headers);
+    assert.ok(
+      !failedSetCookies.some((c) => c.startsWith(`${WEBAUTHN_MFA_COOKIE_NAME}=`)),
+      'Failed biometric retry must NOT delete darc_mfa_ch preauth cookie prematurely'
+    );
 
     const apiCode = fs.readFileSync(path.resolve('public/src/core/api.js'), 'utf8');
     assert.ok(apiCode.includes("path === '/api/auth/passkey/login/verify'"), 'api.js must clear pending offline logout after Passkey login');

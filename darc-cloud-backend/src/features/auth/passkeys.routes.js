@@ -15,6 +15,8 @@ import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const MAX_PASSKEYS_PER_ADMIN = 10;
+export const PURPOSE_WEBAUTHN_CHALLENGE = 'darc:webauthn:challenge:v1';
+export const PURPOSE_MFA_PREAUTH = 'darc:webauthn:mfa-preauth:v1';
 
 function isAdminUserRecord(user) {
   if (!user) return false;
@@ -50,9 +52,10 @@ function base64UrlToUint8Array(str) {
   return new Uint8Array(Buffer.from(str, 'base64url'));
 }
 
-async function signChallengeCookieValue(payloadObj, secret) {
-  if (!secret || typeof secret !== 'string') return null;
-  const encoded = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+export async function signChallengeCookieValue(payloadObj, secret, purpose = PURPOSE_WEBAUTHN_CHALLENGE) {
+  if (!secret || typeof secret !== 'string' || !purpose || typeof purpose !== 'string') return null;
+  const fullPayload = { ...payloadObj, purpose };
+  const encoded = Buffer.from(JSON.stringify(fullPayload), 'utf8').toString('base64url');
   const key = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(secret),
@@ -60,13 +63,18 @@ async function signChallengeCookieValue(payloadObj, secret) {
     false,
     ['sign']
   );
-  const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(encoded));
+  const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${purpose}.${encoded}`));
   const sig = Buffer.from(sigBuf).toString('base64url');
   return `${encoded}.${sig}`;
 }
 
-async function verifyChallengeCookieValue(cookieVal, secret, requiredField = 'challenge') {
-  if (!secret || typeof secret !== 'string') return null;
+export async function verifyChallengeCookieValue(
+  cookieVal,
+  secret,
+  expectedPurpose = PURPOSE_WEBAUTHN_CHALLENGE,
+  requiredField = 'challenge'
+) {
+  if (!secret || typeof secret !== 'string' || !expectedPurpose || typeof expectedPurpose !== 'string') return null;
   if (!cookieVal || typeof cookieVal !== 'string' || !cookieVal.includes('.')) return null;
   const [encoded, sig] = cookieVal.split('.');
   if (!encoded || !sig) return null;
@@ -79,10 +87,23 @@ async function verifyChallengeCookieValue(cookieVal, secret, requiredField = 'ch
       ['verify']
     );
     const sigBytes = base64UrlToUint8Array(sig);
-    const valid = await crypto.subtle.verify('HMAC', key, sigBytes, new TextEncoder().encode(encoded));
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      sigBytes,
+      new TextEncoder().encode(`${expectedPurpose}.${encoded}`)
+    );
     if (!valid) return null;
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
-    if (!parsed || !parsed[requiredField] || !parsed.exp || Date.now() > parsed.exp) return null;
+    if (
+      !parsed ||
+      parsed.purpose !== expectedPurpose ||
+      !parsed[requiredField] ||
+      !parsed.exp ||
+      Date.now() > parsed.exp
+    ) {
+      return null;
+    }
     return parsed;
   } catch (_) {
     return null;
@@ -95,7 +116,8 @@ export async function setPasskey2faPreauthCookie(c, userId) {
   const fpt = await computeClientFingerprint(c, secret);
   const signed = await signChallengeCookieValue(
     { userId, fpt, exp: Date.now() + CHALLENGE_TTL_MS },
-    secret
+    secret,
+    PURPOSE_MFA_PREAUTH
   );
   if (!signed) return false;
   setCookie(c, WEBAUTHN_MFA_COOKIE_NAME, signed, {
@@ -108,16 +130,19 @@ export async function setPasskey2faPreauthCookie(c, userId) {
   return true;
 }
 
-async function verifyAndConsumePasskey2faPreauthCookie(c) {
-  const raw = getCookie(c, WEBAUTHN_MFA_COOKIE_NAME);
-  if (!raw) return null;
+function consumePasskey2faPreauthCookie(c) {
   deleteCookie(c, WEBAUTHN_MFA_COOKIE_NAME, {
     path: '/',
     httpOnly: true,
     secure: isSecureRequest(c),
     sameSite: 'Strict'
   });
-  const parsed = await verifyChallengeCookieValue(raw, c.env?.JWT_SECRET, 'userId');
+}
+
+async function verifyPasskey2faPreauthCookie(c) {
+  const raw = getCookie(c, WEBAUTHN_MFA_COOKIE_NAME);
+  if (!raw) return null;
+  const parsed = await verifyChallengeCookieValue(raw, c.env?.JWT_SECRET, PURPOSE_MFA_PREAUTH, 'userId');
   if (!parsed) return null;
   const currentFpt = await computeClientFingerprint(c, c.env?.JWT_SECRET);
   if (parsed.fpt && parsed.fpt !== currentFpt) return null;
@@ -446,7 +471,7 @@ passkeyLoginApp.post('/login/options', async (c) => {
   let allowCredentials = [];
   const rawPreauth = getCookie(c, WEBAUTHN_MFA_COOKIE_NAME);
   if (rawPreauth) {
-    const preauth = await verifyChallengeCookieValue(rawPreauth, c.env.JWT_SECRET, 'userId');
+    const preauth = await verifyChallengeCookieValue(rawPreauth, c.env.JWT_SECRET, PURPOSE_MFA_PREAUTH, 'userId');
     if (preauth?.userId) {
       const { data: user } = await supabase
         .from('users')
@@ -473,7 +498,8 @@ passkeyLoginApp.post('/login/options', async (c) => {
 
   const signedChallenge = await signChallengeCookieValue(
     { challenge: options.challenge, rpID, origin, exp: Date.now() + CHALLENGE_TTL_MS },
-    c.env.JWT_SECRET
+    c.env.JWT_SECRET,
+    PURPOSE_WEBAUTHN_CHALLENGE
   );
   if (!signedChallenge) {
     return c.json({ error: 'تعذر تهيئة تحدي التحقق' }, 500);
@@ -503,7 +529,12 @@ passkeyLoginApp.post('/login/verify', async (c) => {
     sameSite: 'Strict'
   });
 
-  const challengeData = await verifyChallengeCookieValue(rawChallengeCookie, c.env.JWT_SECRET);
+  const challengeData = await verifyChallengeCookieValue(
+    rawChallengeCookie,
+    c.env.JWT_SECRET,
+    PURPOSE_WEBAUTHN_CHALLENGE,
+    'challenge'
+  );
   if (!challengeData) {
     return c.json({ error: 'انتهت صلاحية جلسة التحقق بـ Passkey، يرجى المحاولة مجدداً.' }, 400);
   }
@@ -540,8 +571,9 @@ passkeyLoginApp.post('/login/verify', async (c) => {
     return c.json({ error: 'مفتاح المرور غير مسجل أو الحساب غير نشط.' }, 401);
   }
 
-  // Cryptographic 2FA enforcement: When requirePasskey2fa is enabled, a valid password-preauth cookie for this exact user is mandatory
-  const preauth = await verifyAndConsumePasskey2faPreauthCookie(c);
+  // Cryptographic 2FA enforcement: Verify password-preauth cookie without consuming it before biometric verification succeeds
+  // so transient biometric cancellation/retries within the 5m TTL do not force re-entering password + Turnstile.
+  const preauth = await verifyPasskey2faPreauthCookie(c);
   if (matchedUser.custom_fields?.requirePasskey2fa === true) {
     if (!preauth || preauth.userId !== matchedUser.id) {
       return c.json({
@@ -549,6 +581,7 @@ passkeyLoginApp.post('/login/verify', async (c) => {
       }, 401);
     }
   } else if (preauth && preauth.userId !== matchedUser.id) {
+    consumePasskey2faPreauthCookie(c);
     return c.json({
       error: 'مفتاح المرور المختار لا يطابق الحساب الذي تم إدخال كلمة مروره.'
     }, 401);
@@ -575,6 +608,11 @@ passkeyLoginApp.post('/login/verify', async (c) => {
 
   if (!verification.verified) {
     return c.json({ error: 'لم يتم تأكيد الهوية عبر Passkey.' }, 401);
+  }
+
+  // Consume single-use password-preauth cookie strictly AFTER biometric verification succeeds
+  if (preauth) {
+    consumePasskey2faPreauthCookie(c);
   }
 
   const nowIso = new Date().toISOString();
