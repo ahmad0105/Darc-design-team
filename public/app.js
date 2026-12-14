@@ -71,8 +71,6 @@ for (const [key, value] of Object.entries(_legacyBridge)) {
   }
 }
 
-import './src/core/dragdrop.js';
-
 import { initRealtimeConnection } from './src/core/realtime.js';
 import { initTelemetryEngine, recordBreadcrumb, reportClientError } from './src/core/telemetry.js';
 

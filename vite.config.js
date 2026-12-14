@@ -58,8 +58,10 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('/features/reports/')) return 'feature-reports';
+          if (id.includes('/features/documents/doc-helpers')) return 'feature-workspace';
           if (id.includes('/features/documents/')) return 'feature-documents';
           if (id.includes('/features/auth/')) return 'feature-auth';
+          if (id.includes('/core/events')) return 'core-events';
           if (id.includes('/core/realtime')) return 'core-realtime';
           if (id.includes('/core/dragdrop')) return 'core-dragdrop';
           if (id.includes('/features/settings/')) return 'feature-settings';

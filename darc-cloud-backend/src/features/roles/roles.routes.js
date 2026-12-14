@@ -3,7 +3,8 @@ import { getDB } from '../../core/db.js';
 import { invalidateRolesCache, hasPermission } from '../../utils/permissions.js';
 import { invalidateRolesCache as invalidateCoreRolesCache, invalidateBootstrapCache } from '../../core/cache.js';
 import { toCamelCase } from '../../utils/transformers.js';
-import { generateSecureId } from '../../core/security.js';
+import { generateSecureId, runInBackground } from '../../core/security.js';
+import { autoTranslateEntity } from '../../core/translate.service.js';
 
 const app = new Hono();
 
@@ -74,6 +75,16 @@ app.post('/', requireManageRoles, async (c) => {
   invalidateRolesCache();
   invalidateCoreRolesCache();
   invalidateBootstrapCache();
+
+  runInBackground(c, autoTranslateEntity(c.env, supabase, {
+    table: 'roles',
+    id: data.id,
+    pairs: [
+      { sourceText: data.name_ar, targetValue: data.name_en, targetColumn: 'name_en', maxLen: 100 },
+      { sourceText: data.description_ar, targetValue: data.description_en, targetColumn: 'description_en', maxLen: 500 }
+    ]
+  }));
+
   return c.json({ ok: true, role: toCamelCase(data) });
 });
 
@@ -110,6 +121,8 @@ app.patch('/:id', requireManageRoles, async (c) => {
     }
   }
   
+  const { data: existingRole } = await supabase.from('roles').select('id, name_ar, name_en, description_ar, description_en').eq('id', roleId).maybeSingle();
+
   const updates = {};
   if (body.nameAr !== undefined) {
     const trimmed = typeof body.nameAr === 'string' ? body.nameAr.trim().slice(0, 100) : '';
@@ -141,6 +154,21 @@ app.patch('/:id', requireManageRoles, async (c) => {
   invalidateRolesCache();
   invalidateCoreRolesCache();
   invalidateBootstrapCache();
+
+  const roleNameChanged = updates.name_ar !== undefined && updates.name_ar !== existingRole?.name_ar;
+  const roleNameEnExplicit = updates.name_en !== undefined && updates.name_en !== existingRole?.name_en;
+  const roleDescChanged = updates.description_ar !== undefined && updates.description_ar !== existingRole?.description_ar;
+  const roleDescEnExplicit = updates.description_en !== undefined && updates.description_en !== existingRole?.description_en;
+
+  runInBackground(c, autoTranslateEntity(c.env, supabase, {
+    table: 'roles',
+    id: roleId,
+    pairs: [
+      { sourceText: data.name_ar, targetValue: data.name_en, targetColumn: 'name_en', maxLen: 100, force: roleNameChanged && !roleNameEnExplicit },
+      { sourceText: data.description_ar, targetValue: data.description_en, targetColumn: 'description_en', maxLen: 500, force: roleDescChanged && !roleDescEnExplicit }
+    ]
+  }));
+
   return c.json({ ok: true, role: toCamelCase(data) });
 });
 

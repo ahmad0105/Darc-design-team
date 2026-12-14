@@ -5,6 +5,7 @@ import { toCamelCase } from '../../utils/transformers.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
 import { runInBackground } from '../../core/security.js';
+import { autoTranslateEntity } from '../../core/translate.service.js';
 import { trashGoogleDriveFile, extractDriveFileId } from '../../core/gdrive.js';
 import { getDemoPayload, createDemoProject, updateDemoProject, deleteDemoProject } from '../demo/demo.service.js';
 
@@ -108,7 +109,9 @@ app.post('/', async (c) => {
       .maybeSingle();
 
     if (existingCode) {
-      if (existingCode.deleted_at) {
+      if (body.autoCode !== false) {
+        code = await getNextProjectCode(supabase);
+      } else if (existingCode.deleted_at) {
         return c.json({
           error: `كود المشروع "${code}" محجوز لمشروع سابق في سلة المحذوفات (${existingCode.name_ar}). تظل الأكواد محجوزة طيلة فترة الـ 30 يوماً لتمكين الاستعادة دون تضارب.`
         }, 400);
@@ -175,6 +178,15 @@ app.post('/', async (c) => {
 
   invalidateBootstrapCache();
 
+  runInBackground(c, autoTranslateEntity(c.env, supabase, {
+    table: 'projects',
+    id: project.id,
+    pairs: [
+      { sourceText: project.name_ar, targetValue: project.name_en, targetColumn: 'name_en', maxLen: 200 },
+      { sourceText: project.description_ar, targetValue: project.description_en, targetColumn: 'description_en', maxLen: 4000 }
+    ]
+  }));
+
   c.set('mutationDelta', {
     table: 'projects',
     action: 'INSERT',
@@ -210,7 +222,7 @@ app.patch('/:id', async (c) => {
 
   const { data: existingProj } = await supabase
     .from('projects')
-    .select('id, manager_id')
+    .select('id, manager_id, name_ar, name_en, description_ar, description_en')
     .eq('id', projectId)
     .is('deleted_at', null)
     .maybeSingle();
@@ -328,6 +340,20 @@ app.patch('/:id', async (c) => {
   supabase.from('audit_logs').insert([{ user_id: userId, action: 'update', entity_type: 'project', entity_id: projectId, details: safeAuditDetails }]).then().catch(() => {});
 
   invalidateBootstrapCache();
+
+  const nameChanged = updates.name_ar !== undefined && updates.name_ar !== existingProj.name_ar;
+  const nameEnExplicit = updates.name_en !== undefined && updates.name_en !== existingProj.name_en;
+  const descChanged = updates.description_ar !== undefined && updates.description_ar !== existingProj.description_ar;
+  const descEnExplicit = updates.description_en !== undefined && updates.description_en !== existingProj.description_en;
+
+  runInBackground(c, autoTranslateEntity(c.env, supabase, {
+    table: 'projects',
+    id: projectId,
+    pairs: [
+      { sourceText: project.name_ar, targetValue: project.name_en, targetColumn: 'name_en', maxLen: 200, force: nameChanged && !nameEnExplicit },
+      { sourceText: project.description_ar, targetValue: project.description_en, targetColumn: 'description_en', maxLen: 4000, force: descChanged && !descEnExplicit }
+    ]
+  }));
 
   c.set('mutationDelta', {
     table: 'projects',
@@ -532,6 +558,15 @@ app.post('/:id/clone', async (c) => {
   await Promise.all(parallelInserts);
 
   invalidateBootstrapCache();
+
+  runInBackground(c, autoTranslateEntity(c.env, supabase, {
+    table: 'projects',
+    id: newProjectId,
+    pairs: [
+      { sourceText: clonedProject.name_ar, targetValue: clonedProject.name_en, targetColumn: 'name_en', maxLen: 200, force: !body.nameEn },
+      { sourceText: clonedProject.description_ar, targetValue: clonedProject.description_en, targetColumn: 'description_en', maxLen: 4000 }
+    ]
+  }));
 
   c.set('mutationDelta', {
     table: 'projects',

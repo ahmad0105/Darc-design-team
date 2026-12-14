@@ -7,15 +7,12 @@ import { choose, esc, icon, statusText, dateLabel, getFileFormatInfo, extractDra
 import { showToast, pushModalHistory, closeModal } from '../../shared/ui.js';
 import { api, API_BASE } from '../../core/api.js';
 import { isDemoSession } from '../../core/realtime.js';
+import { buildApiDocumentUrl, getRealAssetUrl } from './doc-helpers.js';
+export { buildApiDocumentUrl, getRealAssetUrl };
 
 // Official Project Google Drive Root Deliverables Folder ID
 export const GDRIVE_ROOT_FOLDER_ID = '1DsElwxs_mdPU16AsL4p5f2wB-a6V2LNH';
 export const GDRIVE_ROOT_FOLDER_URL = `https://drive.google.com/drive/folders/${GDRIVE_ROOT_FOLDER_ID}?usp=sharing`;
-
-export function buildApiDocumentUrl(docId, query = '') {
-  const base = (typeof API_BASE === 'string' ? API_BASE : '').replace(/\/+$/, '');
-  return `${base}/api/documents/${encodeURIComponent(docId)}${query}`;
-}
 
 export function inferPlayableMimeType(filename, rawMime = '') {
   const normalizedRaw = (rawMime || '').split(';')[0].trim().toLowerCase();
@@ -147,57 +144,6 @@ const KNOWN_MASTER_ASSETS = new Set([
 
 /**
  * Enterprise Secure Document Asset & Stream URL Resolver
- */
-export function getRealAssetUrl(doc) {
-  if (!doc) return '';
-
-  // 1. In-Memory Blob URL (Active user upload session in browser memory)
-  if (doc.blobUrl && typeof doc.blobUrl === 'string' && doc.blobUrl.startsWith('blob:')) {
-    return doc.blobUrl;
-  }
-  if (doc._blobUrl && typeof doc._blobUrl === 'string' && doc._blobUrl.startsWith('blob:')) {
-    return doc._blobUrl;
-  }
-  const cachedBlobUrl = docBlobManager.get(doc.id) || docBlobManager.get(doc.originalName);
-  if (cachedBlobUrl && typeof cachedBlobUrl === 'string' && cachedBlobUrl.startsWith('blob:')) {
-    return cachedBlobUrl;
-  }
-
-  // 2. Pre-Bundled Architectural Master Assets (Demo showcase sessions)
-  const isDemo = Boolean(
-    doc.id?.startsWith('doc_demo_') ||
-    doc.projectId?.startsWith('prj_demo_') ||
-    isDemoSession()
-  );
-
-  const originalName = (doc.originalName || '').trim();
-  if (isDemo) {
-    if (originalName === 'darc-walkthrough.mp4') {
-      return '/assets/DARC-VILLA-SITE-PROGRESS-WALKTHROUGH.mp4';
-    }
-    if (originalName && KNOWN_MASTER_ASSETS.has(originalName)) {
-      return `/assets/${encodeURIComponent(originalName)}`;
-    }
-  }
-
-  // 3. Direct HTTP(S) Cloud / CDN / Object Storage URL (excluding Drive links so proxy stream handles auth)
-  const rawDisk = (doc.diskFilename || doc.disk_filename || doc.url || '').trim();
-  const parsedDisk = parseSafeHttpUrl(rawDisk);
-  if (parsedDisk && !isGoogleDriveOrDocsHost(parsedDisk.hostname)) {
-    return parsedDisk.toString();
-  }
-
-  // 4. Fallback to authenticated API stream (with API_BASE) or safe asset path
-  if (doc.id) {
-    return buildApiDocumentUrl(doc.id, '?stream=1');
-  }
-
-  const safeFilename = originalName.replace(/[/\\:*?"<>|\x00-\x1f]/g, '_');
-  return safeFilename ? `/assets/${encodeURIComponent(safeFilename)}` : '';
-}
-
-/**
- * Copies genuine Google Drive shareable link to clipboard with instant visual feedback
  */
 export async function handleCopyDocLink(doc, btnElement = null) {
   if (!doc) return;

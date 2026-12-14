@@ -1,7 +1,14 @@
-import { invalidateBootstrapCache } from './cache.js';
+import {
+  invalidateBootstrapCache,
+  invalidateRolesCache,
+  invalidateTemplatesCache,
+  invalidateUsersCache
+} from './cache.js';
 import { sanitizeString } from './validator.js';
 
 const ARABIC_CHAR_REGEX = /[\u0600-\u06FF]/;
+const ALLOWED_TRANSLATE_TABLES = new Set(['tasks', 'projects', 'templates', 'roles', 'users', 'reminders']);
+const SOFT_DELETE_TABLES = new Set(['tasks', 'projects', 'templates']);
 
 /**
  * Translate Arabic engineering/architectural text to English using Cloudflare Workers AI.
@@ -53,51 +60,85 @@ export async function translateArToEn(env, text) {
   return null;
 }
 
+function invalidateCacheForTable(table) {
+  invalidateBootstrapCache();
+  if (table === 'templates') invalidateTemplatesCache();
+  if (table === 'roles') invalidateRolesCache();
+  if (table === 'users') invalidateUsersCache();
+}
+
+/**
+ * Translate one or more Arabic->English field pairs for a supported entity in the background
+ * and persist the translated values back to Supabase.
+ */
+export async function autoTranslateEntity(env, supabase, { table, id, pairs = [] } = {}) {
+  if (!table || !ALLOWED_TRANSLATE_TABLES.has(table) || !id || !env?.AI || !supabase) return;
+
+  const jobs = (pairs || []).map((pair) => {
+    const src = String(pair?.sourceText || '').trim();
+    const tgt = String(pair?.targetValue || '').trim();
+    const shouldRun = Boolean(
+      pair?.targetColumn &&
+      src &&
+      ARABIC_CHAR_REGEX.test(src) &&
+      (pair.force || !tgt || tgt === src || ARABIC_CHAR_REGEX.test(tgt))
+    );
+    return { ...pair, src, shouldRun };
+  });
+
+  if (!jobs.some((j) => j.shouldRun)) return;
+
+  const translatedResults = await Promise.all(
+    jobs.map((j) => (j.shouldRun ? translateArToEn(env, j.src) : Promise.resolve(null)))
+  );
+
+  const patch = {};
+  jobs.forEach((job, idx) => {
+    const val = translatedResults[idx];
+    if (val) {
+      const maxLen = Number(job.maxLen) > 0 ? Number(job.maxLen) : 200;
+      patch[job.targetColumn] = val.slice(0, maxLen);
+    }
+  });
+
+  if (Object.keys(patch).length === 0) return;
+
+  let query = supabase.from(table).update(patch).eq('id', id);
+  if (SOFT_DELETE_TABLES.has(table)) {
+    query = query.is('deleted_at', null);
+  }
+  const { error } = await query;
+
+  if (error) {
+    console.warn(`[Translate] Failed to save translated fields on ${table}:`, error.message);
+    return;
+  }
+
+  invalidateCacheForTable(table);
+}
+
 /**
  * Translate task title/description in the background and patch the task row in Supabase.
  */
 export async function autoTranslateTaskFields(env, supabase, taskId, fields = {}) {
-  if (!taskId || !env?.AI || !supabase) return;
-
-  const titleAr = String(fields.titleAr || '').trim();
-  const titleEn = String(fields.titleEn || '').trim();
-  const descAr = String(fields.descriptionAr || '').trim();
-  const descEn = String(fields.descriptionEn || '').trim();
-
-  const needsTitle = Boolean(
-    titleAr &&
-    ARABIC_CHAR_REGEX.test(titleAr) &&
-    (fields.forceTitle || !titleEn || titleEn === titleAr || ARABIC_CHAR_REGEX.test(titleEn))
-  );
-  const needsDesc = Boolean(
-    descAr &&
-    ARABIC_CHAR_REGEX.test(descAr) &&
-    (fields.forceDescription || !descEn || descEn === descAr || ARABIC_CHAR_REGEX.test(descEn))
-  );
-
-  if (!needsTitle && !needsDesc) return;
-
-  const [translatedTitle, translatedDesc] = await Promise.all([
-    needsTitle ? translateArToEn(env, titleAr) : Promise.resolve(null),
-    needsDesc ? translateArToEn(env, descAr) : Promise.resolve(null)
-  ]);
-
-  const patch = {};
-  if (translatedTitle) patch.title_en = translatedTitle.slice(0, 200);
-  if (translatedDesc) patch.description_en = translatedDesc.slice(0, 4000);
-
-  if (Object.keys(patch).length === 0) return;
-
-  const { error } = await supabase
-    .from('tasks')
-    .update(patch)
-    .eq('id', taskId)
-    .is('deleted_at', null);
-
-  if (error) {
-    console.warn('[Translate] Failed to save translated task fields:', error.message);
-    return;
-  }
-
-  invalidateBootstrapCache();
+  return autoTranslateEntity(env, supabase, {
+    table: 'tasks',
+    id: taskId,
+    pairs: [
+      {
+        sourceText: fields.titleAr,
+        targetValue: fields.titleEn,
+        targetColumn: 'title_en',
+        maxLen: 200,
+        force: Boolean(fields.forceTitle)
+      },
+      {
+        sourceText: fields.descriptionAr,
+        targetValue: fields.descriptionEn,
+        targetColumn: 'description_en',
+        maxLen: 4000,
+        force: Boolean(fields.forceDescription)
+      }
+    ]
+  });
 }

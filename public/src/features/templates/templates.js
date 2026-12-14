@@ -166,13 +166,9 @@ export function openTemplateModal(template = null) {
 
   const form = `<form id="template-form" data-template-id="${esc(template?.id || '')}">
     <div class="form-grid">
-      <div class="field">
+      <div class="field full">
         <label>${t('nameAr')}</label>
         <input name="nameAr" value="${esc(template?.nameAr || '')}" required />
-      </div>
-      <div class="field">
-        <label>${t('nameEn')}</label>
-        <input name="nameEn" value="${esc(template?.nameEn || '')}" required />
       </div>
       ${isEdit ? `
       <div class="field">
@@ -193,12 +189,8 @@ export function openTemplateModal(template = null) {
         <select name="categoryId" required>${categoryOptions}</select>
       </div>
       <div class="field">
-        <label>${choose('النوع (عربي)', 'Type (Ar)')}</label>
+        <label>${choose('النوع', 'Type')}</label>
         <input name="typeAr" value="${esc(template?.typeAr || 'مخطط')}" required />
-      </div>
-      <div class="field">
-        <label>${choose('النوع (إنجليزي)', 'Type (En)')}</label>
-        <input name="typeEn" value="${esc(template?.typeEn || 'Drawing')}" required />
       </div>
       <div class="field">
         <label>${choose('الوزن الافتراضي', 'Default Weight')}</label>

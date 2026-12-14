@@ -4,7 +4,8 @@ import { invalidateUsersCache, invalidateBootstrapCache, setUserTokenVersion, ge
 import { logAudit } from '../../core/audit.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
 import { hasPermission } from '../../utils/permissions.js';
-import { computeClientFingerprint, computeDeviceFingerprint } from '../../core/security.js';
+import { computeClientFingerprint, computeDeviceFingerprint, runInBackground } from '../../core/security.js';
+import { autoTranslateEntity } from '../../core/translate.service.js';
 import { sendEmail } from '../email/email.service.js';
 
 const isValidEntityId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(id);
@@ -111,7 +112,7 @@ app.patch('/me', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const supabase = c.get('supabase');
 
-  const { data: userRec } = await supabase.from('users').select('custom_fields').eq('id', currentUserId).maybeSingle();
+  const { data: userRec } = await supabase.from('users').select('custom_fields, job_title_ar, job_title_en').eq('id', currentUserId).maybeSingle();
   // Preserve internal auth fields (tokenVersion, etc.) in DB so profile edits never resurrect revoked JWTs
   const customFields = { ...(userRec?.custom_fields || {}) };
   delete customFields.__proto__;
@@ -207,6 +208,15 @@ app.patch('/me', async (c) => {
   invalidateUsersCache();
   invalidateBootstrapCache();
   if (data) {
+    const jtChanged = updates.job_title_ar !== undefined && updates.job_title_ar !== userRec?.job_title_ar;
+    const jtEnExplicit = updates.job_title_en !== undefined && updates.job_title_en !== userRec?.job_title_en;
+    runInBackground(c, autoTranslateEntity(c.env, supabase, {
+      table: 'users',
+      id: currentUserId,
+      pairs: [
+        { sourceText: data.job_title_ar, targetValue: data.job_title_en, targetColumn: 'job_title_en', maxLen: 100, force: jtChanged && !jtEnExplicit }
+      ]
+    }));
     delete data.password_hash;
     delete data.invite_token;
     data.avatar_url = data.avatar_url || data.custom_fields?.avatarUrl || null;
@@ -275,6 +285,13 @@ app.post('/', requireManageUsers, async (c) => {
   invalidateBootstrapCache();
 
   if (data) {
+    runInBackground(c, autoTranslateEntity(c.env, supabase, {
+      table: 'users',
+      id: data.id,
+      pairs: [
+        { sourceText: data.job_title_ar, targetValue: data.job_title_en, targetColumn: 'job_title_en', maxLen: 100 }
+      ]
+    }));
     delete data.password_hash;
     delete data.invite_token;
     data.phone = data.phone || data.custom_fields?.phone || null;
@@ -434,6 +451,15 @@ app.patch('/:id', async (c) => {
   invalidateBootstrapCache();
 
   if (data) {
+    const jtChanged = updates.job_title_ar !== undefined && updates.job_title_ar !== targetUser?.job_title_ar;
+    const jtEnExplicit = updates.job_title_en !== undefined && updates.job_title_en !== targetUser?.job_title_en;
+    runInBackground(c, autoTranslateEntity(c.env, supabase, {
+      table: 'users',
+      id: userId,
+      pairs: [
+        { sourceText: data.job_title_ar, targetValue: data.job_title_en, targetColumn: 'job_title_en', maxLen: 100, force: jtChanged && !jtEnExplicit }
+      ]
+    }));
     delete data.password_hash;
     delete data.invite_token;
     data.phone = data.phone || data.custom_fields?.phone || null;

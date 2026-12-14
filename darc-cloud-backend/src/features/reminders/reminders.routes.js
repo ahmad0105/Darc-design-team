@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
 import { isProjectVisible, hasPermission } from '../../utils/permissions.js';
 import { toCamelCase } from '../../utils/transformers.js';
-import { generateSecureId } from '../../core/security.js';
+import { generateSecureId, runInBackground } from '../../core/security.js';
+import { autoTranslateEntity } from '../../core/translate.service.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
 import { createDemoReminder, listDemoReminders, deleteDemoReminder } from '../demo/demo.service.js';
@@ -142,6 +143,17 @@ app.post('/', async (c) => {
     } catch (e) {
       console.warn('[Reminders] Custom fields sync note:', e.message);
     }
+  }
+
+  if (!body.noteEn) {
+    runInBackground(c, autoTranslateEntity(c.env, supabase, {
+      table: 'reminders',
+      id: data.id,
+      pairs: [
+        { sourceText: data.note_ar, targetValue: data.note_en, targetColumn: 'note_en', maxLen: 500, force: true },
+        { sourceText: data.title_ar, targetValue: data.title_en, targetColumn: 'title_en', maxLen: 500, force: true }
+      ]
+    }));
   }
 
   return c.json({ ok: true, reminder: toCamelCase(data) }, 201);

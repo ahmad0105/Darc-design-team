@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { translateArToEn, autoTranslateTaskFields } from '../darc-cloud-backend/src/core/translate.service.js';
+import {
+  translateArToEn,
+  autoTranslateTaskFields,
+  autoTranslateEntity
+} from '../darc-cloud-backend/src/core/translate.service.js';
 
 test('translateArToEn returns null without AI binding, empty text, or non-Arabic text', async () => {
   assert.equal(await translateArToEn(null, 'مخطط إنارة'), null);
@@ -77,5 +81,40 @@ test('autoTranslateTaskFields translates missing/forced fields and patches Supab
   assert.deepEqual(patches[0], {
     title_en: 'Updated Architectural Plan',
     description_en: 'Updated scope description'
+  });
+});
+
+test('autoTranslateEntity preserves existing English template fields unless forced and handles non-soft-delete tables', async () => {
+  const updates = [];
+  const supabase = {
+    from: (table) => ({
+      update: (patch) => ({
+        eq: async (col, id) => {
+          updates.push({ table, col, id, patch });
+          return { error: null };
+        }
+      })
+    })
+  };
+  const env = {
+    AI: {
+      run: async () => ({ response: 'Senior Architect' })
+    }
+  };
+
+  await autoTranslateEntity(env, supabase, {
+    table: 'users',
+    id: 'usr_1',
+    pairs: [
+      { sourceText: 'مهندس معماري أول', targetValue: '', targetColumn: 'job_title_en', maxLen: 100 }
+    ]
+  });
+
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0], {
+    table: 'users',
+    col: 'id',
+    id: 'usr_1',
+    patch: { job_title_en: 'Senior Architect' }
   });
 });

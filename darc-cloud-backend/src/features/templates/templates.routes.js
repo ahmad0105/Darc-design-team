@@ -3,7 +3,8 @@ import { getDB } from '../../core/db.js';
 import { invalidateTemplatesCache, invalidateBootstrapCache } from '../../core/cache.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { hasPermission } from '../../utils/permissions.js';
-import { generateSecureId } from '../../core/security.js';
+import { generateSecureId, runInBackground } from '../../core/security.js';
+import { autoTranslateEntity } from '../../core/translate.service.js';
 import { sanitizeString } from '../../core/validator.js';
 import { getDemoPayload, createDemoTemplate, updateDemoTemplate, deleteDemoTemplate } from '../demo/demo.service.js';
 
@@ -126,6 +127,17 @@ app.post('/', async (c) => {
   if (error) throw error;
   invalidateTemplatesCache();
   invalidateBootstrapCache();
+
+  runInBackground(c, autoTranslateEntity(c.env, supabase, {
+    table: 'templates',
+    id: data.id,
+    pairs: [
+      { sourceText: data.name_ar, targetValue: data.name_en, targetColumn: 'name_en', maxLen: 100, force: !body.nameEn },
+      { sourceText: data.type_ar, targetValue: data.type_en, targetColumn: 'type_en', maxLen: 50, force: !body.typeEn },
+      { sourceText: data.category_ar, targetValue: data.category_en, targetColumn: 'category_en', maxLen: 50, force: !body.categoryEn }
+    ]
+  }));
+
   return c.json({ ok: true, template: toCamelCase(data) }, 201);
 });
 
@@ -211,6 +223,26 @@ app.patch('/:id', async (c) => {
   if (!data) return c.json({ error: 'القالب غير موجود' }, 404);
   invalidateTemplatesCache();
   invalidateBootstrapCache();
+
+  const tplNameChanged = updates.name_ar !== undefined && updates.name_ar !== existingTpl.name_ar;
+  const tplNameEnExplicit = updates.name_en !== undefined && updates.name_en !== existingTpl.name_en;
+  const tplTypeChanged = updates.type_ar !== undefined && updates.type_ar !== existingTpl.type_ar;
+  const tplTypeEnExplicit = updates.type_en !== undefined && updates.type_en !== existingTpl.type_en;
+  const tplCatChanged = updates.category_ar !== undefined && updates.category_ar !== existingTpl.category_ar;
+  const tplCatEnExplicit = updates.category_en !== undefined && updates.category_en !== existingTpl.category_en;
+
+  if (tplNameChanged || tplTypeChanged || tplCatChanged) {
+    runInBackground(c, autoTranslateEntity(c.env, supabase, {
+      table: 'templates',
+      id: templateId,
+      pairs: [
+        { sourceText: data.name_ar, targetValue: data.name_en, targetColumn: 'name_en', maxLen: 100, force: tplNameChanged && !tplNameEnExplicit },
+        { sourceText: data.type_ar, targetValue: data.type_en, targetColumn: 'type_en', maxLen: 50, force: tplTypeChanged && !tplTypeEnExplicit },
+        { sourceText: data.category_ar, targetValue: data.category_en, targetColumn: 'category_en', maxLen: 50, force: tplCatChanged && !tplCatEnExplicit }
+      ]
+    }));
+  }
+
   return c.json({ ok: true, template: toCamelCase(data) });
 });
 

@@ -702,13 +702,9 @@ export function renderSettings() {
               <label>${t('nameEn')}</label>
               <input name="nameEn" value="${esc(currentUser.nameEn || '')}" />
             </div>
-            <div class="field">
-              <label>${t('jobTitle')} (${choose('عربي', 'AR')})</label>
+            <div class="field full">
+              <label>${t('jobTitle')}</label>
               <input name="jobTitleAr" value="${esc(currentUser.jobTitleAr || '')}" />
-            </div>
-            <div class="field">
-              <label>${t('jobTitle')} (${choose('إنجليزي', 'EN')})</label>
-              <input name="jobTitleEn" value="${esc(currentUser.jobTitleEn || '')}" />
             </div>
             <div class="field full">
               <label>${t('email')}</label>
@@ -1762,13 +1758,9 @@ export function openRoleModal(role = null) {
   const form = `
     <form id="role-form" data-role-id="${esc(role?.id || '')}">
       <div class="form-grid">
-        <div class="field">
+        <div class="field full">
           <label>${t('nameAr')} *</label>
           <input name="nameAr" value="${esc(role?.nameAr || '')}" required />
-        </div>
-        <div class="field">
-          <label>${t('nameEn')}</label>
-          <input name="nameEn" value="${esc(role?.nameEn || '')}" />
         </div>
         <div class="field full">
           <label>${t('roleDescription')}</label>
@@ -1826,6 +1818,6 @@ export function openUserModal(user = null) {
   const permissionOnly = !isAdmin() && !can('manage_users');
   const locked = permissionOnly ? 'disabled' : '';
   const availableRoles = (state.data?.roles || []).filter((role) => isAdmin() || role.id !== 'admin');
-  const form = `<form id="user-form" data-user-id="${esc(user?.id || '')}" data-permission-only="${permissionOnly}"><div class="form-grid"><div class="field full"><label>${t('nameAr')}</label><input name="name" value="${esc(user?.name || '')}" ${locked} required /></div><div class="field"><label>${t('nameEn')}</label><input name="nameEn" value="${esc(user?.nameEn || '')}" ${locked} /></div><div class="field"><label>${t('jobTitle')}</label><input name="jobTitleAr" value="${esc(user?.jobTitleAr || '')}" ${locked} /></div><div class="field"><label>${t('email')}</label><input name="email" type="email" value="${esc(user?.email || '')}" placeholder="name@darc.com" ${locked} /></div><div class="field"><label>${choose('رقم الواتساب للتنبيهات', 'WhatsApp Phone')}</label><input name="phone" type="tel" dir="ltr" value="${esc(user?.phone || user?.customFields?.phone || '')}" placeholder="مثال: +966501234567" pattern="^\\+?[0-9]{7,16}$" ${locked} /></div><div class="field"><label>${t('role')}</label><select name="roleId">${availableRoles.map((role) => `<option value="${esc(role.id)}" ${user?.roleId === role.id ? 'selected' : ''}>${esc(choose(role.nameAr, role.nameEn))}</option>`).join('')}</select></div></div><div class="field-hint">${permissionOnly ? choose('يمكنك هنا تغيير دور الحساب الموجود فقط. إدارة الاسم والبريد والحذف وإضافة الحسابات محصورة بأحمد مدير النظام.', 'Here you can change the role of an existing account only. Names, email, deletion, and account creation remain restricted to Ahmed, the system administrator.') : choose('إذا تركت البريد فارغًا يبقى الحساب مسجلًا داخل الفريق بانتظار دعوة. عند إضافة بريد يمكنك إرسال دعوة من قائمة الحسابات.', 'If email is left blank, the member remains in the team directory awaiting an invite. Add an email to send an invitation from Accounts.')}</div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">${t('cancel')}</button><button type="submit" class="btn btn-primary">${icon('check', 14)} ${user ? (permissionOnly ? choose('حفظ الصلاحية', 'Save permission') : t('save')) : t('create')}</button></div></form>`;
+  const form = `<form id="user-form" data-user-id="${esc(user?.id || '')}" data-permission-only="${permissionOnly}"><div class="form-grid"><div class="field full"><label>${t('nameAr')}</label><input name="name" value="${esc(user?.name || '')}" ${locked} required /></div><div class="field"><label>${t('jobTitle')}</label><input name="jobTitleAr" value="${esc(user?.jobTitleAr || '')}" ${locked} /></div><div class="field"><label>${t('email')}</label><input name="email" type="email" value="${esc(user?.email || '')}" placeholder="name@darc.com" ${locked} /></div><div class="field"><label>${choose('رقم الواتساب للتنبيهات', 'WhatsApp Phone')}</label><input name="phone" type="tel" dir="ltr" value="${esc(user?.phone || user?.customFields?.phone || '')}" placeholder="مثال: +966501234567" pattern="^\\+?[0-9]{7,16}$" ${locked} /></div><div class="field"><label>${t('role')}</label><select name="roleId">${availableRoles.map((role) => `<option value="${esc(role.id)}" ${user?.roleId === role.id ? 'selected' : ''}>${esc(choose(role.nameAr, role.nameEn))}</option>`).join('')}</select></div></div><div class="field-hint">${permissionOnly ? choose('يمكنك هنا تغيير دور الحساب الموجود فقط. إدارة الاسم والبريد والحذف وإضافة الحسابات محصورة بأحمد مدير النظام.', 'Here you can change the role of an existing account only. Names, email, deletion, and account creation remain restricted to Ahmed, the system administrator.') : choose('إذا تركت البريد فارغًا يبقى الحساب مسجلًا داخل الفريق بانتظار دعوة. عند إضافة بريد يمكنك إرسال دعوة من قائمة الحسابات.', 'If email is left blank, the member remains in the team directory awaiting an invite. Add an email to send an invitation from Accounts.')}</div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">${t('cancel')}</button><button type="submit" class="btn btn-primary">${icon('check', 14)} ${user ? (permissionOnly ? choose('حفظ الصلاحية', 'Save permission') : t('save')) : t('create')}</button></div></form>`;
   document.getElementById('modal-root').innerHTML = modalShell(user ? (permissionOnly ? choose('تعديل صلاحية الحساب', 'Change account permission') : choose('تعديل حساب العضو', 'Edit member account')) : t('addMember'), choose('الصلاحية تحدد ما يستطيع العضو رؤيته وتعديله داخل المشاريع.', 'The role defines what this member can see and change across projects.'), form, 'user');
 }

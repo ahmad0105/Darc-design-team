@@ -31,6 +31,15 @@ export function getFirstAllowedView() {
 
 initSyncIndicatorListener();
 
+let _dragDropLoaded = false;
+function ensureDragDropLoaded() {
+  if (_dragDropLoaded || typeof window === 'undefined') return;
+  _dragDropLoaded = true;
+  import('./dragdrop.js').catch(() => {
+    _dragDropLoaded = false;
+  });
+}
+
 export function renderApp() {
   if (state.data && !canAccessView(state.view)) {
     state.view = getFirstAllowedView();
@@ -91,6 +100,7 @@ export function renderApp() {
     <div id="modal-root"></div><div id="toast-root" class="toast-stack"></div>`;
   renderCache.invalidate();
   renderView(true);
+  ensureDragDropLoaded();
   schedulePermissionGatedPrefetch();
 }
 
@@ -366,6 +376,9 @@ export async function loadData(silent = false) {
         requestAnimationFrame(() => renderApp());
       }
     }
+
+    // Preload drag-and-drop in parallel with bootstrap when session is active
+    ensureDragDropLoaded();
 
     const isTrashSection = state.view === 'settings' && state.settingsSection === 'trash';
     const trashPromise = isTrashSection && !state.trashLoaded

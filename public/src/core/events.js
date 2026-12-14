@@ -9,6 +9,7 @@ import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskMod
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
 import { exportPortfolioXLS, exportProjectXLS, exportProjectPDF, exportPortfolioPDF, openProjectModal, openCloneModal } from '../features/projects/projects.js';
 import { renderActivation, renderLogin, renderResetPassword, openForcePasswordModal } from '../features/auth/auth.js';
+import { registerAdminPasskey } from '../features/auth/passkey-client.js';
 import { playNotificationChime, isDemoSession, ensureRealtimeConnected, updateNotificationDotInDom, notifyStateMutation, recordRecentLocalMutation } from './realtime.js';
 import { openTemplateModal, getNextAvailableTemplateCode, isTemplateCodeReserved } from '../features/templates/templates.js';
 import { showNotifications } from '../features/notifications/notifications.js';
@@ -134,12 +135,15 @@ export async function handleSubmit(event) {
       values.memberIds = memberIds;
       const isEdit = !!form.dataset.projectId;
       const res = await api(isEdit ? `/api/projects/${form.dataset.projectId}` : '/api/projects', { method: isEdit ? 'PATCH' : 'POST', body: JSON.stringify(values) });
+      const existingProj = isEdit
+        ? (state.data.projects || []).find(p => p.id === (res?.project?.id || form.dataset.projectId))
+        : null;
       const savedProject = {
         ...(res?.project || {}),
         id: res?.project?.id || form.dataset.projectId || `prj_${Date.now()}`,
         nameAr: values.nameAr,
-        nameEn: values.nameEn,
-        code: values.code,
+        nameEn: res?.project?.nameEn || values.nameEn || existingProj?.nameEn || values.nameAr,
+        code: res?.project?.code || values.code,
         clientAr: values.clientAr,
         clientEn: values.clientEn || values.clientAr,
         managerId: values.managerId,
@@ -444,14 +448,17 @@ export async function handleSubmit(event) {
       }
 
       const res = await api(isEdit ? `/api/templates/${templateId}` : '/api/templates', { method: isEdit ? 'PATCH' : 'POST', body: JSON.stringify(values) });
+      const existingTpl = isEdit
+        ? (state.data.templates || []).find(t => t.id === (res.template?.id || templateId))
+        : null;
       const savedTemplate = res.template || {
         id: templateId || `tpl_${Date.now()}`,
         nameAr: values.nameAr,
-        nameEn: values.nameEn,
+        nameEn: values.nameEn || existingTpl?.nameEn || values.nameAr,
         code: values.code,
         categoryId: values.categoryId,
         typeAr: values.typeAr,
-        typeEn: values.typeEn,
+        typeEn: values.typeEn || existingTpl?.typeEn || values.typeAr,
         defaultWeight: Number(values.defaultWeight) || 1,
         defaultDuration: Number(values.defaultDuration) || 5
       };
@@ -1112,7 +1119,6 @@ export async function handleClick(event) {
       ? 'Apple Passkey'
       : 'Device Passkey';
     try {
-      const { registerAdminPasskey } = await import('../features/auth/passkey-client.js');
       const res = await registerAdminPasskey(defaultName);
       if (res?.passkey) {
         state._adminPasskeys = [...(state._adminPasskeys || []), res.passkey];
