@@ -34,7 +34,7 @@ export function securityHeadersMiddleware() {
     if (isMediaStream) {
       c.res.headers.set(
         'Content-Security-Policy',
-        "frame-ancestors 'self' https://*.darc-design.bond https://darc-design.bond https://darc-design-team.netlify.app https://*.darc-design-team.netlify.app https://darc-design-team.workers.dev https://darc-design-team.ahmad-hashmi-c.workers.dev http://localhost:* http://127.0.0.1:*"
+        "frame-ancestors 'self' https://panel.darc-design.bond https://darc-design.bond http://localhost:* http://127.0.0.1:*"
       );
       c.res.headers.set('X-Content-Type-Options', 'nosniff');
       c.res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -250,14 +250,9 @@ const ALLOWED_ORIGINS = [
   'http://127.0.0.1:4318',
   'http://localhost:8787',
   'http://127.0.0.1:8787',
-  'https://darc-design-team.netlify.app',
-  'https://darc-design-team.workers.dev',
-  'https://darc-design-team.ahmad-hashmi-c.workers.dev',
-  'https://darc-cloud-backend.ahmad-hashmi-c.workers.dev',
   'https://darc-design.bond',
   'https://panel.darc-design.bond',
-  'https://api.darc-design.bond',
-  'https://wa.darc-design.bond'
+  'https://api.darc-design.bond'
 ];
 
 export function isAllowedOrigin(originStr) {
@@ -279,16 +274,12 @@ export function isAllowedOrigin(originStr) {
       return true;
     }
 
-    // Production/staging wildcard subdomains MUST strictly use HTTPS
+    // Production domains MUST strictly use HTTPS (exact portal & API origins only; no wildcard subdomains)
     if (protocol === 'https:') {
       if (
         hostname === 'darc-design.bond' ||
-        hostname.endsWith('.darc-design.bond') ||
-        hostname === 'darc-design-team.netlify.app' ||
-        hostname.endsWith('.darc-design-team.netlify.app') ||
-        hostname === 'darc-design-team.workers.dev' ||
-        hostname === 'darc-design-team.ahmad-hashmi-c.workers.dev' ||
-        hostname === 'darc-cloud-backend.ahmad-hashmi-c.workers.dev'
+        hostname === 'panel.darc-design.bond' ||
+        hostname === 'api.darc-design.bond'
       ) {
         return true;
       }

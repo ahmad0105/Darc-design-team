@@ -68,6 +68,7 @@ export function toSnakeCase(obj) {
  */
 const SECRET_CUSTOM_FIELDS = new Set([
   'resetToken',
+  'resetTokenHash',
   'resetExpiresAt',
   'tokenVersion',
   'revokedJtis',

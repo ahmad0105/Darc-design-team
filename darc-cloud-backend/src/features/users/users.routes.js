@@ -557,6 +557,7 @@ app.post('/:id/force-password', requireManageUsers, async (c) => {
   const rawPassword = body.newPassword !== undefined ? body.newPassword : body.password;
   const newPassword = typeof rawPassword === 'string' ? rawPassword : '';
   if (newPassword.length < 10) return c.json({ error: 'كلمة المرور قصيرة جداً (10 أحرف كحد أدنى).' }, 400);
+  if (newPassword.length > 256) return c.json({ error: 'كلمة المرور تتجاوز الحد الأقصى المسموح به (256 حرفاً).' }, 400);
 
   const { data: user } = await supabase.from('users').select('role_id, custom_fields').eq('id', targetId).maybeSingle();
   if (!user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
@@ -567,6 +568,7 @@ app.post('/:id/force-password', requireManageUsers, async (c) => {
   const nextVer = currentVer + 1;
   const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
   delete newFields.resetToken;
+  delete newFields.resetTokenHash;
   delete newFields.resetExpiresAt;
 
   const hashedNew = await hashPassword(newPassword);
@@ -596,11 +598,12 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
   }
   if (!user.email) return c.json({ error: 'لا يوجد بريد إلكتروني لهذا المستخدم.' }, 400);
 
-  // Generate invite token and store it
+  // Generate invite token and store SHA-256 hash at rest (never store raw secret in DB)
   const { default: cryptoMod } = await import('node:crypto');
   const token = cryptoMod.randomBytes(24).toString('hex');
+  const hashedInviteToken = `sha256:${cryptoMod.createHash('sha256').update(token).digest('hex')}`;
   const expires = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
-  const { error: inviteErr } = await supabase.from('users').update({ invite_token: token, invite_expires_at: expires }).eq('id', targetId);
+  const { error: inviteErr } = await supabase.from('users').update({ invite_token: hashedInviteToken, invite_expires_at: expires }).eq('id', targetId);
   if (inviteErr) throw inviteErr;
 
   const activateUrl = `https://panel.darc-design.bond/#activate?token=${token}`;
@@ -638,8 +641,7 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
     ok: true,
     emailSent,
     emailConfigured: Boolean(c.env?.RESEND_API_KEY),
-    inviteToken: token,
-    inviteUrl: activateUrl,
+    ...(emailSent ? {} : { inviteUrl: activateUrl }),
     message: emailSent ? 'تم إرسال رابط التفعيل إلى بريد المستخدم بنجاح.' : 'تم إنشاء رابط الدعوة والتفعيل بنجاح.'
   });
 });
@@ -664,10 +666,21 @@ app.post('/:id/impersonate', requireAdmin, async (c) => {
   const { setSessionCookie } = await import('../../core/cookie.js');
   const secret = c.env.JWT_SECRET;
   const tokenVer = Number(user.custom_fields?.tokenVersion || 1);
-  const exp = Math.floor(Date.now() / 1000) + 60 * 60 * 4; // 4 hours
+  const exp = Math.floor(Date.now() / 1000) + 60 * 60 * 4; // Strict 4-hour fixed cap
   const clientFpt = await computeClientFingerprint(c, secret);
   const clientDeviceFpt = await computeDeviceFingerprint(c, secret);
-  const token = await sign({ userId: user.id, roleId: user.role_id, v: tokenVer, jti: crypto.randomUUID(), fpt: clientFpt, dfpt: clientDeviceFpt, exp }, secret);
+  const token = await sign({
+    userId: user.id,
+    roleId: user.role_id,
+    v: tokenVer,
+    jti: crypto.randomUUID(),
+    fpt: clientFpt,
+    dfpt: clientDeviceFpt,
+    impBy: currentUserId,
+    noExtend: true,
+    exp,
+    absExp: exp
+  }, secret);
   setSessionCookie(c, token, 60 * 60 * 4);
   await logAudit(supabase, { userId: currentUserId, action: 'impersonate', entityType: 'user', entityId: targetId });
   return c.json({ ok: true, user: { id: user.id, roleId: user.role_id } });

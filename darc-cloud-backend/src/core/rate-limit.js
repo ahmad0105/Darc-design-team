@@ -14,9 +14,14 @@ export const UPLOAD_WINDOW_MS = 60 * 1000;
 
 const FORGOT_PW_MAX = 4; // Max 4 password reset requests per 10 minutes per IP
 const FORGOT_PW_WINDOW_MS = 10 * 60 * 1000;
+const PASSKEY_OPTS_MAX = 20;
+const PASSKEY_OPTS_WINDOW_MS = 60 * 1000;
 
 // ip -> { count: number, resetAt: number }
 const _authFailures = new Map();
+
+// ip -> { count: number, resetAt: number }
+const _passkeyOptsTracker = new Map();
 
 // key -> { count: number, resetAt: number }
 const _mutationTracker = new Map();
@@ -30,8 +35,9 @@ const _uploadTracker = new Map();
 // ip -> { count: number, resetAt: number }
 const _forgotPwTracker = new Map();
 
-// email -> { count: number, resetAt: number } (Selective Progressive Challenge Escalation)
-const ACCOUNT_FALLBACK_MAX = 10;
+// email / ip -> { count: number, resetAt: number } (Adaptive Risk-Based Turnstile Escalation)
+export const ACCOUNT_FALLBACK_MAX = 3;
+export const IP_FALLBACK_MAX = 3;
 export const ACCOUNT_FALLBACK_WINDOW_MS = 15 * 60 * 1000;
 export const ACCOUNT_FALLBACK_BACKOFF_LADDER_MS = [
   30 * 1000,        // 30 seconds (نصف دقيقة)
@@ -41,6 +47,7 @@ export const ACCOUNT_FALLBACK_BACKOFF_LADDER_MS = [
   15 * 60 * 1000    // 15 minutes max (الحد الأقصى 15 دقيقة)
 ];
 const _accountFallbackFailures = new Map();
+const _ipFallbackFailures = new Map();
 
 const MAX_MAP_SIZE = 5000;
 
@@ -67,6 +74,9 @@ function maybeCleanup() {
   for (const [ip, item] of _authFailures.entries()) {
     if (now > item.resetAt) _authFailures.delete(ip);
   }
+  for (const [ip, item] of _passkeyOptsTracker.entries()) {
+    if (now > item.resetAt) _passkeyOptsTracker.delete(ip);
+  }
   for (const [key, item] of _mutationTracker.entries()) {
     if (now > item.resetAt) _mutationTracker.delete(key);
   }
@@ -82,6 +92,9 @@ function maybeCleanup() {
   const maxLadderMs = ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[ACCOUNT_FALLBACK_BACKOFF_LADDER_MS.length - 1];
   for (const [email, item] of _accountFallbackFailures.entries()) {
     if (now > item.resetAt + maxLadderMs) _accountFallbackFailures.delete(email);
+  }
+  for (const [ip, item] of _ipFallbackFailures.entries()) {
+    if (now > item.resetAt + maxLadderMs) _ipFallbackFailures.delete(ip);
   }
 }
 
@@ -214,6 +227,45 @@ export function forgotPasswordRateLimiter() {
 }
 
 /**
+ * Rate Limiter for WebAuthn / Passkey challenge options endpoint (20/min per IP)
+ * to prevent challenge generation floods before /verify is even invoked.
+ */
+export function passkeyOptionsRateLimiter(maxPerMin = PASSKEY_OPTS_MAX) {
+  return async (c, next) => {
+    if (c.req.method === 'OPTIONS') return next();
+    maybeCleanup();
+
+    const ip = getIpRateLimitKey(getClientIp(c));
+    const now = Date.now();
+    const entry = _passkeyOptsTracker.get(ip);
+
+    if (entry && now < entry.resetAt && entry.count >= maxPerMin) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      return c.json(
+        {
+          error: 'تم تجاوز الحد المسموح لطلبات تهيئة Passkey. يرجى الانتظار دقيقة قبل المحاولة مجدداً.',
+          retryAfter: retryAfterSeconds
+        },
+        429,
+        {
+          'Retry-After': String(retryAfterSeconds),
+          'X-RateLimit-Limit': String(maxPerMin),
+          'X-RateLimit-Remaining': '0'
+        }
+      );
+    }
+
+    if (!entry || now >= entry.resetAt) {
+      safeSetMap(_passkeyOptsTracker, ip, { count: 1, resetAt: now + PASSKEY_OPTS_WINDOW_MS });
+    } else {
+      entry.count += 1;
+    }
+
+    await next();
+  };
+}
+
+/**
  * Record a failed authentication attempt for this IP.
  */
 export function recordAuthFailure(rawIp) {
@@ -314,6 +366,66 @@ export function clearAccountAuthFailure(rawEmail) {
   if (!rawEmail) return;
   const email = String(rawEmail).trim().toLowerCase();
   _accountFallbackFailures.delete(email);
+}
+
+/**
+ * IP-scoped adaptive fallback escalation (prevents distributed Password Spraying
+ * across multiple employee emails from the same IP/subnet without Turnstile).
+ */
+export function isTurnstileMandatoryForIp(rawIp) {
+  if (!rawIp) return false;
+  const ip = getIpRateLimitKey(rawIp);
+  const now = Date.now();
+  const entry = _ipFallbackFailures.get(ip);
+  if (entry && entry.count >= IP_FALLBACK_MAX && now < entry.resetAt) {
+    return true;
+  }
+  return false;
+}
+
+export function getIpFallbackLockRemainingSeconds(rawIp) {
+  if (!rawIp) return 0;
+  const ip = getIpRateLimitKey(rawIp);
+  const now = Date.now();
+  const entry = _ipFallbackFailures.get(ip);
+  if (entry && entry.count >= IP_FALLBACK_MAX && now < entry.resetAt) {
+    return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+  }
+  return 0;
+}
+
+export function recordIpFallbackFailure(rawIp, isFallback = false) {
+  if (!rawIp || !isFallback) return;
+  const ip = getIpRateLimitKey(rawIp);
+  const now = Date.now();
+  const maxLadderMs = ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[ACCOUNT_FALLBACK_BACKOFF_LADDER_MS.length - 1];
+  let entry = _ipFallbackFailures.get(ip);
+
+  if (!entry) {
+    entry = { count: 1, resetAt: now + ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[0] };
+    safeSetMap(_ipFallbackFailures, ip, entry);
+  } else {
+    if (now > entry.resetAt + maxLadderMs) {
+      entry.count = 1;
+      entry.resetAt = now + ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[0];
+    } else {
+      entry.count += 1;
+    }
+
+    if (entry.count >= IP_FALLBACK_MAX) {
+      const ladderIndex = Math.min(
+        entry.count - IP_FALLBACK_MAX,
+        ACCOUNT_FALLBACK_BACKOFF_LADDER_MS.length - 1
+      );
+      entry.resetAt = now + ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[ladderIndex];
+    }
+  }
+}
+
+export function clearIpFallbackFailure(rawIp) {
+  if (!rawIp) return;
+  const ip = getIpRateLimitKey(rawIp);
+  _ipFallbackFailures.delete(ip);
 }
 
 /**

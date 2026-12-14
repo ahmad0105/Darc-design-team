@@ -5,6 +5,12 @@ import {
   getAccountAuthLockRemainingSeconds,
   recordAccountAuthFailure,
   clearAccountAuthFailure,
+  isTurnstileMandatoryForIp,
+  getIpFallbackLockRemainingSeconds,
+  recordIpFallbackFailure,
+  clearIpFallbackFailure,
+  ACCOUNT_FALLBACK_MAX,
+  IP_FALLBACK_MAX,
   ACCOUNT_FALLBACK_BACKOFF_LADDER_MS
 } from '../darc-cloud-backend/src/core/rate-limit.js';
 import { getActiveTurnstileSiteKey } from '../public/src/features/auth/auth.js';
@@ -13,49 +19,62 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 test('Turnstile Resilience & Selective Account Challenge Escalation Suite', async (t) => {
-  await t.test('1. Selective Challenge Escalation: Progressive ladder starting at 30s up to 15m', () => {
+  await t.test('1. Adaptive Risk-Based Escalation: Progressive ladder at 3 failures per account & per IP (30s -> 15m)', () => {
     const targetEmail = 'architect.lead@darc-design.bond';
+    const attackerIp = '198.51.100.42';
 
     // Initial state: Turnstile is not mandatory
     clearAccountAuthFailure(targetEmail);
+    clearIpFallbackFailure(attackerIp);
+    assert.strictEqual(ACCOUNT_FALLBACK_MAX, 3);
+    assert.strictEqual(IP_FALLBACK_MAX, 3);
     assert.strictEqual(isTurnstileMandatoryForAccount(targetEmail), false, 'Initial state must not mandate Turnstile');
     assert.strictEqual(getAccountAuthLockRemainingSeconds(targetEmail), 0);
 
-    // 1st through 9th failures without Turnstile -> Still within threshold (no lockout)
-    for (let i = 1; i <= 9; i++) {
+    // 1st through 2nd failures without Turnstile -> Still within threshold (legitimate typo tolerance)
+    for (let i = 1; i <= 2; i++) {
       recordAccountAuthFailure(targetEmail, true);
       assert.strictEqual(
         isTurnstileMandatoryForAccount(targetEmail),
         false,
-        `Failure #${i} must not mandate Turnstile (threshold is 10)`
+        `Failure #${i} must not mandate Turnstile (threshold is 3)`
       );
     }
 
-    // 10th failure without Turnstile -> Now mandatory with 30s initial cooldown!
+    // 3rd failure without Turnstile -> Now mandatory with 30s initial cooldown!
     recordAccountAuthFailure(targetEmail, true);
-    assert.strictEqual(isTurnstileMandatoryForAccount(targetEmail), true, '10th failure must escalate to mandatory Turnstile');
-    const rem10 = getAccountAuthLockRemainingSeconds(targetEmail);
-    assert.ok(rem10 >= 28 && rem10 <= 30, `10th failure must set 30s cooldown, got ${rem10}s`);
+    assert.strictEqual(isTurnstileMandatoryForAccount(targetEmail), true, '3rd failure must escalate to mandatory Turnstile');
+    const rem3 = getAccountAuthLockRemainingSeconds(targetEmail);
+    assert.ok(rem3 >= 28 && rem3 <= 30, `3rd failure must set 30s cooldown, got ${rem3}s`);
 
-    // 11th failure -> Cooldown escalates to 60s (1 minute)
+    // 4th failure -> Cooldown escalates to 60s (1 minute)
     recordAccountAuthFailure(targetEmail, true);
-    const rem11 = getAccountAuthLockRemainingSeconds(targetEmail);
-    assert.ok(rem11 >= 58 && rem11 <= 60, `11th failure must set 60s cooldown, got ${rem11}s`);
+    const rem4 = getAccountAuthLockRemainingSeconds(targetEmail);
+    assert.ok(rem4 >= 58 && rem4 <= 60, `4th failure must set 60s cooldown, got ${rem4}s`);
 
-    // 12th failure -> Cooldown escalates to 120s (2 minutes)
+    // 5th failure -> Cooldown escalates to 120s (2 minutes)
     recordAccountAuthFailure(targetEmail, true);
-    const rem12 = getAccountAuthLockRemainingSeconds(targetEmail);
-    assert.ok(rem12 >= 118 && rem12 <= 120, `12th failure must set 120s cooldown, got ${rem12}s`);
+    const rem5 = getAccountAuthLockRemainingSeconds(targetEmail);
+    assert.ok(rem5 >= 118 && rem5 <= 120, `5th failure must set 120s cooldown, got ${rem5}s`);
 
-    // 13th failure -> Cooldown escalates to 300s (5 minutes)
+    // 6th failure -> Cooldown escalates to 300s (5 minutes)
     recordAccountAuthFailure(targetEmail, true);
-    const rem13 = getAccountAuthLockRemainingSeconds(targetEmail);
-    assert.ok(rem13 >= 295 && rem13 <= 300, `13th failure must set 300s cooldown, got ${rem13}s`);
+    const rem6 = getAccountAuthLockRemainingSeconds(targetEmail);
+    assert.ok(rem6 >= 295 && rem6 <= 300, `6th failure must set 300s cooldown, got ${rem6}s`);
 
-    // 14th failure -> Cooldown caps at 900s (15 minutes max)
+    // 7th failure -> Cooldown caps at 900s (15 minutes max)
     recordAccountAuthFailure(targetEmail, true);
-    const rem14 = getAccountAuthLockRemainingSeconds(targetEmail);
-    assert.ok(rem14 >= 895 && rem14 <= 900, `14th failure must cap at 900s (15m), got ${rem14}s`);
+    const rem7 = getAccountAuthLockRemainingSeconds(targetEmail);
+    assert.ok(rem7 >= 895 && rem7 <= 900, `7th failure must cap at 900s (15m), got ${rem7}s`);
+
+    // Password-spraying defense: 3 fallback failures from same IP across DIFFERENT emails must lock that IP
+    recordIpFallbackFailure(attackerIp, true);
+    recordIpFallbackFailure(attackerIp, true);
+    assert.strictEqual(isTurnstileMandatoryForIp(attackerIp), false);
+    recordIpFallbackFailure(attackerIp, true);
+    assert.strictEqual(isTurnstileMandatoryForIp(attackerIp), true, '3rd fallback failure from same IP must lock IP to mandatory Turnstile');
+    assert.ok(getIpFallbackLockRemainingSeconds(attackerIp) >= 28);
+    clearIpFallbackFailure(attackerIp);
 
     // Regular failures with valid Turnstile (isFallback = false) do NOT count toward fallback quota
     const otherEmail = 'engineer.field@darc-design.bond';

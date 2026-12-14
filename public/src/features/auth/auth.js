@@ -952,7 +952,25 @@ export function renderResetPassword(token, errorMessage = '') {
     const button = event.currentTarget.querySelector('button[type="submit"]');
     button.disabled = true;
     try {
-      await api('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ token: cleanToken || token, newPassword: p1 }) });
+      const resetRes = await api('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ token: cleanToken || token, newPassword: p1 }) });
+      if (resetRes?.requiresPasskey2fa) {
+        try {
+          if (button) {
+            button.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${icon('lock', 15)} ${choose('يرجى التأكيد عبر Apple Passkey...', 'Confirm with Apple Passkey...')}</span>`;
+          }
+          await loginWithPasskey(resetRes.email || '', { mode: '2fa' });
+        } catch (_) {
+          if (typeof window !== 'undefined' && window.history?.replaceState) {
+            window.history.replaceState(null, '', '#login');
+          }
+          renderLogin(
+            choose('تم تحديث كلمة المرور بنجاح. يرجى تأكيد الدخول عبر Apple Passkey للمتابعة.', 'Password updated successfully. Please confirm sign-in with your Apple Passkey.'),
+            'login',
+            true
+          );
+          return;
+        }
+      }
       try { await clearOfflineBootstrap(); } catch (e) {}
       invalidateBootstrapEtag();
       setSessionIndicator(true);

@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
+import { sign } from 'hono/jwt';
 import {
   SESSION_COOKIE_NAME,
   CLIENT_INDICATOR_COOKIE,
@@ -583,6 +585,149 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     const apiCode = fs.readFileSync(path.resolve('public/src/core/api.js'), 'utf8');
     assert.ok(apiCode.includes("path === '/api/auth/passkey/login/verify'"), 'api.js must clear pending offline logout after Passkey login');
     assert.ok(apiCode.includes('!result?.requiresPasskey2fa'), 'api.js must not clear pending logout before 2FA step completes');
+
+    // Deep Auth Audit Behavioral Guards:
+    // A) Password reset on requirePasskey2fa=true admin must NOT auto-issue darc_session; must issue darc_mfa_ch & store hashed resetTokenHash
+    const rawResetToken = 'abcdef0123456789abcdef0123456789abcdef01';
+    const resetTokenHash = crypto.createHash('sha256').update(rawResetToken).digest('hex');
+    let savedResetFields = null;
+    const resetMockAdmin = {
+      id: 'usr_reset_2fa',
+      email: 'reset2fa@darc.test',
+      role_id: 'admin',
+      status: 'active',
+      custom_fields: {
+        tokenVersion: 2,
+        requirePasskey2fa: true,
+        passkeys: [{ id: 'cred_r1', publicKey: 'AQIDBA', counter: 0 }],
+        resetTokenHash,
+        resetExpiresAt: new Date(Date.now() + 600000).toISOString()
+      }
+    };
+    const resetMockDb = {
+      from: (table) => {
+        assert.strictEqual(table, 'users');
+        return {
+          select: () => ({
+            or: () => ({ maybeSingle: async () => ({ data: resetMockAdmin, error: null }) }),
+            eq: () => ({ maybeSingle: async () => ({ data: resetMockAdmin, error: null }) })
+          }),
+          update: (patch) => {
+            savedResetFields = patch.custom_fields;
+            return { eq: async () => ({ error: null }) };
+          }
+        };
+      }
+    };
+    const resetRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/reset-password', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.50'
+        },
+        body: JSON.stringify({ token: rawResetToken, newPassword: 'StrongPassword#2026' })
+      }),
+      { ENVIRONMENT: 'production', JWT_SECRET: secretKey, _db: resetMockDb }
+    );
+    assert.strictEqual(resetRes.status, 200);
+    const resetJson = await resetRes.json();
+    assert.strictEqual(resetJson.requiresPasskey2fa, true, 'Password reset must enforce Passkey 2FA when enabled');
+    const resetCookies = getSetCookies(resetRes.headers);
+    assert.ok(!resetCookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`)), 'Reset password for 2FA admin must NOT issue darc_session');
+    assert.ok(resetCookies.some((c) => c.startsWith(`${WEBAUTHN_MFA_COOKIE_NAME}=`)), 'Reset password for 2FA admin must issue darc_mfa_ch preauth cookie');
+    assert.strictEqual(savedResetFields.resetTokenHash, undefined, 'resetTokenHash must be wiped after use');
+    assert.strictEqual(savedResetFields.tokenVersion, 3, 'Password reset must increment tokenVersion');
+
+    // B) Impersonation token (noExtend: true, impBy) must NOT be extended to 7 days by sliding refresh,
+    // and expired absExp sessions must be rejected with 401.
+    const nowSec = Math.floor(Date.now() / 1000);
+    const impReq = new Request('https://api.darc-design.bond/api/auth/passkeys', {
+      method: 'GET',
+      headers: {
+        'Origin': 'https://panel.darc-design.bond',
+        'User-Agent': 'DARC-Test-Agent/1.0',
+        'CF-Connecting-IP': '203.0.113.51'
+      }
+    });
+    const impFpt = await computeClientFingerprint({ req: { header: (n) => impReq.headers.get(n) } }, secretKey);
+    const impJwt = await sign({
+      userId: 'usr_imp_target',
+      roleId: 'team_member',
+      v: 1,
+      jti: 'jti_imp_1',
+      fpt: impFpt,
+      impBy: 'usr_ahmad',
+      noExtend: true,
+      exp: nowSec + 3600,
+      absExp: nowSec + 3600
+    }, secretKey);
+    const impDb = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: { status: 'active', role_id: 'team_member', custom_fields: { tokenVersion: 1 } }, error: null })
+          })
+        })
+      })
+    };
+    const impRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkeys', {
+        method: 'GET',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.51',
+          'Cookie': `${SESSION_COOKIE_NAME}=${impJwt}`
+        }
+      }),
+      { ENVIRONMENT: 'production', JWT_SECRET: secretKey, _db: impDb }
+    );
+    assert.strictEqual(impRes.status, 403);
+    assert.ok(
+      !getSetCookies(impRes.headers).some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`) && !c.startsWith(`${SESSION_COOKIE_NAME}=;`)),
+      'Impersonation session with noExtend=true must NEVER be auto-extended'
+    );
+
+    const expiredAbsJwt = await sign({
+      userId: 'usr_imp_target',
+      roleId: 'team_member',
+      v: 1,
+      jti: 'jti_abs_expired',
+      fpt: impFpt,
+      exp: nowSec + 3600,
+      absExp: nowSec - 10
+    }, secretKey);
+    const expiredAbsRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/passkeys', {
+        method: 'GET',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'User-Agent': 'DARC-Test-Agent/1.0',
+          'CF-Connecting-IP': '203.0.113.51',
+          'Cookie': `${SESSION_COOKIE_NAME}=${expiredAbsJwt}`
+        }
+      }),
+      { ENVIRONMENT: 'production', JWT_SECRET: secretKey, _db: impDb }
+    );
+    assert.strictEqual(expiredAbsRes.status, 401, 'Session past 30-day absExp must be rejected even if exp is in future');
+
+    // C) Overlong password (>256 chars) must be rejected immediately without hanging scrypt
+    const longPwRes = await worker.fetch(
+      new Request('https://api.darc-design.bond/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': '203.0.113.52'
+        },
+        body: JSON.stringify({ email: 'user@darc.test', password: 'A'.repeat(400), turnstileToken: 'bypass_dev' })
+      }),
+      { ENVIRONMENT: 'production', JWT_SECRET: secretKey }
+    );
+    assert.strictEqual(longPwRes.status, 401, 'Overlong passwords >256 chars must be rejected immediately');
 
     const { sanitizeUserCustomFields } = await import('../darc-cloud-backend/src/utils/transformers.js');
     const sanitized = sanitizeUserCustomFields({

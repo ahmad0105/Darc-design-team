@@ -11,6 +11,7 @@ import { getDB } from '../../core/db.js';
 import { getBootstrapCache } from '../../core/cache.js';
 import { setSessionCookie, isSecureRequest, WEBAUTHN_CHALLENGE_COOKIE_NAME, WEBAUTHN_MFA_COOKIE_NAME } from '../../core/cookie.js';
 import { computeClientFingerprint, computeDeviceFingerprint, isAllowedOrigin, runInBackground } from '../../core/security.js';
+import { recordAuthFailure, clearAuthFailure, getClientIp } from '../../core/rate-limit.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -519,6 +520,7 @@ passkeyLoginApp.post('/login/options', async (c) => {
 });
 
 passkeyLoginApp.post('/login/verify', async (c) => {
+  const ip = getClientIp(c);
   const supabase = getDB(c.env);
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
   if (!c.env?.JWT_SECRET) return c.json({ error: 'إعدادات المصادقة غير مكتملة' }, 500);
@@ -538,6 +540,7 @@ passkeyLoginApp.post('/login/verify', async (c) => {
     'challenge'
   );
   if (!challengeData) {
+    recordAuthFailure(ip);
     return c.json({ error: 'انتهت صلاحية جلسة التحقق بـ Passkey، يرجى المحاولة مجدداً.' }, 400);
   }
 
@@ -570,6 +573,7 @@ passkeyLoginApp.post('/login/verify', async (c) => {
   }
 
   if (!matchedUser || !matchedPasskey) {
+    recordAuthFailure(ip);
     return c.json({ error: 'مفتاح المرور غير مسجل أو الحساب غير نشط.' }, 401);
   }
 
@@ -581,11 +585,13 @@ passkeyLoginApp.post('/login/verify', async (c) => {
   const preauth = await verifyPasskey2faPreauthCookie(c);
   if (is2faStep) {
     if (!preauth) {
+      recordAuthFailure(ip);
       return c.json({
         error: 'انتهت صلاحية خطوة كلمة المرور، يرجى إعادة إدخال كلمة المرور والمحاولة مجدداً.'
       }, 401);
     }
     if (preauth.userId !== matchedUser.id) {
+      recordAuthFailure(ip);
       consumePasskey2faPreauthCookie(c);
       return c.json({
         error: 'مفتاح المرور المختار لا يطابق الحساب الذي تم إدخال كلمة مروره.'
@@ -609,12 +615,16 @@ passkeyLoginApp.post('/login/verify', async (c) => {
       requireUserVerification: true
     });
   } catch (err) {
+    recordAuthFailure(ip);
     return c.json({ error: 'فشل التحقق البيومتري من Apple Passkey.' }, 401);
   }
 
   if (!verification.verified) {
+    recordAuthFailure(ip);
     return c.json({ error: 'لم يتم تأكيد الهوية عبر Passkey.' }, 401);
   }
+
+  clearAuthFailure(ip);
 
   // Consume any MFA preauth cookie strictly AFTER biometric verification succeeds
   if (preauth || getCookie(c, WEBAUTHN_MFA_COOKIE_NAME)) {
@@ -639,6 +649,7 @@ passkeyLoginApp.post('/login/verify', async (c) => {
   const tokenVer = Number(matchedUser.custom_fields?.tokenVersion || 1);
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
+  const nowSec = Math.floor(Date.now() / 1000);
   const jwtPayload = {
     userId: matchedUser.id,
     roleId: matchedUser.role_id,
@@ -646,7 +657,8 @@ passkeyLoginApp.post('/login/verify', async (c) => {
     jti: crypto.randomUUID(),
     fpt: clientFpt,
     dfpt: clientDeviceFpt,
-    exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60
+    exp: nowSec + 7 * 24 * 60 * 60,
+    absExp: nowSec + 30 * 24 * 60 * 60
   };
   const sessionToken = await sign(jwtPayload, c.env.JWT_SECRET);
   setSessionCookie(c, sessionToken, 604800);

@@ -31,7 +31,7 @@ import { processDueReminders } from './features/reminders/reminders.service.js';
 // Core Security, Error Resilience & Performance
 import { createErrorHandler } from './core/errors.js';
 import { securityHeadersMiddleware, csrfGuardMiddleware, correlationIdMiddleware, payloadLimitMiddleware, edgeSentryMiddleware, computeClientFingerprint, computeDeviceFingerprint, isAllowedOrigin, runInBackground } from './core/security.js';
-import { authRateLimiter, forgotPasswordRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter, isTurnstileMandatoryForAccount, getAccountAuthLockRemainingSeconds, recordAccountAuthFailure, clearAccountAuthFailure } from './core/rate-limit.js';
+import { authRateLimiter, forgotPasswordRateLimiter, passkeyOptionsRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter, isTurnstileMandatoryForAccount, getAccountAuthLockRemainingSeconds, recordAccountAuthFailure, clearAccountAuthFailure, isTurnstileMandatoryForIp, getIpFallbackLockRemainingSeconds, recordIpFallbackFailure, clearIpFallbackFailure } from './core/rate-limit.js';
 import { getDB } from './core/db.js';
 import { getUserTokenRecord, invalidateBootstrapCache, getBootstrapCache, addRevokedJti } from './core/cache.js';
 import { 
@@ -106,8 +106,13 @@ function toSafeUser(row) {
   return toCamelCase(safe);
 }
 
+const MAX_PASSWORD_LENGTH = 256;
+const MAX_ABSOLUTE_SESSION_SECONDS = 30 * 24 * 60 * 60; // 30-day absolute session cap
+const ROLLING_SESSION_SECONDS = 7 * 24 * 60 * 60;       // 7-day rolling cookie TTL
+const DUMMY_SCRYPT_HASH = '00112233445566778899aabbccddeeff:' + 'a'.repeat(128);
+
 async function verifyPassword(password, stored) {
-  if (typeof password !== 'string' || !password || !stored || !stored.includes(':')) return false;
+  if (typeof password !== 'string' || !password || password.length > MAX_PASSWORD_LENGTH || !stored || !stored.includes(':')) return false;
   const [salt, digest] = stored.split(':');
   if (!salt || !digest) return false;
   return new Promise((resolve) => {
@@ -129,6 +134,7 @@ app.get('/', (c) => c.json({ status: 'success', message: '🚀 DARC Edge API v2'
 
 // Protect sensitive public auth routes against brute-force and credential stuffing
 app.use('/api/auth/login', authRateLimiter());
+app.use('/api/auth/passkey/login/options', passkeyOptionsRateLimiter());
 app.use('/api/auth/passkey/*', authRateLimiter());
 app.use('/api/auth/forgot-password', forgotPasswordRateLimiter());
 app.use('/api/auth/reset-password', forgotPasswordRateLimiter());
@@ -142,7 +148,7 @@ app.post('/api/auth/login', async (c) => {
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   const cleanPassword = typeof password === 'string' ? password : '';
 
-  // 1. Cloudflare Turnstile Anti-Bot Security Verification
+  // 1. Cloudflare Turnstile Anti-Bot Security Verification (Adaptive Risk-Based Challenge)
   const turnstileSecret = c.env?.TURNSTILE_SECRET_KEY;
   const isProd = c.env?.ENVIRONMENT === 'production' || (!ip.startsWith('127.0.0.1') && !ip.startsWith('localhost') && c.req.url.startsWith('https://'));
   const isDemoUser = (cleanEmail === 'demo@darc-design.bond' || cleanEmail === 'demo@darc.local');
@@ -165,21 +171,28 @@ app.post('/api/auth/login', async (c) => {
         const verifyData = await verifyRes.json();
         if (!verifyData.success) {
           console.warn('[Turnstile] Token verification rejected:', verifyData['error-codes']);
-          if (verifyData['error-codes']?.includes('invalid-input-response') || verifyData['error-codes']?.includes('timeout-or-duplicate')) {
-            recordAuthFailure(ip);
-            return c.json({ error: 'رمز التحقق الأمني منتهي أو غير صالح. يرجى إعادة المحاولة.' }, 403);
-          }
+          recordAuthFailure(ip);
+          return c.json({ error: 'رمز التحقق الأمني منتهي أو غير صالح. يرجى إعادة المحاولة.' }, 403);
+        }
+        const allowedTurnstileHosts = new Set(['darc-design.bond', 'panel.darc-design.bond', 'localhost', '127.0.0.1']);
+        if (verifyData.hostname && !allowedTurnstileHosts.has(String(verifyData.hostname).toLowerCase())) {
+          console.warn('[Turnstile] Hostname mismatch:', verifyData.hostname);
+          recordAuthFailure(ip);
+          return c.json({ error: 'مصدر رمز التحقق الأمني غير صالح.' }, 403);
         }
       } catch (err) {
         console.warn('[Turnstile] Verification timeout or network warning:', err.message);
-        // Fall back gracefully to password scrypt verification and IP rate-limiter
+        // Fall back gracefully to password scrypt verification and strict IP/account rate-limiters
       }
     } else {
-      // Selective Challenge Escalation Shield:
-      // If this account experienced repeated failures without Turnstile, mandate Turnstile challenge!
-      if (isTurnstileMandatoryForAccount(cleanEmail)) {
+      // Adaptive Risk-Based Escalation Shield (Account + IP):
+      // Escalate to mandatory Turnstile after 3 fallback failures per account OR per IP to stop distributed password spraying.
+      if (isTurnstileMandatoryForAccount(cleanEmail) || isTurnstileMandatoryForIp(ip)) {
         recordAuthFailure(ip);
-        const retryAfter = getAccountAuthLockRemainingSeconds(cleanEmail);
+        const retryAfter = Math.max(
+          getAccountAuthLockRemainingSeconds(cleanEmail),
+          getIpFallbackLockRemainingSeconds(ip)
+        );
         return c.json({
           error: 'يلزم إتمام التحقق الأمني للمتابعة (أوقف مانع الإعلانات إن وُجد).',
           code: 'TURNSTILE_CHALLENGE_REQUIRED',
@@ -211,9 +224,10 @@ app.post('/api/auth/login', async (c) => {
     }
   }
 
-  if (!cleanEmail || !cleanPassword) {
+  if (!cleanEmail || !cleanPassword || cleanPassword.length > MAX_PASSWORD_LENGTH) {
     recordAuthFailure(ip);
     if (cleanEmail) recordAccountAuthFailure(cleanEmail, isFallback);
+    recordIpFallbackFailure(ip, isFallback);
     return c.json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' }, 401);
   }
 
@@ -227,26 +241,33 @@ app.post('/api/auth/login', async (c) => {
     .eq('email', cleanEmail)
     .limit(1);
   if (error || !users || users.length === 0) {
+    // Timing oracle shield: execute full scrypt work factor even when account does not exist
+    await verifyPassword(cleanPassword, DUMMY_SCRYPT_HASH);
     recordAuthFailure(ip);
     recordAccountAuthFailure(cleanEmail, isFallback);
+    recordIpFallbackFailure(ip, isFallback);
     return c.json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' }, 401);
   }
   const user = users[0];
-  if (user.status !== 'active') {
-    recordAuthFailure(ip);
-    recordAccountAuthFailure(cleanEmail, isFallback);
-    return c.json({ error: 'حسابك غير مفعل أو موقوف' }, 401);
-  }
+  // Verify password BEFORE checking status so suspended/pending status is never disclosed on wrong passwords
   const isValid = await verifyPassword(cleanPassword, user.password_hash);
   if (!isValid) {
     recordAuthFailure(ip);
     recordAccountAuthFailure(cleanEmail, isFallback);
+    recordIpFallbackFailure(ip, isFallback);
     return c.json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' }, 401);
   }
+  if (user.status !== 'active') {
+    recordAuthFailure(ip);
+    recordAccountAuthFailure(cleanEmail, isFallback);
+    recordIpFallbackFailure(ip, isFallback);
+    return c.json({ error: 'حسابك غير مفعل أو موقوف' }, 401);
+  }
 
-  // Clear failed attempts counter on successful login
+  // Clear failed attempts counters on successful login
   clearAuthFailure(ip);
   clearAccountAuthFailure(cleanEmail);
+  clearIpFallbackFailure(ip);
 
   const nowIso = new Date().toISOString();
   const tokenVer = Number(user.custom_fields?.tokenVersion || 1);
@@ -278,9 +299,19 @@ app.post('/api/auth/login', async (c) => {
 
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
-  const payload = { userId: user.id, roleId: user.role_id, v: tokenVer, jti: crypto.randomUUID(), fpt: clientFpt, dfpt: clientDeviceFpt, exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60 };
+  const nowSec = Math.floor(Date.now() / 1000);
+  const payload = {
+    userId: user.id,
+    roleId: user.role_id,
+    v: tokenVer,
+    jti: crypto.randomUUID(),
+    fpt: clientFpt,
+    dfpt: clientDeviceFpt,
+    exp: nowSec + ROLLING_SESSION_SECONDS,
+    absExp: nowSec + MAX_ABSOLUTE_SESSION_SECONDS
+  };
   const token = await sign(payload, c.env.JWT_SECRET);
-  setSessionCookie(c, token, 604800);
+  setSessionCookie(c, token, ROLLING_SESSION_SECONDS);
 
   // Run non-critical background writes (last_login_at, audit_log) asynchronously via waitUntil
   // This cuts login latency by more than 60% without blocking the response!
@@ -395,6 +426,11 @@ app.use('/api/*', async (c, next) => {
       clearSessionCookie(c);
       return c.json({ error: 'الجلسة غير صالحة' }, 401);
     }
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.absExp && nowSec >= Number(payload.absExp)) {
+      clearSessionCookie(c);
+      return c.json({ error: 'انتهت المدة القصوى للجلسة، يرجى إعادة تسجيل الدخول.' }, 401);
+    }
     const supabase = getDB(c.env);
     if (!supabase) {
       return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
@@ -435,22 +471,33 @@ app.use('/api/*', async (c, next) => {
     c.set('userId', payload.userId);
     // Enforce authoritative database role (prevents stale admin token retention after demotion - CWE-270)
     c.set('roleId', userRec.roleId || payload.roleId);
+    if (payload.impBy) {
+      c.set('impersonatedBy', payload.impBy);
+    }
 
-    // Sliding Session Window: If token has less than 2 days remaining, refresh session cookie seamlessly
-    const remainingSeconds = (payload.exp || 0) - Math.floor(Date.now() / 1000);
-    if (remainingSeconds > 0 && remainingSeconds < 2 * 24 * 3600 && payload.userId !== 'usr_demo') {
+    // Sliding Session Window: Extend up to 7 days inside a strict 30-day absolute cap.
+    // Never auto-extend temporary impersonation (noExtend / impBy) or demo sessions.
+    const remainingSeconds = (payload.exp || 0) - nowSec;
+    const isExtendable = !payload.noExtend && !payload.impBy && payload.userId !== 'usr_demo';
+    if (isExtendable && remainingSeconds > 0 && remainingSeconds < 2 * 24 * 3600) {
       try {
-        const refreshedPayload = {
-          userId: payload.userId,
-          roleId: userRec.roleId || payload.roleId,
-          v: userRec.ver || payload.v || 1,
-          jti: crypto.randomUUID(),
-          fpt: payload.fpt,
-          dfpt: payload.dfpt,
-          exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60
-        };
-        const newToken = await sign(refreshedPayload, c.env.JWT_SECRET);
-        setSessionCookie(c, newToken, 604800);
+        const absExp = Number(payload.absExp) || (nowSec + MAX_ABSOLUTE_SESSION_SECONDS);
+        const nextExp = Math.min(nowSec + ROLLING_SESSION_SECONDS, absExp);
+        const nextTtl = nextExp - nowSec;
+        if (nextTtl > remainingSeconds + 3600) {
+          const refreshedPayload = {
+            userId: payload.userId,
+            roleId: userRec.roleId || payload.roleId,
+            v: userRec.ver || payload.v || 1,
+            jti: crypto.randomUUID(),
+            fpt: payload.fpt,
+            dfpt: payload.dfpt,
+            exp: nextExp,
+            absExp
+          };
+          const newToken = await sign(refreshedPayload, c.env.JWT_SECRET);
+          setSessionCookie(c, newToken, nextTtl);
+        }
       } catch (refreshErr) {
         /* non-blocking refresh error */
       }
@@ -469,17 +516,10 @@ app.use('/api/*', async (c, next) => {
       _lastActiveThrottles.set(payload.userId, now);
       const updateActiveTask = async () => {
         try {
-          const nowIso = new Date().toISOString();
           const supabase = getDB(c.env);
           if (!supabase) return;
-          const { data: uRec } = await supabase.from('users').select('custom_fields').eq('id', payload.userId).maybeSingle();
-          if (uRec) {
-            const cf = { ...(uRec.custom_fields || {}), lastActiveAt: nowIso };
-            const res = await supabase.from('users').update({ custom_fields: cf, last_active_at: nowIso }).eq('id', payload.userId);
-            if (res.error) {
-              await supabase.from('users').update({ custom_fields: cf }).eq('id', payload.userId);
-            }
-          }
+          // Update ONLY dedicated last_active_at column to prevent JSONB custom_fields lost-update races on tokenVersion/passkeys
+          await supabase.from('users').update({ last_active_at: new Date().toISOString() }).eq('id', payload.userId);
         } catch (err) { /* silent */ }
       };
       runInBackground(c, updateActiveTask());

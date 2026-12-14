@@ -282,7 +282,7 @@ export async function api(path, options = {}) {
     (path === '/api/auth/login' && !result?.requiresPasskey2fa) ||
     path === '/api/auth/passkey/login/verify' ||
     path === '/api/auth/activate' ||
-    path === '/api/auth/reset-password'
+    (path === '/api/auth/reset-password' && !result?.requiresPasskey2fa)
   ) {
     clearPendingLogout();
   }

@@ -7,6 +7,8 @@ import { Buffer } from 'node:buffer';
 import { toCamelCase } from '../../utils/transformers.js';
 import { invalidateUsersCache, setUserTokenVersion, setUserStatus } from '../../core/cache.js';
 import { computeClientFingerprint, computeDeviceFingerprint, runInBackground } from '../../core/security.js';
+import { recordAuthFailure, clearAuthFailure, getClientIp } from '../../core/rate-limit.js';
+import { setPasskey2faPreauthCookie } from './passkeys.routes.js';
 import { sendEmail } from '../email/email.service.js';
 
 const app = new Hono();
@@ -17,13 +19,19 @@ app.use('*', async (c, next) => {
 });
 
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const MAX_PASSWORD_LENGTH = 256;
+const MAX_ABSOLUTE_SESSION_SECONDS = 30 * 24 * 60 * 60;
+
+function sha256Hex(val) {
+  return crypto.createHash('sha256').update(String(val || '')).digest('hex');
+}
 
 function escapeHtml(val) {
   return String(val ?? '').replace(/[&<>'"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch]));
 }
 
 async function verifyPassword(password, stored) {
-  if (typeof password !== 'string' || !password || !stored || !stored.includes(':')) return false;
+  if (typeof password !== 'string' || !password || password.length > MAX_PASSWORD_LENGTH || !stored || !stored.includes(':')) return false;
   const [salt, digest] = stored.split(':');
   if (!salt || !digest) return false;
   return new Promise((resolve) => {
@@ -82,8 +90,10 @@ app.post('/forgot-password', async (c) => {
   
   if (user) {
     const resetToken = crypto.randomBytes(24).toString('hex');
+    const resetTokenHash = sha256Hex(resetToken);
     const resetExpiresAt = new Date(Date.now() + 3600000).toISOString();
-    const newFields = { ...(user.custom_fields || {}), resetToken, resetExpiresAt };
+    const newFields = { ...(user.custom_fields || {}), resetTokenHash, resetExpiresAt };
+    delete newFields.resetToken;
     const { error: updateErr } = await supabase.from('users').update({ custom_fields: newFields }).eq('id', user.id);
     if (!updateErr) {
       const userName = user.name || user.name_en || 'عضو فريق دارك';
@@ -118,19 +128,28 @@ app.post('/forgot-password', async (c) => {
 });
 
 app.post('/reset-password', async (c) => {
+  const ip = getClientIp(c);
   const body = await c.req.json().catch(() => ({}));
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
   const token = typeof body.token === 'string' ? body.token.trim() : '';
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
-  if (!token || token.length < 24) {
+  if (!/^[a-f0-9]{24,128}$/i.test(token)) {
+    recordAuthFailure(ip);
     return c.json({ error: 'الرابط غير صالح أو منتهي الصلاحية.' }, 400);
   }
   if (newPassword.length < 10) return c.json({ error: 'كلمة المرور يجب أن تكون 10 أحرف على الأقل.' }, 400);
+  if (newPassword.length > MAX_PASSWORD_LENGTH) return c.json({ error: 'كلمة المرور تتجاوز الحد الأقصى المسموح به (256 حرفاً).' }, 400);
 
-  const { data: user } = await supabase.from('users').select('id, role_id, status, custom_fields').eq('custom_fields->>resetToken', token).maybeSingle();
+  const tokenHash = sha256Hex(token);
+  const { data: user } = await supabase
+    .from('users')
+    .select('id, email, role_id, status, custom_fields')
+    .or(`custom_fields->>resetTokenHash.eq.${tokenHash},custom_fields->>resetToken.eq.${token}`)
+    .maybeSingle();
   const expiresMs = Date.parse(user?.custom_fields?.resetExpiresAt);
   if (!user || user.status !== 'active' || !Number.isFinite(expiresMs) || expiresMs < Date.now()) {
+    recordAuthFailure(ip);
     return c.json({ error: 'الرابط منتهي الصلاحية أو غير صحيح.' }, 400);
   }
 
@@ -138,6 +157,7 @@ app.post('/reset-password', async (c) => {
   const nextVer = currentVer + 1;
   const newFields = { ...user.custom_fields, tokenVersion: nextVer };
   delete newFields.resetToken;
+  delete newFields.resetTokenHash;
   delete newFields.resetExpiresAt;
 
   const hashedNew = await hashPassword(newPassword);
@@ -150,13 +170,35 @@ app.post('/reset-password', async (c) => {
     return c.json({ error: 'فشل تحديث كلمة المرور، يرجى المحاولة لاحقاً.' }, 500);
   }
 
+  clearAuthFailure(ip);
   setUserTokenVersion(user.id, nextVer);
   invalidateUsersCache();
 
-  // Issue session cookie with new tokenVersion & client device fingerprint
+  // Enforce mandatory Apple Passkey 2FA even after password reset so compromised email never bypasses MFA
+  if (user.custom_fields?.requirePasskey2fa === true && Array.isArray(user.custom_fields?.passkeys) && user.custom_fields.passkeys.length > 0) {
+    const preauthSet = await setPasskey2faPreauthCookie(c, user.id);
+    return c.json({
+      ok: true,
+      requiresPasskey2fa: true,
+      email: user.email,
+      preauthReady: Boolean(preauthSet)
+    });
+  }
+
+  // Issue session cookie with new tokenVersion & client device fingerprint (capped at 30d absolute ceiling)
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
-  const payload = { userId: user.id, roleId: user.role_id, v: nextVer, jti: crypto.randomUUID(), fpt: clientFpt, dfpt: clientDeviceFpt, exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60 };
+  const nowSec = Math.floor(Date.now() / 1000);
+  const payload = {
+    userId: user.id,
+    roleId: user.role_id,
+    v: nextVer,
+    jti: crypto.randomUUID(),
+    fpt: clientFpt,
+    dfpt: clientDeviceFpt,
+    exp: nowSec + 7 * 24 * 60 * 60,
+    absExp: nowSec + MAX_ABSOLUTE_SESSION_SECONDS
+  };
   const sessionToken = await sign(payload, c.env.JWT_SECRET);
   setSessionCookie(c, sessionToken, 604800);
 
@@ -196,12 +238,16 @@ app.post('/change-password', async (c) => {
   const userId = c.get('userId') || await getUserIdFromCookie(c);
   if (!userId) return c.json({ error: 'غير مصرح.' }, 401);
 
+  const ip = getClientIp(c);
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
   const body = await c.req.json().catch(() => ({}));
   const oldPassword = typeof body.oldPassword === 'string' ? body.oldPassword : '';
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
   if (newPassword.length < 10) return c.json({ error: 'كلمة المرور يجب أن تكون 10 أحرف على الأقل.' }, 400);
+  if (newPassword.length > MAX_PASSWORD_LENGTH || oldPassword.length > MAX_PASSWORD_LENGTH) {
+    return c.json({ error: 'كلمة المرور تتجاوز الحد الأقصى المسموح به (256 حرفاً).' }, 400);
+  }
   if (newPassword === oldPassword) return c.json({ error: 'كلمة المرور الجديدة يجب أن تكون مختلفة عن كلمة المرور الحالية.' }, 400);
 
   const { data: user } = await supabase.from('users').select('id, role_id, status, password_hash, custom_fields').eq('id', userId).maybeSingle();
@@ -209,12 +255,17 @@ app.post('/change-password', async (c) => {
   if (user.status !== 'active') return c.json({ error: 'الحساب غير مفعل.' }, 403);
 
   const isValid = await verifyPassword(oldPassword, user.password_hash);
-  if (!isValid) return c.json({ error: 'كلمة المرور الحالية غير صحيحة.' }, 400);
+  if (!isValid) {
+    recordAuthFailure(ip);
+    return c.json({ error: 'كلمة المرور الحالية غير صحيحة.' }, 400);
+  }
 
+  clearAuthFailure(ip);
   const currentVer = Number(user.custom_fields?.tokenVersion || 1);
   const nextVer = currentVer + 1;
   const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
   delete newFields.resetToken;
+  delete newFields.resetTokenHash;
   delete newFields.resetExpiresAt;
 
   const hashedNew = await hashPassword(newPassword);
@@ -231,7 +282,17 @@ app.post('/change-password', async (c) => {
   // Re-issue fresh cookie for current session with incremented version & client device fingerprint
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
-  const payload = { userId: user.id, roleId: user.role_id, v: nextVer, jti: crypto.randomUUID(), fpt: clientFpt, dfpt: clientDeviceFpt, exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60 };
+  const nowSec = Math.floor(Date.now() / 1000);
+  const payload = {
+    userId: user.id,
+    roleId: user.role_id,
+    v: nextVer,
+    jti: crypto.randomUUID(),
+    fpt: clientFpt,
+    dfpt: clientDeviceFpt,
+    exp: nowSec + 7 * 24 * 60 * 60,
+    absExp: nowSec + MAX_ABSOLUTE_SESSION_SECONDS
+  };
   const sessionToken = await sign(payload, c.env.JWT_SECRET);
   setSessionCookie(c, sessionToken, 604800);
 
@@ -239,41 +300,51 @@ app.post('/change-password', async (c) => {
 });
 
 app.post('/activate', async (c) => {
+  const ip = getClientIp(c);
   const body = await c.req.json().catch(() => ({}));
   const token = typeof body.token === 'string' ? body.token.trim() : '';
   const password = typeof body.password === 'string' ? body.password : '';
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
 
-  if (!token || token.length < 24) {
+  if (!/^[a-zA-Z0-9_-]{24,128}$/.test(token)) {
+    recordAuthFailure(ip);
     return c.json({ error: 'رمز التفعيل غير صالح.' }, 400);
   }
   if (password.length < 10) {
     return c.json({ error: 'كلمة المرور يجب ألا تقل عن 10 أحرف' }, 400);
   }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return c.json({ error: 'كلمة المرور تتجاوز الحد الأقصى المسموح به (256 حرفاً).' }, 400);
+  }
 
-  // Strictly verify token & expiration
+  // Strictly verify token (SHA-256 hashed at rest, with legacy plaintext compatibility) & expiration
+  const hashedInvite = `sha256:${sha256Hex(token)}`;
   const { data: user, error: findErr } = await supabase
     .from('users')
     .select('id, name, name_en, email, role_id, status, invite_token, invite_expires_at, custom_fields')
-    .eq('invite_token', token)
+    .in('invite_token', [hashedInvite, token])
     .maybeSingle();
 
   if (findErr || !user) {
+    recordAuthFailure(ip);
     return c.json({ error: 'رمز التفعيل غير صالح أو تم استخدامه مسبقاً.' }, 400);
   }
 
   if (user.invite_expires_at) {
     const expMs = Date.parse(user.invite_expires_at);
     if (!Number.isFinite(expMs) || expMs < Date.now()) {
+      recordAuthFailure(ip);
       return c.json({ error: 'انتهت صلاحية رابط التفعيل. يرجى طلب دعوة جديدة.' }, 400);
     }
   }
 
+  clearAuthFailure(ip);
   const nextVer = Math.max(1, Number(user.custom_fields?.tokenVersion || 0) + 1);
   const hashedNew = await hashPassword(password);
   const userFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
   delete userFields.resetToken;
+  delete userFields.resetTokenHash;
   delete userFields.resetExpiresAt;
   const { data: updatedUser, error: updateErr } = await supabase
     .from('users')
@@ -301,7 +372,17 @@ app.post('/activate', async (c) => {
   // Issue session cookie so user is logged in with client device fingerprint
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
-  const payload = { userId: updatedUser.id, roleId: updatedUser.role_id, v: nextVer, jti: crypto.randomUUID(), fpt: clientFpt, dfpt: clientDeviceFpt, exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60 };
+  const nowSec = Math.floor(Date.now() / 1000);
+  const payload = {
+    userId: updatedUser.id,
+    roleId: updatedUser.role_id,
+    v: nextVer,
+    jti: crypto.randomUUID(),
+    fpt: clientFpt,
+    dfpt: clientDeviceFpt,
+    exp: nowSec + 7 * 24 * 60 * 60,
+    absExp: nowSec + MAX_ABSOLUTE_SESSION_SECONDS
+  };
   const sessionToken = await sign(payload, c.env.JWT_SECRET);
   setSessionCookie(c, sessionToken, 604800);
 
