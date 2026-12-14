@@ -207,6 +207,9 @@
 [data-theme="dark"] .filter-select,
 [data-theme="dark"] .select-compact,
 [data-theme="dark"] select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
   background-color: var(--surface) !important;
   border-color: var(--line) !important;
   color: var(--ink) !important;
@@ -545,7 +548,7 @@
 
 /* --- Select compact --- */
 [data-theme="dark"] .select-compact {
-  background: var(--surface-soft);
+  background-color: var(--surface-soft);
   border-color: var(--line);
   color: var(--ink);
 }

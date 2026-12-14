@@ -1440,23 +1440,23 @@ export function renderSettings() {
         </div>
 
         <div class="view-toolbar audit-toolbar" style="gap:10px;margin-bottom:16px;">
-          <div class="search-box search-sm" style="flex:1;min-width:240px;max-width:380px;">
+          <div class="search-box audit-search-box">
             ${icon('search', 14)}
             <input type="search" placeholder="${choose('بحث فوري بالمنفذ، العملية، أو التفاصيل...', 'Search by actor, action, details...')}" value="${esc(state.auditSearchQuery || '')}" data-action="search-audit-input" />
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <select class="filter-select select-compact select-sm" data-action="filter-audit-action" style="min-width:125px;">
+          <div class="audit-toolbar-filters">
+            <select class="filter-select select-compact" data-action="filter-audit-action">
               ${ACTION_FILTERS.map(([val, label]) => `<option value="${val}" ${currentAction === val ? 'selected' : ''}>${label}</option>`).join('')}
             </select>
-            <select class="filter-select select-compact select-sm" data-action="filter-audit-entity" style="min-width:125px;">
+            <select class="filter-select select-compact" data-action="filter-audit-entity">
               ${ENTITY_FILTERS.map(([val, label]) => `<option value="${val}" ${currentEntity === val ? 'selected' : ''}>${label}</option>`).join('')}
             </select>
-            <select class="filter-select select-compact select-sm" data-action="filter-audit-user" style="min-width:140px;">
+            <select class="filter-select select-compact" data-action="filter-audit-user">
               <option value="all">${choose('كافة المستخدمين', 'All Users')}</option>
               ${(state.data?.users || []).map(u => `<option value="${u.id}" ${currentUser === u.id ? 'selected' : ''}>${esc(choose(u.name, u.nameEn || u.name))}</option>`).join('')}
             </select>
             ${isFiltered ? `
-              <button class="btn btn-ghost btn-sm" data-action="reset-audit-filters" style="font-size:11px;color:var(--muted);padding:4px 8px;" title="${choose('إعادة تعيين الفلاتر', 'Reset filters')}">
+              <button class="btn btn-ghost btn-sm audit-clear-btn" data-action="reset-audit-filters" title="${choose('إعادة تعيين الفلاتر', 'Reset filters')}">
                 ${choose('إلغاء التصفية', 'Clear')}
               </button>
             ` : ''}

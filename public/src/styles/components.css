@@ -22,21 +22,21 @@
   width: 100%;
   height: 46px !important;
   min-height: 46px !important;
-  padding: 0 14px 0 38px !important;
+  padding: 12px 14px 12px 38px !important;
   border: 1px solid var(--line);
   border-radius: 12px;
   outline: 0;
   background-color: var(--surface, #fff);
   color: var(--ink);
   font-size: 13px !important;
-  line-height: normal !important;
+  line-height: 20px !important;
   box-sizing: border-box !important;
   cursor: pointer;
   transition: .2s border-color, .2s box-shadow;
 }
 .is-ltr .field select, [dir="ltr"] .field select,
 .is-ltr select.input, [dir="ltr"] select.input {
-  padding: 0 38px 0 14px !important;
+  padding: 12px 38px 12px 14px !important;
 }
 .field textarea { min-height: 100px; resize: vertical; }
 .field input::placeholder, .field textarea::placeholder { color: #b0bdbc; }
@@ -221,7 +221,7 @@ button[data-action="toggle-sidebar"] {
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 27px; }
 .page-head h1, .page-head h2 { margin: 0; font-size: clamp(24px, 3vw, 32px); letter-spacing: -.06em; font-weight: 800; line-height: 1.25; }
 .page-head p { margin: 8px 0 0; color: var(--ink-soft); font-size: 12px; line-height: 1.7; }
-.page-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .welcome-banner { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 168px; margin-bottom: 24px; padding: 28px 32px; overflow: hidden; border-radius: var(--radius-xl); color: #fff; background: linear-gradient(118deg, #0a555d, #0e7775 62%, #399786); box-shadow: var(--shadow); }
 .welcome-banner::before { content: ""; position: absolute; width: 330px; height: 330px; top: -190px; left: 9%; border: 1px solid rgba(255,255,255,.18); border-radius: 50%; box-shadow: 0 0 0 24px rgba(255,255,255,.035), 0 0 0 48px rgba(255,255,255,.025); }
@@ -357,8 +357,8 @@ button[data-action="toggle-sidebar"] {
 /* Engineering Drawings & Deliverables Badges */
 .file-format-badge { display: inline-flex; align-items: center; justify-content: center; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; line-height: 1; letter-spacing: 0.5px; }
 .version-badge { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; letter-spacing: 0.5px; }
-.doc-status-select { font-family: inherit; font-size: 11px; font-weight: 700; height: 32px; border-radius: 8px; border: 1px solid var(--line); background-color: var(--surface); color: var(--ink); padding: 0 8px 0 24px !important; background-position: left 8px center !important; background-size: 11px 11px !important; cursor: pointer; outline: none; }
-.is-ltr .doc-status-select, [dir="ltr"] .doc-status-select { padding: 0 24px 0 8px !important; background-position: right 8px center !important; }
+.doc-status-select { font-family: inherit; font-size: 11px; font-weight: 700; height: 32px; line-height: 20px !important; border-radius: 8px; border: 1px solid var(--line); background-color: var(--surface); color: var(--ink); padding: 5px 8px 5px 24px !important; background-position: left 8px center !important; background-size: 11px 11px !important; cursor: pointer; outline: none; }
+.is-ltr .doc-status-select, [dir="ltr"] .doc-status-select { padding: 5px 24px 5px 8px !important; background-position: right 8px center !important; }
 .doc-status-select:focus { border-color: var(--teal); box-shadow: 0 0 0 2px var(--teal-soft); }
 .priority-badge { padding: 4px 7px; font-weight: 900; }
 .priority-badge.urgent { color: var(--red); background: var(--red-soft); }
@@ -394,7 +394,8 @@ button[data-action="toggle-sidebar"] {
 .view-toolbar-start, .view-toolbar-end { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 /* --- Universal Search Box & Input Hierarchy --- */
 .search-box {
-  min-width: 240px;
+  min-width: 0;
+  max-width: 100%;
   height: 38px;
   min-height: 38px;
   box-sizing: border-box;
@@ -433,6 +434,8 @@ button[data-action="toggle-sidebar"] {
 
 .search-box input {
   width: 100%;
+  min-width: 0;
+  flex: 1;
   height: 100%;
   padding: 0;
   border: 0;
@@ -515,7 +518,7 @@ select, .filter-select, .select-compact {
   -webkit-appearance: none !important;
   -moz-appearance: none !important;
   box-sizing: border-box;
-  padding: 0 12px 0 34px;
+  padding: 8px 12px 8px 34px;
   border: 1px solid var(--line);
   border-radius: 10px;
   outline: 0;
@@ -528,26 +531,30 @@ select, .filter-select, .select-compact {
   font-size: 12px;
   font-weight: 500;
   font-family: inherit;
+  line-height: 20px;
+  vertical-align: middle;
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .filter-select, .sort-box select, .select-compact {
   height: 38px;
+  line-height: 20px;
 }
 .select-compact.select-sm, select.input-sm {
   height: 34px !important;
-  padding: 0 10px 0 28px !important;
+  padding: 6px 10px 6px 28px !important;
   font-size: 11.5px !important;
+  line-height: 20px !important;
   border-radius: 8px !important;
   background-size: 12px 12px !important;
   background-position: left 8px center !important;
 }
 .is-ltr select, .is-ltr .filter-select, .is-ltr .select-compact, [dir="ltr"] select, [dir="ltr"] .filter-select, [dir="ltr"] .select-compact {
-  padding: 0 34px 0 12px;
+  padding: 8px 34px 8px 12px;
   background-position: right 12px center !important;
 }
 .is-ltr .select-compact.select-sm, .is-ltr select.input-sm, [dir="ltr"] .select-compact.select-sm, [dir="ltr"] select.input-sm {
-  padding: 0 28px 0 10px !important;
+  padding: 6px 28px 6px 10px !important;
   background-position: right 8px center !important;
 }
 [data-theme="dark"] select,

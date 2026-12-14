@@ -1301,13 +1301,21 @@ html, body {
     min-height: 44px;
     touch-action: manipulation;
   }
+  select:not(.select-compact) {
+    padding-top: 11px;
+    padding-bottom: 11px;
+    line-height: 20px;
+  }
   
   .task-card {
     touch-action: pan-y pan-x;
   }
   .task-drag-handle {
-    min-width: 44px;
-    min-height: 44px;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+    margin: 0;
   }
 
   /* Refined iOS tap indicator */
@@ -1650,17 +1658,14 @@ html, body {
   }
 }
 
-/* Tablet / Compact Desktop (1024px - 1280px) Documents Toolbar */
+/* Tablet / Compact Desktop (769px - 1280px) Documents Toolbar */
 @media (max-width: 1280px) and (min-width: 769px) {
-  .documents-toolbar-start {
-    gap: 8px;
-  }
   .documents-search-box {
-    flex: 1 1 100%;
+    flex: 1 1 260px;
     max-width: none;
   }
-  .documents-filter-group {
-    flex: 1 1 180px;
+  .documents-toolbar-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

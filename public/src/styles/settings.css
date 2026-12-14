@@ -1219,6 +1219,9 @@ body.is-ltr .toast-stack {
     min-width: 130px !important;
     width: auto !important;
     height: 40px !important;
+    padding-top: 9px !important;
+    padding-bottom: 9px !important;
+    line-height: 20px !important;
   }
   .tasks-toolbar-sort {
     width: 100% !important;
@@ -1230,27 +1233,30 @@ body.is-ltr .toast-stack {
   .tasks-toolbar-sort .sort-box select {
     flex: 1 !important;
     height: 40px !important;
+    padding-top: 9px !important;
+    padding-bottom: 9px !important;
+    line-height: 20px !important;
   }
 
-  /* Image 4 Fix: Documents Search Box & Dropdown Fluid Matching on Tablet & Mobile */
-  .documents-toolbar-start {
-    width: 100% !important;
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: stretch !important;
+  /* Documents Toolbar & Audit Toolbar on Tablet & Mobile */
+  .documents-toolbar-top {
+    flex-wrap: wrap !important;
     gap: 10px !important;
   }
   .documents-search-box {
-    width: 100% !important;
+    flex: 1 1 260px !important;
     max-width: 100% !important;
     min-width: 0 !important;
-    height: 42px !important;
+    height: 40px !important;
     box-sizing: border-box !important;
-    flex: none !important;
   }
   .documents-search-box input {
     font-size: 13px !important;
     font-weight: 500 !important;
+  }
+  .documents-toolbar-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
   }
   .documents-filter-group {
     width: 100% !important;
@@ -1259,7 +1265,6 @@ body.is-ltr .toast-stack {
     align-items: center !important;
     gap: 8px !important;
     margin: 0 !important;
-    flex: none !important;
   }
   .documents-filter-label {
     min-width: 65px !important;
@@ -1271,10 +1276,36 @@ body.is-ltr .toast-stack {
     flex: 1 1 auto !important;
     width: 100% !important;
     min-width: 0 !important;
-    height: 42px !important;
+    height: 40px !important;
+    padding-top: 9px !important;
+    padding-bottom: 9px !important;
+    line-height: 20px !important;
   }
-  .documents-toolbar-end {
+  .audit-toolbar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+  .audit-search-box {
+    flex: none !important;
     width: 100% !important;
+    max-width: 100% !important;
+    height: 40px !important;
+  }
+  .audit-toolbar-filters {
+    width: 100% !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    justify-content: stretch !important;
+  }
+  .audit-toolbar-filters .filter-select {
+    max-width: 100% !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: 40px !important;
+    padding-top: 9px !important;
+    padding-bottom: 9px !important;
+    line-height: 20px !important;
   }
 }
 
@@ -1402,6 +1433,20 @@ body.is-ltr .toast-stack {
   }
   .page-head { display: block; }
   .page-actions { margin-top: 12px; }
+  .documents-toolbar-filters,
+  .audit-toolbar-filters {
+    grid-template-columns: 1fr !important;
+  }
+  .documents-toolbar-end {
+    width: 100% !important;
+  }
+  .doc-view-toggle {
+    width: 100% !important;
+  }
+  .doc-view-toggle button {
+    flex: 1 !important;
+    justify-content: center !important;
+  }
   .project-row {
     grid-template-columns: minmax(0, 1fr) 75px 28px;
     gap: 10px;
@@ -1459,7 +1504,7 @@ body.is-ltr .toast-stack {
   .report-toolbar { flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 10px; height: auto; min-height: auto; flex: none; }
   .report-toolbar-start { width: 100%; flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 8px; height: auto; min-height: auto; flex: none; }
   .report-filter-item { width: 100%; flex: none; height: auto; min-height: auto; margin: 0; }
-  .report-filter-item .report-select { width: 100%; height: 40px; }
+  .report-filter-item .report-select { width: 100%; height: 40px; padding-top: 9px; padding-bottom: 9px; line-height: 20px; }
   .report-toolbar-end { width: 100%; display: flex; justify-content: flex-start; }
   .report-badge-count { width: 100%; justify-content: center; text-align: center; }
   .report-bar-row { grid-template-columns: minmax(105px, 1.2fr) minmax(70px, 1.5fr) 38px; gap: 8px; }

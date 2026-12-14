@@ -54,21 +54,23 @@ export class RenderCacheEngine {
   }
 
   /**
-   * Captures scroll offsets from the container and nested board element.
+   * Captures scroll offsets from the container and nested board / settings-nav elements.
    *
    * @param {HTMLElement|null} container - The container element
    * @param {boolean} isSameView - Whether navigating within the same view
-   * @returns {{scrollTop: number, scrollLeft: number, boardScrollLeft: number|null}}
+   * @returns {{scrollTop: number, scrollLeft: number, boardScrollLeft: number|null, settingsNavScrollLeft: number|null}}
    */
   captureScrollState(container, isSameView) {
     if (!container || !isSameView) {
-      return { scrollTop: 0, scrollLeft: 0, boardScrollLeft: null };
+      return { scrollTop: 0, scrollLeft: 0, boardScrollLeft: null, settingsNavScrollLeft: null };
     }
     const board = container.querySelector('.board, .tasks-board, .board-columns');
+    const settingsNav = container.querySelector('.settings-nav');
     return {
       scrollTop: container.scrollTop || 0,
       scrollLeft: container.scrollLeft || 0,
-      boardScrollLeft: board ? board.scrollLeft : null
+      boardScrollLeft: board ? board.scrollLeft : null,
+      settingsNavScrollLeft: settingsNav ? settingsNav.scrollLeft : null
     };
   }
 
@@ -76,7 +78,7 @@ export class RenderCacheEngine {
    * Restores captured scroll coordinates after the DOM has been updated.
    *
    * @param {HTMLElement|null} container - The container element
-   * @param {{scrollTop: number, scrollLeft: number, boardScrollLeft: number|null}} scrollState
+   * @param {{scrollTop: number, scrollLeft: number, boardScrollLeft: number|null, settingsNavScrollLeft: number|null}} scrollState
    */
   restoreScrollState(container, scrollState) {
     if (!container || !scrollState) return;
@@ -97,6 +99,21 @@ export class RenderCacheEngine {
           requestAnimationFrame(() => {
             if (newBoard && !(typeof window !== 'undefined' && window._isDraggingTask)) {
               newBoard.style.scrollSnapType = '';
+            }
+          });
+        }
+      }
+    }
+
+    if (scrollState.settingsNavScrollLeft !== null && scrollState.settingsNavScrollLeft !== undefined) {
+      const newNav = container.querySelector('.settings-nav');
+      if (newNav) {
+        newNav.scrollLeft = scrollState.settingsNavScrollLeft;
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            const nav = container.querySelector('.settings-nav');
+            if (nav && nav.scrollLeft !== scrollState.settingsNavScrollLeft) {
+              nav.scrollLeft = scrollState.settingsNavScrollLeft;
             }
           });
         }

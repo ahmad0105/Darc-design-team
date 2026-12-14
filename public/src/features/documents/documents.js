@@ -127,24 +127,24 @@ export function renderDocuments() {
         <h1>${t('documents')}</h1>
         <p>${choose('إدارة وتحميل ومعاينة المخططات المعمارية والإنشائية، ومتابعة إصدارات المخرجات (V1, V2, V3) واعتماداتها.', 'Manage, upload, and preview architectural drawings, track revisions (V1, V2, V3), and engineering approvals.')}</p>
       </div>
-      <div class="page-actions">
+      <div class="page-actions documents-page-actions">
         ${canUpload ? `
-          <button class="btn btn-primary" data-action="open-upload-drawing-modal" style="display:inline-flex;align-items:center;gap:7px;">
+          <button class="btn btn-primary btn-sm" data-action="open-upload-drawing-modal" style="height:38px;display:inline-flex;align-items:center;gap:7px;">
             ${icon('upload', 15)}
             <span>${choose('رفع مخطط / ملف جديد', 'Upload Drawing / File')}</span>
           </button>
         ` : ''}
         ${(userIsAdmin || can('manage_trash')) ? `
-          <button class="btn btn-soft btn-sm" data-action="sync-drive-documents" style="display:inline-flex;align-items:center;gap:6px;" title="${choose('فحص ومزامنة المستندات مع Google Drive لإزالة أي ملفات محذوفة خارجياً', 'Check and sync documents with Google Drive to reconcile externally deleted files')}">
+          <button class="btn btn-soft btn-sm" data-action="sync-drive-documents" style="height:38px;display:inline-flex;align-items:center;gap:6px;" title="${choose('فحص ومزامنة المستندات مع Google Drive لإزالة أي ملفات محذوفة خارجياً', 'Check and sync documents with Google Drive to reconcile externally deleted files')}">
             ${icon('refresh', 14)}
             <span>${choose('مزامنة Drive', 'Sync Drive')}</span>
           </button>
         ` : ''}
-        <button class="btn btn-soft btn-sm" data-action="go-to-trash" style="display:inline-flex;align-items:center;gap:6px;" title="${choose('الانتقال لسلة المحذوفات لاستعراض واستعادة الملفات والمشاريع المحذوفة', 'Go to trash bin to review and restore deleted files and projects')}">
+        <button class="btn btn-soft btn-sm" data-action="go-to-trash" style="height:38px;display:inline-flex;align-items:center;gap:6px;" title="${choose('الانتقال لسلة المحذوفات لاستعراض واستعادة الملفات والمشاريع المحذوفة', 'Go to trash bin to review and restore deleted files and projects')}">
           ${icon('trash', 15)}
           <span>${choose('سلة المهملات', 'Trash')}</span>
         </button>
-        <span class="mini-badge badge-pulse" style="padding:6px 12px;font-weight:700;font-size:12px;display:inline-flex;align-items:center;gap:6px;">
+        <span class="mini-badge badge-pulse documents-count-pill" style="height:38px;padding:0 12px;font-weight:700;font-size:12px;display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;">
           <span>${filteredDocs.length} ${choose('مخرج', 'files')}</span>
           <span style="opacity:0.6;">•</span>
           <span>${totalSizeFormatted}</span>
@@ -169,11 +169,10 @@ export function renderDocuments() {
     </div>
 
     <!-- Unified Responsive View Toolbar -->
-    <div class="view-toolbar documents-toolbar" style="gap:10px;flex-wrap:wrap;align-items:center;">
-      <div class="view-toolbar-start documents-toolbar-start" style="flex:1 1 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        
+    <div class="view-toolbar documents-toolbar">
+      <div class="documents-toolbar-top">
         <!-- 0ms Instant In-Place Search Box -->
-        <div class="search-box documents-search-box" style="min-width:240px;flex:1 1 260px;">
+        <div class="search-box documents-search-box">
           ${icon('search', 15)}
           <input 
             type="search" 
@@ -184,19 +183,49 @@ export function renderDocuments() {
           />
         </div>
 
+        <!-- View Switcher (Grid vs Table) -->
+        <div class="documents-toolbar-end">
+          <div class="doc-view-toggle" style="display:inline-flex;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px;">
+            <button 
+              type="button" 
+              class="btn btn-sm ${viewMode === 'grid' ? 'active' : ''}" 
+              data-action="toggle-doc-view" 
+              data-view-mode="grid"
+              style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;font-weight:700;font-size:12px;border:none;cursor:pointer;transition:all 0.15s;${viewMode === 'grid' ? 'background:var(--teal);color:#fff;box-shadow:0 2px 6px rgba(13,98,105,0.3);' : 'background:transparent;color:var(--ink-soft);'}"
+              title="${choose('عرض الشبكة المعمارية', 'Visual Blueprint Grid')}"
+            >
+              ${icon('grid', 14)}
+              <span>${choose('شبكة', 'Grid')}</span>
+            </button>
+            <button 
+              type="button" 
+              class="btn btn-sm ${viewMode === 'table' ? 'active' : ''}" 
+              data-action="toggle-doc-view" 
+              data-view-mode="table"
+              style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;font-weight:700;font-size:12px;border:none;cursor:pointer;transition:all 0.15s;${viewMode === 'table' ? 'background:var(--teal);color:#fff;box-shadow:0 2px 6px rgba(13,98,105,0.3);' : 'background:transparent;color:var(--ink-soft);'}"
+              title="${choose('عرض الجدول التنفيذي', 'Engineering Data Table')}"
+            >
+              ${icon('list', 14)}
+              <span>${choose('جدول', 'Table')}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="documents-toolbar-filters">
         <!-- Project Selector -->
-        <div class="sort-box documents-filter-group" style="flex:0 1 auto;">
+        <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('building', 13)} ${choose('المشروع:', 'Project:')}</span>
-          <select data-action="doc-project-filter" class="filter-select select-compact documents-select" style="min-width:160px;">
+          <select data-action="doc-project-filter" class="filter-select select-compact documents-select">
             <option value="all" ${projectFilter === 'all' ? 'selected' : ''}>${choose('— جميع المشاريع —', '— All Projects —')}</option>
             ${projects.filter(p => !p.deletedAt && !p.deleted_at).map(p => `<option value="${esc(p.id)}" ${projectFilter === p.id ? 'selected' : ''}>${esc(p.code)} - ${esc(choose(p.nameAr, p.nameEn))}</option>`).join('')}
           </select>
         </div>
 
         <!-- Discipline Filter -->
-        <div class="sort-box documents-filter-group" style="flex:0 1 auto;">
+        <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('layers', 13)} ${choose('التخصص:', 'Discipline:')}</span>
-          <select data-action="doc-discipline-filter" class="filter-select select-compact documents-select" style="min-width:140px;">
+          <select data-action="doc-discipline-filter" class="filter-select select-compact documents-select">
             <option value="all" ${disciplineFilter === 'all' ? 'selected' : ''}>${choose('— كل التخصصات —', '— All Disciplines —')}</option>
             <option value="architectural" ${disciplineFilter === 'architectural' ? 'selected' : ''}>${choose('معماري (Architectural)', 'Architectural')}</option>
             <option value="structural" ${disciplineFilter === 'structural' ? 'selected' : ''}>${choose('إنشائي (Structural)', 'Structural')}</option>
@@ -207,9 +236,9 @@ export function renderDocuments() {
         </div>
 
         <!-- Status Filter -->
-        <div class="sort-box documents-filter-group" style="flex:0 1 auto;">
+        <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('shield', 13)} ${choose('الحالة:', 'Status:')}</span>
-          <select data-action="doc-status-filter" class="filter-select select-compact documents-select" style="min-width:130px;">
+          <select data-action="doc-status-filter" class="filter-select select-compact documents-select">
             <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>${choose('— كل الحالات —', '— All Statuses —')}</option>
             <option value="approved" ${statusFilter === 'approved' ? 'selected' : ''}>${choose('معتمد للتنفيذ', 'Approved')}</option>
             <option value="review" ${statusFilter === 'review' ? 'selected' : ''}>${choose('قيد المراجعة', 'Under Review')}</option>
@@ -219,43 +248,14 @@ export function renderDocuments() {
         </div>
 
         <!-- Sort Order -->
-        <div class="sort-box documents-filter-group" style="flex:0 1 auto;">
+        <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('clock', 13)} ${choose('الترتيب:', 'Sort:')}</span>
-          <select data-action="doc-sort-order" class="filter-select select-compact documents-select" style="min-width:130px;">
+          <select data-action="doc-sort-order" class="filter-select select-compact documents-select">
             <option value="newest" ${sortOrder === 'newest' ? 'selected' : ''}>${choose('الأحدث رفعاً', 'Newest First')}</option>
             <option value="oldest" ${sortOrder === 'oldest' ? 'selected' : ''}>${choose('الأقدم رفعاً', 'Oldest First')}</option>
             <option value="name" ${sortOrder === 'name' ? 'selected' : ''}>${choose('الاسم (أ - ي)', 'Name (A-Z)')}</option>
             <option value="size" ${sortOrder === 'size' ? 'selected' : ''}>${choose('الحجم (الأكبر)', 'Size (Largest)')}</option>
           </select>
-        </div>
-
-      </div>
-
-      <!-- View Switcher (Grid vs Table) -->
-      <div class="view-toolbar-end documents-toolbar-end" style="display:flex;align-items:center;gap:8px;">
-        <div class="doc-view-toggle" style="display:inline-flex;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px;">
-          <button 
-            type="button" 
-            class="btn btn-sm ${viewMode === 'grid' ? 'active' : ''}" 
-            data-action="toggle-doc-view" 
-            data-view-mode="grid"
-            style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;font-weight:700;font-size:12px;border:none;cursor:pointer;transition:all 0.15s;${viewMode === 'grid' ? 'background:var(--teal);color:#fff;box-shadow:0 2px 6px rgba(13,98,105,0.3);' : 'background:transparent;color:var(--ink-soft);'}"
-            title="${choose('عرض الشبكة المعمارية', 'Visual Blueprint Grid')}"
-          >
-            ${icon('grid', 14)}
-            <span>${choose('شبكة', 'Grid')}</span>
-          </button>
-          <button 
-            type="button" 
-            class="btn btn-sm ${viewMode === 'table' ? 'active' : ''}" 
-            data-action="toggle-doc-view" 
-            data-view-mode="table"
-            style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;font-weight:700;font-size:12px;border:none;cursor:pointer;transition:all 0.15s;${viewMode === 'table' ? 'background:var(--teal);color:#fff;box-shadow:0 2px 6px rgba(13,98,105,0.3);' : 'background:transparent;color:var(--ink-soft);'}"
-            title="${choose('عرض الجدول التنفيذي', 'Engineering Data Table')}"
-          >
-            ${icon('list', 14)}
-            <span>${choose('جدول', 'Table')}</span>
-          </button>
         </div>
       </div>
     </div>

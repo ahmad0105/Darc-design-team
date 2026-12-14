@@ -2416,9 +2416,12 @@ export async function handleClick(event) {
         sessionStorage.setItem('darc_last_route', JSON.stringify(parsed));
       }
     } catch (e) {}
-    target.closest('.settings-nav')?.querySelectorAll('button').forEach(b => b.classList.toggle('active', b === target));
+    const clickedNav = target.closest('.settings-nav');
+    const savedNavScrollLeft = clickedNav ? clickedNav.scrollLeft : null;
+    clickedNav?.querySelectorAll('button').forEach(b => b.classList.toggle('active', b === target));
 
-    // Reset scroll to top of page/main content when switching settings section
+    // Reset vertical scroll of page/main content when switching settings section,
+    // while preserving the horizontal scroll position of .settings-nav.
     const resetScroll = () => {
       const main = document.getElementById('main-content');
       if (main) {
@@ -2430,6 +2433,16 @@ export async function handleClick(event) {
       }
       if (document.documentElement) document.documentElement.scrollTop = 0;
       if (document.body) document.body.scrollTop = 0;
+      if (savedNavScrollLeft !== null) {
+        const nav = document.querySelector('.settings-nav');
+        if (nav) {
+          nav.scrollLeft = savedNavScrollLeft;
+          const activeBtn = nav.querySelector('button.active');
+          if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+            try { activeBtn.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' }); } catch (_) {}
+          }
+        }
+      }
     };
 
     resetScroll();
