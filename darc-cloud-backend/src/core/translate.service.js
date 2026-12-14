@@ -24,6 +24,9 @@ const QUOTA_COOLDOWN_MS = 10 * 60 * 1000;
 const _rateBuckets = new Map();
 let _aiQuotaCooldownUntil = 0;
 
+const PRIMARY_TRANSLATE_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const SECONDARY_TRANSLATE_MODEL = '@cf/meta/llama-3.1-8b-instruct';
+
 const AEC_GLOSSARY_HINT = [
   'Domain glossary (use consistently):',
   '- فيلا / فلل -> Villa / Villas',
@@ -52,7 +55,16 @@ const AEC_GLOSSARY_HINT = [
   '- تكييف -> HVAC',
   '- صحي / سباكة -> Plumbing',
   '- تصميم داخلي -> Interior Design',
-  '- تنسيق مواقع / لاندسكيب -> Landscape Design'
+  '- تنسيق مواقع / لاندسكيب -> Landscape Design',
+  '- مراجعة / تدقيق -> Review / Audit',
+  '- تسليم / تقديم -> Submittal / Delivery',
+  '- إشراف -> Supervision',
+  '- رخصة بناء -> Building Permit',
+  'Reference examples:',
+  '- "فلل عبدالله" -> "Abdullah Villas"',
+  '- "مخططات الإنارة الكهربائية" -> "Electrical Lighting Plans"',
+  '- "تعديل واجهات المجمع التجاري" -> "Commercial Complex Facade Revisions"',
+  '- "اعتماد عينات التشطيبات" -> "Finishing Samples Approval"'
 ].join('\n');
 
 export function isDemoTranslationContext(options = {}, id = '') {
@@ -179,44 +191,44 @@ export async function translateArToEn(env, text, options = {}) {
 
   const contextInstruction = buildContextInstruction(options.targetColumn, options.table);
 
-  try {
-    const result = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-      messages: [
-        {
-          role: 'system',
-          content: [
-            'You are a senior architectural, engineering, and construction (AEC) translator for an international design consultancy.',
-            contextInstruction,
-            AEC_GLOSSARY_HINT,
-            'Strict Rules:',
-            '1. Translate ONLY Arabic text into natural, accurate, industry-standard English.',
-            '2. Preserve ALL existing English words, technical abbreviations, brand/software names, codes, and numbers verbatim (e.g., HVAC, MEP, BIM, CAD, AutoCAD, Revit, 3D, PDF, DARC-26-001) — NEVER translate, paraphrase, or alter English segments.',
-            '3. Transliterate Arabic personal, family, or place names inside project/building titles accurately (e.g., "فلل عبدالله" -> "Abdullah Villas", "برج الفهد" -> "Al Fahd Tower") — NEVER translate proper names literally or invent honorifics/titles.',
-            '4. If the input has no Arabic words to translate, return it unchanged.',
-            '5. Output ONLY the final translated string — no quotes, no prefixes, no explanations, no markdown.'
-          ].join('\n')
-        },
-        {
-          role: 'user',
-          content: source.slice(0, 2000)
-        }
-      ],
-      max_tokens: 512,
-      temperature: 0.1
-    });
+  const systemPrompt = [
+    'You are a senior architectural, engineering, and construction (AEC) translator for an international design consultancy.',
+    contextInstruction,
+    AEC_GLOSSARY_HINT,
+    'Strict Rules:',
+    '1. Translate ONLY Arabic text into natural, accurate, industry-standard English.',
+    '2. Preserve ALL existing English words, technical abbreviations, brand/software names, codes, and numbers verbatim (e.g., HVAC, MEP, BIM, CAD, AutoCAD, Revit, 3D, PDF, DARC-26-001) — NEVER translate, paraphrase, or alter English segments.',
+    '3. Transliterate Arabic personal, family, or place names inside project/building titles accurately (e.g., "فلل عبدالله" -> "Abdullah Villas", "برج الفهد" -> "Al Fahd Tower") — NEVER translate proper names literally or invent honorifics/titles.',
+    '4. If the input has no Arabic words to translate, return it unchanged.',
+    '5. Output ONLY the final translated string — no quotes, no prefixes, no explanations, no markdown.'
+  ].join('\n');
 
-    const cleaned = cleanModelTranslation(result?.response || result?.result?.response || '');
-    if (cleaned && !ARABIC_CHAR_REGEX.test(cleaned)) {
-      setCachedTranslation(cacheKey, cleaned);
-      return cleaned;
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: source.slice(0, 2000) }
+  ];
+
+  for (const model of [PRIMARY_TRANSLATE_MODEL, SECONDARY_TRANSLATE_MODEL]) {
+    if (_aiQuotaCooldownUntil > Date.now()) return null;
+    try {
+      const result = await env.AI.run(model, {
+        messages,
+        max_tokens: 512,
+        temperature: 0.1
+      });
+      const cleaned = cleanModelTranslation(result?.response || result?.result?.response || '');
+      if (cleaned && !ARABIC_CHAR_REGEX.test(cleaned)) {
+        setCachedTranslation(cacheKey, cleaned);
+        return cleaned;
+      }
+    } catch (err) {
+      if (isQuotaOrRateLimitError(err)) {
+        _aiQuotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
+        console.warn('[Translate] Workers AI quota/rate limit reached; pausing AI calls for 10m:', err?.message || err);
+        return null;
+      }
+      console.warn(`[Translate] Workers AI model ${model} failed, trying fallback:`, err?.message || err);
     }
-  } catch (err) {
-    if (isQuotaOrRateLimitError(err)) {
-      _aiQuotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
-      console.warn('[Translate] Workers AI quota/rate limit reached; pausing AI calls for 10m:', err?.message || err);
-      return null;
-    }
-    console.warn('[Translate] Primary Workers AI model failed, trying fallback:', err?.message || err);
   }
 
   if (_aiQuotaCooldownUntil > Date.now()) return null;
@@ -257,58 +269,62 @@ async function translateBatchFields(env, table, uncachedJobs, options = {}) {
     fieldHints.push(`- "${job.targetColumn}": ${buildContextInstruction(job.targetColumn, table)}`);
   }
 
-  try {
-    const result = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-      messages: [
-        {
-          role: 'system',
-          content: [
-            'You are a senior architectural, engineering, and construction (AEC) translator for an international design consultancy.',
-            AEC_GLOSSARY_HINT,
-            'Field instructions:',
-            ...fieldHints,
-            'Strict Rules:',
-            '1. Translate ONLY Arabic text in each JSON value into natural, industry-standard English.',
-            '2. Preserve ALL existing English words, technical abbreviations, brand/software names, codes, and numbers verbatim.',
-            '3. Transliterate Arabic personal, family, or place names inside project/building titles accurately (e.g., "فلل عبدالله" -> "Abdullah Villas", "برج الفهد" -> "Al Fahd Tower") — NEVER translate proper names literally or invent honorifics/titles.',
-            '4. Return ONLY a valid JSON object with the exact same keys as the input — no markdown fences, no commentary.'
-          ].join('\n')
-        },
-        {
-          role: 'user',
-          content: JSON.stringify(inputPayload)
+  for (const model of [PRIMARY_TRANSLATE_MODEL, SECONDARY_TRANSLATE_MODEL]) {
+    if (_aiQuotaCooldownUntil > Date.now()) return {};
+    try {
+      const result = await env.AI.run(model, {
+        messages: [
+          {
+            role: 'system',
+            content: [
+              'You are a senior architectural, engineering, and construction (AEC) translator for an international design consultancy.',
+              AEC_GLOSSARY_HINT,
+              'Field instructions:',
+              ...fieldHints,
+              'Strict Rules:',
+              '1. Translate ONLY Arabic text in each JSON value into natural, industry-standard English.',
+              '2. Preserve ALL existing English words, technical abbreviations, brand/software names, codes, and numbers verbatim.',
+              '3. Transliterate Arabic personal, family, or place names inside project/building titles accurately (e.g., "فلل عبدالله" -> "Abdullah Villas", "برج الفهد" -> "Al Fahd Tower") — NEVER translate proper names literally or invent honorifics/titles.',
+              '4. Return ONLY a valid JSON object with the exact same keys as the input — no markdown fences, no commentary.'
+            ].join('\n')
+          },
+          {
+            role: 'user',
+            content: JSON.stringify(inputPayload)
+          }
+        ],
+        max_tokens: 768,
+        temperature: 0.1
+      });
+
+      let raw = String(result?.response || result?.result?.response || '').trim();
+      raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) continue;
+
+      const parsed = JSON.parse(jsonMatch[0]);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+
+      const out = {};
+      for (const job of uncachedJobs) {
+        const candidate = cleanModelTranslation(parsed[job.targetColumn] || '');
+        if (candidate && !ARABIC_CHAR_REGEX.test(candidate)) {
+          const cacheKey = `${table}:${job.targetColumn}:${job.src.slice(0, 2000)}`;
+          setCachedTranslation(cacheKey, candidate);
+          out[job.targetColumn] = candidate;
         }
-      ],
-      max_tokens: 768,
-      temperature: 0.1
-    });
-
-    let raw = String(result?.response || result?.result?.response || '').trim();
-    raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-    const jsonMatch = raw.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return null;
-
-    const parsed = JSON.parse(jsonMatch[0]);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-
-    const out = {};
-    for (const job of uncachedJobs) {
-      const candidate = cleanModelTranslation(parsed[job.targetColumn] || '');
-      if (candidate && !ARABIC_CHAR_REGEX.test(candidate)) {
-        const cacheKey = `${table}:${job.targetColumn}:${job.src.slice(0, 2000)}`;
-        setCachedTranslation(cacheKey, candidate);
-        out[job.targetColumn] = candidate;
       }
+      if (Object.keys(out).length > 0) return out;
+    } catch (err) {
+      if (isQuotaOrRateLimitError(err)) {
+        _aiQuotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
+        console.warn('[Translate] Workers AI quota/rate limit reached during batch; pausing AI calls for 10m:', err?.message || err);
+        return {};
+      }
+      console.warn(`[Translate] Batch model ${model} failed, trying fallback:`, err?.message || err);
     }
-    return Object.keys(out).length > 0 ? out : null;
-  } catch (err) {
-    if (isQuotaOrRateLimitError(err)) {
-      _aiQuotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
-      console.warn('[Translate] Workers AI quota/rate limit reached during batch; pausing AI calls for 10m:', err?.message || err);
-      return {};
-    }
-    return null;
   }
+  return null;
 }
 
 function invalidateCacheForTable(table) {

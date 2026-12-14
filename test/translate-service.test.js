@@ -24,7 +24,7 @@ test('translateArToEn uses primary Llama model and strips quotes/HTML tags', asy
   const env = {
     AI: {
       run: async (model) => {
-        assert.equal(model, '@cf/meta/llama-3.1-8b-instruct');
+        assert.equal(model, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
         return { response: '"<script>alert(1)</script>Electrical Lighting Plans"' };
       }
     }
@@ -40,7 +40,7 @@ test('translateArToEn falls back to m2m100 on non-quota transient error', async 
     AI: {
       run: async (model) => {
         calls += 1;
-        if (calls === 1) throw new Error('Primary unavailable');
+        if (calls <= 2) throw new Error('Llama model unavailable');
         assert.equal(model, '@cf/meta/m2m100-1.2b');
         return { translated_text: 'Wall Finishing Plans' };
       }
@@ -73,7 +73,7 @@ test('autoTranslateTaskFields batches multiple fields into a single Workers AI c
     AI: {
       run: async (model, payload) => {
         aiCallCount += 1;
-        assert.equal(model, '@cf/meta/llama-3.1-8b-instruct');
+        assert.equal(model, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
         const parsedInput = JSON.parse(payload.messages[1].content);
         assert.equal(parsedInput.title_en, 'مخطط معماري محدث');
         assert.equal(parsedInput.description_en, 'وصف محدث للمهمة');
