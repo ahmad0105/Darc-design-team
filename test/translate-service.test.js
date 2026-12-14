@@ -167,8 +167,8 @@ test('translateArToEn injects field-specific context and strips LLM preamble pre
   const translated = await translateArToEn(env, 'مسقط أفقي HVAC', { targetColumn: 'title_en', table: 'tasks' });
   assert.equal(translated, 'HVAC Floor Plan');
   assert.ok(capturedSystemPrompt.includes('Field type: Short Title/Name'));
-  assert.ok(capturedSystemPrompt.includes('مسقط أفقي -> Floor Plan'));
-  assert.ok(capturedSystemPrompt.includes('فيلا / فلل -> Villa / Villas'));
+  assert.ok(capturedSystemPrompt.includes('مسقط أفقي=Floor Plan'));
+  assert.ok(capturedSystemPrompt.includes('فيلا/فلل=Villa/Villas'));
   assert.ok(capturedSystemPrompt.includes('Abdullah Villas'));
 });
 
@@ -238,4 +238,38 @@ test('Demo Mode strictly consumes 0 Workers AI Neurons and uses local AEC glossa
   const demoProj = createDemoProject({ nameAr: 'فيلا تصميم داخلي', clientAr: 'شركة النخبة' });
   assert.ok(demoProj.nameEn.includes('Interior Design'), 'Demo project nameEn should be locally translated');
   assert.equal(demoProj.clientAr, 'شركة النخبة', 'Client name remains untouched');
+});
+
+test('Local exact glossary, normalized cache, and smart model tiering reduce Workers AI Neurons', async () => {
+  resetTranslationGuardsForTest();
+  const seenCalls = [];
+  const env = {
+    AI: {
+      run: async (model, payload) => {
+        seenCalls.push({ model, maxTokens: payload.max_tokens });
+        return { response: 'Translated Result' };
+      }
+    }
+  };
+
+  // 1. Exact glossary terms must resolve with 0 AI calls (even with diacritics/alef variants)
+  assert.equal(await translateArToEn(env, 'مخططات'), 'Plans');
+  assert.equal(await translateArToEn(env, 'مَدِير مَشْرُوع'), 'Project Manager');
+  assert.equal(await translateArToEn(env, 'رخصة بناء'), 'Building Permit');
+  assert.equal(seenCalls.length, 0, 'Exact glossary matches must consume 0 AI calls');
+
+  // 2. Short title uses 70B with compact dynamic max_tokens, and normalized cache deduplicates spacing/hamza
+  const first = await translateArToEn(env, 'تعديل واجهات برج الأعمال', { table: 'tasks', targetColumn: 'title_en' });
+  const second = await translateArToEn(env, 'تعديل   واجهات  برج  الاعمال', { table: 'tasks', targetColumn: 'title_en' });
+  assert.equal(first, 'Translated Result');
+  assert.equal(second, 'Translated Result');
+  assert.equal(seenCalls.length, 1, 'Normalized Arabic cache key must prevent duplicate AI call');
+  assert.equal(seenCalls[0].model, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+  assert.ok(seenCalls[0].maxTokens < 150, `Expected compact dynamic max_tokens for short title, got ${seenCalls[0].maxTokens}`);
+
+  // 3. Long prose description (> 140 chars) routes to cheaper 8B model first
+  const longDesc = 'مراجعة شاملة لجميع المخططات المعمارية والإنشائية والكهربائية والميكانيكية الخاصة بالمشروع والتأكد من مطابقتها لاشتراطات الكود الهندسي قبل الرفع للاعتماد النهائي من الاستشاري.';
+  await translateArToEn(env, longDesc, { table: 'tasks', targetColumn: 'description_en' });
+  assert.equal(seenCalls.length, 2);
+  assert.equal(seenCalls[1].model, '@cf/meta/llama-3.1-8b-instruct');
 });

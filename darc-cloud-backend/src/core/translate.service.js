@@ -26,46 +26,114 @@ let _aiQuotaCooldownUntil = 0;
 
 const PRIMARY_TRANSLATE_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 const SECONDARY_TRANSLATE_MODEL = '@cf/meta/llama-3.1-8b-instruct';
+const LONG_PROSE_THRESHOLD_CHARS = 140;
+
+const LOCAL_AEC_EXACT_GLOSSARY = new Map([
+  // Building typologies
+  ['فيلا', 'Villa'],
+  ['فلل', 'Villas'],
+  ['قصر', 'Palace'],
+  ['قصور', 'Palaces'],
+  ['برج', 'Tower'],
+  ['ابراج', 'Towers'],
+  ['عمارة', 'Building'],
+  ['مبني', 'Building'],
+  ['مجمع', 'Complex'],
+  ['مجمع سكني', 'Residential Complex'],
+  ['مجمع تجاري', 'Commercial Complex'],
+  ['شقة', 'Apartment'],
+  ['شقق', 'Apartments'],
+  ['استراحة', 'Chalet'],
+  ['فندق', 'Hotel'],
+  ['منتجع', 'Resort'],
+  ['مكتب', 'Office'],
+  ['مكاتب', 'Offices'],
+  ['مسجد', 'Mosque'],
+  // Deliverables & Disciplines
+  ['معماري', 'Architectural'],
+  ['انشائي', 'Structural'],
+  ['كهربائي', 'Electrical'],
+  ['كهرباء', 'Electrical'],
+  ['ميكانيكي', 'Mechanical'],
+  ['تكييف', 'HVAC'],
+  ['صحي', 'Plumbing'],
+  ['سباكة', 'Plumbing'],
+  ['تصميم داخلي', 'Interior Design'],
+  ['تنسيق مواقع', 'Landscape Design'],
+  ['لاندسكيب', 'Landscape Design'],
+  ['مخطط', 'Plan'],
+  ['مخططات', 'Plans'],
+  ['رسم', 'Drawing'],
+  ['رسومات', 'Drawings'],
+  ['مسقط افقي', 'Floor Plan'],
+  ['واجهة', 'Elevation'],
+  ['واجهات', 'Elevations'],
+  ['قطاع', 'Section'],
+  ['مقاطع', 'Sections'],
+  ['منظور', '3D Perspective'],
+  ['مناظير', '3D Perspectives'],
+  ['مقايسة', 'BOQ'],
+  ['كميات', 'BOQ'],
+  ['تشطيب', 'Finishing'],
+  ['تشطيبات', 'Finishing'],
+  ['تعديل', 'Revision'],
+  ['تعديلات', 'Revisions'],
+  ['اعتماد', 'Approval'],
+  ['مراجعة', 'Review'],
+  ['تدقيق', 'Audit'],
+  ['تسليم', 'Submittal'],
+  ['اشراف', 'Supervision'],
+  ['رخصة بناء', 'Building Permit'],
+  ['تقرير', 'Report'],
+  // Common Roles
+  ['مدير مشروع', 'Project Manager'],
+  ['مهندس معماري', 'Architect'],
+  ['مهندس انشائي', 'Structural Engineer'],
+  ['مهندس كهرباء', 'Electrical Engineer'],
+  ['مهندس ميكانيك', 'Mechanical Engineer'],
+  ['مصمم داخلي', 'Interior Designer'],
+  ['رسام معماري', 'Architectural Draftsman'],
+  ['مراقب جودة', 'QA/QC Engineer'],
+  ['مشرف موقع', 'Site Supervisor']
+]);
 
 const AEC_GLOSSARY_HINT = [
-  'Domain glossary (use consistently):',
-  '- فيلا / فلل -> Villa / Villas',
-  '- قصر / قصور -> Palace / Palaces',
-  '- برج / أبراج -> Tower / Towers',
-  '- عمارة / مبنى -> Building',
-  '- مجمع -> Complex / Compound',
-  '- شقة / شقق -> Apartment / Apartments',
-  '- استراحة -> Chalet / Rest House',
-  '- فندق / منتجع -> Hotel / Resort',
-  '- مكتب / مكاتب -> Office / Offices',
-  '- مسجد -> Mosque',
-  '- مشروع -> Project',
-  '- مخطط / مخططات -> Plan / Plans',
-  '- مسقط أفقي -> Floor Plan',
-  '- واجهة / واجهات -> Elevation / Facade',
-  '- قطاع / مقاطع -> Section / Sections',
-  '- منظور / مناظير -> 3D Perspective / Perspectives',
-  '- تعديل / تعديلات -> Revision / Revisions',
-  '- اعتماد -> Approval',
-  '- مقايسة / كميات -> BOQ',
-  '- تشطيب / تشطيبات -> Finishing',
-  '- معماري -> Architectural',
-  '- إنشائي -> Structural',
-  '- كهرباء / إنارة -> Electrical / Lighting',
-  '- تكييف -> HVAC',
-  '- صحي / سباكة -> Plumbing',
-  '- تصميم داخلي -> Interior Design',
-  '- تنسيق مواقع / لاندسكيب -> Landscape Design',
-  '- مراجعة / تدقيق -> Review / Audit',
-  '- تسليم / تقديم -> Submittal / Delivery',
-  '- إشراف -> Supervision',
-  '- رخصة بناء -> Building Permit',
-  'Reference examples:',
-  '- "فلل عبدالله" -> "Abdullah Villas"',
-  '- "مخططات الإنارة الكهربائية" -> "Electrical Lighting Plans"',
-  '- "تعديل واجهات المجمع التجاري" -> "Commercial Complex Facade Revisions"',
-  '- "اعتماد عينات التشطيبات" -> "Finishing Samples Approval"'
+  'AEC Glossary: فيلا/فلل=Villa/Villas, قصر=Palace, برج=Tower, مجمع=Complex, استراحة=Chalet, مخطط/مخططات=Plan/Plans, مسقط أفقي=Floor Plan, واجهة=Elevation/Facade, قطاع=Section, منظور=3D Perspective, تعديل=Revision, اعتماد=Approval, مقايسة/كميات=BOQ, تشطيب=Finishing, معماري=Architectural, إنشائي=Structural, كهرباء/إنارة=Electrical/Lighting, تكييف=HVAC, صحي/سباكة=Plumbing, تصميم داخلي=Interior Design, تنسيق مواقع=Landscape Design, رخصة بناء=Building Permit.',
+  'Examples: "فلل عبدالله"->"Abdullah Villas"; "مخططات الإنارة الكهربائية"->"Electrical Lighting Plans"; "تعديل واجهات المجمع التجاري"->"Commercial Complex Facade Revisions".'
 ].join('\n');
+
+function normalizeArabicForCache(text) {
+  return String(text || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // strip diacritics & tatweel
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildTranslationCacheKey(table = 'any', targetColumn = 'any', source = '') {
+  return `${table}:${targetColumn}:${normalizeArabicForCache(source).slice(0, 2000)}`;
+}
+
+function lookupLocalGlossary(source) {
+  const normalized = normalizeArabicForCache(source);
+  if (!normalized || normalized.length > 60) return null;
+  return LOCAL_AEC_EXACT_GLOSSARY.get(normalized) || null;
+}
+
+function selectModelsForField(targetColumn = '', sourceLength = 0) {
+  const isLongProse = (targetColumn === 'description_en' || targetColumn === 'note_en') && sourceLength > LONG_PROSE_THRESHOLD_CHARS;
+  return isLongProse
+    ? [SECONDARY_TRANSLATE_MODEL, PRIMARY_TRANSLATE_MODEL]
+    : [PRIMARY_TRANSLATE_MODEL, SECONDARY_TRANSLATE_MODEL];
+}
+
+function computeMaxTokens(sourceLength, isBatch = false) {
+  if (isBatch) {
+    return Math.min(768, Math.max(96, Math.ceil(sourceLength * 1.6) + 64));
+  }
+  return Math.min(512, Math.max(48, Math.ceil(sourceLength * 1.6) + 24));
+}
 
 export function isDemoTranslationContext(options = {}, id = '') {
   if (options?.isDemo === true) return true;
@@ -181,9 +249,12 @@ export async function translateArToEn(env, text, options = {}) {
   if (isDemoTranslationContext(options, options?.entityId)) return null;
   const source = String(text || '').trim();
   if (!source || !ARABIC_CHAR_REGEX.test(source)) return null;
+  const exactMatch = lookupLocalGlossary(source);
+  if (exactMatch) return exactMatch;
+
   if (!env?.AI || typeof env.AI.run !== 'function') return null;
 
-  const cacheKey = `${options.table || 'any'}:${options.targetColumn || 'any'}:${source.slice(0, 2000)}`;
+  const cacheKey = buildTranslationCacheKey(options.table || 'any', options.targetColumn || 'any', source);
   const cached = getCachedTranslation(cacheKey);
   if (cached) return cached;
 
@@ -192,28 +263,27 @@ export async function translateArToEn(env, text, options = {}) {
   const contextInstruction = buildContextInstruction(options.targetColumn, options.table);
 
   const systemPrompt = [
-    'You are a senior architectural, engineering, and construction (AEC) translator for an international design consultancy.',
+    'Senior AEC translator (Arabic->English).',
     contextInstruction,
     AEC_GLOSSARY_HINT,
-    'Strict Rules:',
-    '1. Translate ONLY Arabic text into natural, accurate, industry-standard English.',
-    '2. Preserve ALL existing English words, technical abbreviations, brand/software names, codes, and numbers verbatim (e.g., HVAC, MEP, BIM, CAD, AutoCAD, Revit, 3D, PDF, DARC-26-001) — NEVER translate, paraphrase, or alter English segments.',
-    '3. Transliterate Arabic personal, family, or place names inside project/building titles accurately (e.g., "فلل عبدالله" -> "Abdullah Villas", "برج الفهد" -> "Al Fahd Tower") — NEVER translate proper names literally or invent honorifics/titles.',
-    '4. If the input has no Arabic words to translate, return it unchanged.',
-    '5. Output ONLY the final translated string — no quotes, no prefixes, no explanations, no markdown.'
+    'Rules: Translate ONLY Arabic into natural AEC English. Keep existing English/codes/numbers verbatim. Transliterate personal/family/place names accurately (never translate literally). If no Arabic, return unchanged. Output ONLY the final string.'
   ].join('\n');
 
+  const trimmedSource = source.slice(0, 2000);
   const messages = [
     { role: 'system', content: systemPrompt },
-    { role: 'user', content: source.slice(0, 2000) }
+    { role: 'user', content: trimmedSource }
   ];
 
-  for (const model of [PRIMARY_TRANSLATE_MODEL, SECONDARY_TRANSLATE_MODEL]) {
+  const models = selectModelsForField(options.targetColumn, trimmedSource.length);
+  const maxTokens = computeMaxTokens(trimmedSource.length, false);
+
+  for (const model of models) {
     if (_aiQuotaCooldownUntil > Date.now()) return null;
     try {
       const result = await env.AI.run(model, {
         messages,
-        max_tokens: 512,
+        max_tokens: maxTokens,
         temperature: 0.1
       });
       const cleaned = cleanModelTranslation(result?.response || result?.result?.response || '');
@@ -264,12 +334,24 @@ async function translateBatchFields(env, table, uncachedJobs, options = {}) {
 
   const inputPayload = {};
   const fieldHints = [];
+  let totalSourceLen = 0;
+  let allLongProse = true;
   for (const job of uncachedJobs) {
-    inputPayload[job.targetColumn] = job.src.slice(0, 1500);
+    const slice = job.src.slice(0, 1500);
+    inputPayload[job.targetColumn] = slice;
+    totalSourceLen += slice.length;
+    if (!(job.targetColumn === 'description_en' || job.targetColumn === 'note_en') || slice.length <= LONG_PROSE_THRESHOLD_CHARS) {
+      allLongProse = false;
+    }
     fieldHints.push(`- "${job.targetColumn}": ${buildContextInstruction(job.targetColumn, table)}`);
   }
 
-  for (const model of [PRIMARY_TRANSLATE_MODEL, SECONDARY_TRANSLATE_MODEL]) {
+  const batchModels = allLongProse
+    ? [SECONDARY_TRANSLATE_MODEL, PRIMARY_TRANSLATE_MODEL]
+    : [PRIMARY_TRANSLATE_MODEL, SECONDARY_TRANSLATE_MODEL];
+  const batchMaxTokens = computeMaxTokens(totalSourceLen, true);
+
+  for (const model of batchModels) {
     if (_aiQuotaCooldownUntil > Date.now()) return {};
     try {
       const result = await env.AI.run(model, {
@@ -277,15 +359,11 @@ async function translateBatchFields(env, table, uncachedJobs, options = {}) {
           {
             role: 'system',
             content: [
-              'You are a senior architectural, engineering, and construction (AEC) translator for an international design consultancy.',
+              'Senior AEC translator (Arabic->English).',
               AEC_GLOSSARY_HINT,
-              'Field instructions:',
+              'Fields:',
               ...fieldHints,
-              'Strict Rules:',
-              '1. Translate ONLY Arabic text in each JSON value into natural, industry-standard English.',
-              '2. Preserve ALL existing English words, technical abbreviations, brand/software names, codes, and numbers verbatim.',
-              '3. Transliterate Arabic personal, family, or place names inside project/building titles accurately (e.g., "فلل عبدالله" -> "Abdullah Villas", "برج الفهد" -> "Al Fahd Tower") — NEVER translate proper names literally or invent honorifics/titles.',
-              '4. Return ONLY a valid JSON object with the exact same keys as the input — no markdown fences, no commentary.'
+              'Rules: Translate ONLY Arabic values into natural AEC English. Keep existing English/codes/numbers verbatim. Transliterate personal/family/place names accurately. Return ONLY valid JSON with identical keys.'
             ].join('\n')
           },
           {
@@ -293,7 +371,7 @@ async function translateBatchFields(env, table, uncachedJobs, options = {}) {
             content: JSON.stringify(inputPayload)
           }
         ],
-        max_tokens: 768,
+        max_tokens: batchMaxTokens,
         temperature: 0.1
       });
 
@@ -309,7 +387,7 @@ async function translateBatchFields(env, table, uncachedJobs, options = {}) {
       for (const job of uncachedJobs) {
         const candidate = cleanModelTranslation(parsed[job.targetColumn] || '');
         if (candidate && !ARABIC_CHAR_REGEX.test(candidate)) {
-          const cacheKey = `${table}:${job.targetColumn}:${job.src.slice(0, 2000)}`;
+          const cacheKey = buildTranslationCacheKey(table, job.targetColumn, job.src);
           setCachedTranslation(cacheKey, candidate);
           out[job.targetColumn] = candidate;
         }
@@ -340,7 +418,7 @@ function invalidateCacheForTable(table) {
  */
 export async function autoTranslateEntity(env, supabase, { table, id, pairs = [], isDemo = false, userId = '' } = {}) {
   if (isDemoTranslationContext({ isDemo, userId }, id)) return;
-  if (!table || !ALLOWED_TRANSLATE_TABLES.has(table) || !id || !env?.AI || !supabase) return;
+  if (!table || !ALLOWED_TRANSLATE_TABLES.has(table) || !id || !supabase) return;
 
   const jobs = (pairs || []).map((pair) => {
     const src = String(pair?.sourceText || '').trim();
@@ -360,11 +438,16 @@ export async function autoTranslateEntity(env, supabase, { table, id, pairs = []
   const uncachedJobs = [];
 
   for (const job of jobs) {
-    const cacheKey = `${table}:${job.targetColumn}:${job.src.slice(0, 2000)}`;
+    const exactMatch = lookupLocalGlossary(job.src);
+    if (exactMatch) {
+      resolvedByColumn[job.targetColumn] = exactMatch;
+      continue;
+    }
+    const cacheKey = buildTranslationCacheKey(table, job.targetColumn, job.src);
     const cached = getCachedTranslation(cacheKey);
     if (cached) {
       resolvedByColumn[job.targetColumn] = cached;
-    } else {
+    } else if (env?.AI && typeof env.AI.run === 'function') {
       uncachedJobs.push(job);
     }
   }
