@@ -2,6 +2,8 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 
 export const SESSION_COOKIE_NAME = 'darc_session';
 export const CLIENT_INDICATOR_COOKIE = 'darc_logged_in';
+export const WEBAUTHN_CHALLENGE_COOKIE_NAME = 'darc_webauthn_ch';
+export const WEBAUTHN_MFA_COOKIE_NAME = 'darc_mfa_ch';
 export const DEFAULT_SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days in seconds
 
 /**
@@ -118,6 +120,18 @@ export function clearSessionCookie(c) {
   deleteCookie(c, CLIENT_INDICATOR_COOKIE, {
     path: '/',
     httpOnly: false,
+    secure: secure,
+    sameSite: 'Strict'
+  });
+  deleteCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME, {
+    path: '/',
+    httpOnly: true,
+    secure: secure,
+    sameSite: 'Strict'
+  });
+  deleteCookie(c, WEBAUTHN_MFA_COOKIE_NAME, {
+    path: '/',
+    httpOnly: true,
     secure: secure,
     sameSite: 'Strict'
   });

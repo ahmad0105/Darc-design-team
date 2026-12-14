@@ -1,0 +1,11 @@
+version: 2
+
+paths-ignore:
+  - "dist/**"
+  - "node_modules/**"
+  - "**/package-lock.json"
+
+secret:
+  ignored_matches:
+    - name: "Historical MFA cookie identifier name (not a credential)"
+      match: "darc_2fa_preauth"

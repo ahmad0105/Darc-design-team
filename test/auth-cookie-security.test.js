@@ -326,7 +326,10 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     const passkeysCode = fs.readFileSync(path.resolve('darc-cloud-backend/src/features/auth/passkeys.routes.js'), 'utf8');
     assert.ok(!passkeysCode.includes('darc-webauthn-fallback'), 'Passkey challenge HMAC must be fail-closed with zero hardcoded fallback secret');
     assert.ok(!/\.insert\(\[[\s\S]*?\]\)\.catch\(/.test(passkeysCode), 'Supabase Postgrest builders must be wrapped in Promise.resolve before .catch()');
-    assert.ok(passkeysCode.includes('PASSKEY_2FA_PREAUTH_COOKIE'), 'Passkey 2FA must enforce cryptographic password-preauth cookie binding');
+    assert.ok(passkeysCode.includes('WEBAUTHN_MFA_COOKIE_NAME'), 'Passkey 2FA must enforce cryptographic password-preauth cookie binding via centralized cookie registry');
+    assert.ok(!passkeysCode.includes('PASSKEY_2FA_PREAUTH_COOKIE'), 'Passkey module must not define local secret-like cookie identifiers');
+    const ggConfig = fs.readFileSync(path.resolve('.gitguardian.yaml'), 'utf8');
+    assert.ok(ggConfig.includes('version: 2'), 'Enterprise GitGuardian v2 config must exist at repository root');
 
     const apiCode = fs.readFileSync(path.resolve('public/src/core/api.js'), 'utf8');
     assert.ok(apiCode.includes("path === '/api/auth/passkey/login/verify'"), 'api.js must clear pending offline logout after Passkey login');

@@ -9,12 +9,10 @@ import {
 } from '@simplewebauthn/server';
 import { getDB } from '../../core/db.js';
 import { getBootstrapCache } from '../../core/cache.js';
-import { setSessionCookie, isSecureRequest } from '../../core/cookie.js';
+import { setSessionCookie, isSecureRequest, WEBAUTHN_CHALLENGE_COOKIE_NAME, WEBAUTHN_MFA_COOKIE_NAME } from '../../core/cookie.js';
 import { computeClientFingerprint, computeDeviceFingerprint, isAllowedOrigin, runInBackground } from '../../core/security.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
 
-const WEBAUTHN_CHALLENGE_COOKIE = 'darc_webauthn_ch';
-export const PASSKEY_2FA_PREAUTH_COOKIE = 'darc_2fa_preauth';
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const MAX_PASSKEYS_PER_ADMIN = 10;
 
@@ -100,7 +98,7 @@ export async function setPasskey2faPreauthCookie(c, userId) {
     secret
   );
   if (!signed) return false;
-  setCookie(c, PASSKEY_2FA_PREAUTH_COOKIE, signed, {
+  setCookie(c, WEBAUTHN_MFA_COOKIE_NAME, signed, {
     path: '/',
     httpOnly: true,
     secure: isSecureRequest(c),
@@ -111,9 +109,9 @@ export async function setPasskey2faPreauthCookie(c, userId) {
 }
 
 async function verifyAndConsumePasskey2faPreauthCookie(c) {
-  const raw = getCookie(c, PASSKEY_2FA_PREAUTH_COOKIE);
+  const raw = getCookie(c, WEBAUTHN_MFA_COOKIE_NAME);
   if (!raw) return null;
-  deleteCookie(c, PASSKEY_2FA_PREAUTH_COOKIE, {
+  deleteCookie(c, WEBAUTHN_MFA_COOKIE_NAME, {
     path: '/',
     httpOnly: true,
     secure: isSecureRequest(c),
@@ -446,7 +444,7 @@ passkeyLoginApp.post('/login/options', async (c) => {
   // Zero-Enumeration: Only attach allowCredentials when the caller holds a verified password-preauth cookie.
   // Unauthenticated passwordless requests use resident/discoverable WebAuthn credentials without leaking account existence.
   let allowCredentials = [];
-  const rawPreauth = getCookie(c, PASSKEY_2FA_PREAUTH_COOKIE);
+  const rawPreauth = getCookie(c, WEBAUTHN_MFA_COOKIE_NAME);
   if (rawPreauth) {
     const preauth = await verifyChallengeCookieValue(rawPreauth, c.env.JWT_SECRET, 'userId');
     if (preauth?.userId) {
@@ -481,7 +479,7 @@ passkeyLoginApp.post('/login/options', async (c) => {
     return c.json({ error: 'تعذر تهيئة تحدي التحقق' }, 500);
   }
 
-  setCookie(c, WEBAUTHN_CHALLENGE_COOKIE, signedChallenge, {
+  setCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME, signedChallenge, {
     path: '/',
     httpOnly: true,
     secure: isSecureRequest(c),
@@ -497,8 +495,8 @@ passkeyLoginApp.post('/login/verify', async (c) => {
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
   if (!c.env?.JWT_SECRET) return c.json({ error: 'إعدادات المصادقة غير مكتملة' }, 500);
 
-  const rawChallengeCookie = getCookie(c, WEBAUTHN_CHALLENGE_COOKIE);
-  deleteCookie(c, WEBAUTHN_CHALLENGE_COOKIE, {
+  const rawChallengeCookie = getCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME);
+  deleteCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME, {
     path: '/',
     httpOnly: true,
     secure: isSecureRequest(c),
