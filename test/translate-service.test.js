@@ -168,6 +168,8 @@ test('translateArToEn injects field-specific context and strips LLM preamble pre
   assert.equal(translated, 'HVAC Floor Plan');
   assert.ok(capturedSystemPrompt.includes('Field type: Short Title/Name'));
   assert.ok(capturedSystemPrompt.includes('مسقط أفقي -> Floor Plan'));
+  assert.ok(capturedSystemPrompt.includes('فيلا / فلل -> Villa / Villas'));
+  assert.ok(capturedSystemPrompt.includes('Abdullah Villas'));
 });
 
 test('Quota Circuit Breaker & Per-User Rate Limit protect daily Workers AI Neurons', async () => {

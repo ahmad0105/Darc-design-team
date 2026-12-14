@@ -26,6 +26,17 @@ let _aiQuotaCooldownUntil = 0;
 
 const AEC_GLOSSARY_HINT = [
   'Domain glossary (use consistently):',
+  '- فيلا / فلل -> Villa / Villas',
+  '- قصر / قصور -> Palace / Palaces',
+  '- برج / أبراج -> Tower / Towers',
+  '- عمارة / مبنى -> Building',
+  '- مجمع -> Complex / Compound',
+  '- شقة / شقق -> Apartment / Apartments',
+  '- استراحة -> Chalet / Rest House',
+  '- فندق / منتجع -> Hotel / Resort',
+  '- مكتب / مكاتب -> Office / Offices',
+  '- مسجد -> Mosque',
+  '- مشروع -> Project',
   '- مخطط / مخططات -> Plan / Plans',
   '- مسقط أفقي -> Floor Plan',
   '- واجهة / واجهات -> Elevation / Facade',
@@ -180,8 +191,9 @@ export async function translateArToEn(env, text, options = {}) {
             'Strict Rules:',
             '1. Translate ONLY Arabic text into natural, accurate, industry-standard English.',
             '2. Preserve ALL existing English words, technical abbreviations, brand/software names, codes, and numbers verbatim (e.g., HVAC, MEP, BIM, CAD, AutoCAD, Revit, 3D, PDF, DARC-26-001) — NEVER translate, paraphrase, or alter English segments.',
-            '3. If the input has no Arabic words to translate, return it unchanged.',
-            '4. Output ONLY the final translated string — no quotes, no prefixes, no explanations, no markdown.'
+            '3. Transliterate Arabic personal, family, or place names inside project/building titles accurately (e.g., "فلل عبدالله" -> "Abdullah Villas", "برج الفهد" -> "Al Fahd Tower") — NEVER translate proper names literally or invent honorifics/titles.',
+            '4. If the input has no Arabic words to translate, return it unchanged.',
+            '5. Output ONLY the final translated string — no quotes, no prefixes, no explanations, no markdown.'
           ].join('\n')
         },
         {
@@ -258,7 +270,8 @@ async function translateBatchFields(env, table, uncachedJobs, options = {}) {
             'Strict Rules:',
             '1. Translate ONLY Arabic text in each JSON value into natural, industry-standard English.',
             '2. Preserve ALL existing English words, technical abbreviations, brand/software names, codes, and numbers verbatim.',
-            '3. Return ONLY a valid JSON object with the exact same keys as the input — no markdown fences, no commentary.'
+            '3. Transliterate Arabic personal, family, or place names inside project/building titles accurately (e.g., "فلل عبدالله" -> "Abdullah Villas", "برج الفهد" -> "Al Fahd Tower") — NEVER translate proper names literally or invent honorifics/titles.',
+            '4. Return ONLY a valid JSON object with the exact same keys as the input — no markdown fences, no commentary.'
           ].join('\n')
         },
         {

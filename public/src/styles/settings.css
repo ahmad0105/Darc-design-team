@@ -1324,17 +1324,18 @@ body.is-ltr .toast-stack {
 
 @media (max-width: 640px) {
   .modal-backdrop {
-    padding: 0;
-    align-items: flex-end;
+    padding: 12px;
+    align-items: center;
+    justify-content: center;
   }
   .modal {
-    width: 100% !important;
+    width: calc(100% - 8px) !important;
     max-width: 100% !important;
-    max-height: 94dvh !important;
-    border-radius: 22px 22px 0 0 !important;
-    padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 16px)) !important;
+    max-height: calc(100dvh - 24px) !important;
+    border-radius: 20px !important;
+    padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px)) !important;
     margin: 0 !important;
-    animation: modalSlideUpMobile 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+    animation: modalSlideUpMobile 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
   }
   .modal.is-closing {
     animation: modalSlideDownMobile 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
