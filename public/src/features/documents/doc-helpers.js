@@ -111,7 +111,6 @@ export function renderDocThumbnail(doc, fmt = null, variant = 'card') {
   }
 
   const useCreds = thumbUrl.includes('/api/') || fallbackStreamUrl.includes('/api/');
-  const onErrorHandler = "var f=this.getAttribute('data-fallback-src');if(f&&this.src!==f){this.setAttribute('data-fallback-src','');this.src=f;return;}this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';var p=this.parentElement&&this.parentElement.querySelector('.doc-video-play-chip');if(p)p.style.display='none';";
 
   if (variant === 'card') {
     const blueprintFallbackHtml = `
@@ -145,7 +144,7 @@ export function renderDocThumbnail(doc, fmt = null, variant = 'card') {
         loading="eager"
         decoding="sync"
         style="display:block;width:100%;height:100%;object-fit:cover;position:relative;z-index:1;"
-        onerror="${onErrorHandler}"
+        data-img-fallback="doc"
       />
       ${blueprintFallbackHtml}
       ${videoPlayChip}
@@ -169,7 +168,7 @@ export function renderDocThumbnail(doc, fmt = null, variant = 'card') {
         loading="eager"
         decoding="sync"
         style="display:block;width:100%;height:100%;object-fit:cover;"
-        onerror="${onErrorHandler}"
+        data-img-fallback="doc"
       />
       ${miniFallback}
     </span>

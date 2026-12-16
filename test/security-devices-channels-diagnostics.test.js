@@ -29,6 +29,7 @@ function createMockSupabase(initialUsers = {}, companySettings = {}) {
   const users = new Map(Object.entries(initialUsers));
   const loginDevices = [];
   const auditLogs = [];
+  const revokedSessions = [];
 
   const from = (table) => {
     if (table === 'users') {
@@ -147,13 +148,36 @@ function createMockSupabase(initialUsers = {}, companySettings = {}) {
       };
     }
 
+    if (table === 'revoked_sessions') {
+      return {
+        select: () => ({
+          eq: async (col, val) => ({
+            data: revokedSessions.filter((r) => r[col] === val),
+            error: null
+          })
+        }),
+        upsert: async (rows) => {
+          for (const r of rows) {
+            const idx = revokedSessions.findIndex((x) => x.jti === r.jti);
+            if (idx >= 0) revokedSessions[idx] = r;
+            else revokedSessions.push(r);
+          }
+          return { data: null, error: null };
+        },
+        insert: async (rows) => {
+          revokedSessions.push(...rows);
+          return { data: null, error: null };
+        }
+      };
+    }
+
     return {
       select: () => ({ limit: async () => ({ data: [], error: null }), maybeSingle: async () => ({ data: null, error: null }) }),
       insert: async () => ({ data: null, error: null })
     };
   };
 
-  return { from, _users: users, _loginDevices: loginDevices, _auditLogs: auditLogs };
+  return { from, _users: users, _loginDevices: loginDevices, _auditLogs: auditLogs, _revokedSessions: revokedSessions };
 }
 
 test('--- Security: Recent Login Devices, Impersonation Exclusion, Channel Health & Production Diagnostics ---', async (t) => {
@@ -299,11 +323,9 @@ test('--- Security: Recent Login Devices, Impersonation Exclusion, Channel Healt
 
     const afterList = await listUserDevices(db, 'usr_rev_1', {});
     assert.strictEqual(afterList.length, 0, 'Revoked device must no longer appear in active devices list');
-    const updatedUser = db._users.get('usr_rev_1');
     assert.ok(
-      Array.isArray(updatedUser.custom_fields?.revokedJtis) &&
-      updatedUser.custom_fields.revokedJtis.some((r) => r.jti === 'jti-mobile-revoke-1'),
-      'Revoking a device must persist its JTI into revokedJtis'
+      db._revokedSessions.some((r) => r.jti === 'jti-mobile-revoke-1'),
+      'Revoking a device must persist its JTI into revoked_sessions'
     );
   });
 
@@ -318,8 +340,8 @@ test('--- Security: Recent Login Devices, Impersonation Exclusion, Channel Healt
       roleId: 'admin',
       v: 1,
       jti: 'jti-ch-1',
-      exp: Math.floor(Date.now() / 1000) + 3600
-    }, TEST_JWT_SECRET);
+      exp: Math.floor(Date.now() / 1000) + 5 * 24 * 3600
+    }, TEST_JWT_SECRET, 'HS256');
 
     // Without RESEND_API_KEY and without WhatsApp config:
     const res1 = await worker.fetch(new Request('https://api.darc-design.bond/api/notifications/channels-status', {

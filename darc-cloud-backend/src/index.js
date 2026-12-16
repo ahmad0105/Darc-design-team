@@ -27,9 +27,11 @@ import whatsappApp      from './features/whatsapp/whatsapp.routes.js';
 import vaultApp         from './features/vault/vault.routes.js';
 import { processWhatsAppQueue } from './features/whatsapp/whatsapp.service.js';
 import { processDueReminders } from './features/reminders/reminders.service.js';
-import { recordLoginDevice } from './features/auth/devices.service.js';
+import { recordLoginDevice, updateDeviceSessionOnRefresh, maskClientIp } from './features/auth/devices.service.js';
 import { recordRequestLatency, recordErrorIncident } from './features/telemetry/telemetry.service.js';
 import { inferServiceFromPath } from './core/errors.js';
+import { logAudit } from './core/audit.js';
+import { verifyPassword, hashPassword, needsPasswordRehash, persistSessionRevocation, MAX_PASSWORD_LENGTH } from './features/auth/password.utils.js';
 
 // Core Security, Error Resilience & Performance
 import { createErrorHandler } from './core/errors.js';
@@ -124,11 +126,11 @@ app.use('*', edgeSentryMiddleware());
 // 3. Security Headers & Strict CSP (nosniff, DENY, HSTS, CSP)
 app.use('*', securityHeadersMiddleware());
 
-// 3. CORS Guard: Strictly allow only authorized domains (reuses hardened isAllowedOrigin from security.js)
+// 3. CORS Guard: Strictly allow only authorized domains (reuses env-aware isAllowedOrigin from security.js)
 app.use('*', cors({
-  origin: (origin) => {
+  origin: (origin, c) => {
     if (!origin) return 'https://panel.darc-design.bond';
-    return isAllowedOrigin(origin) ? origin : null;
+    return isAllowedOrigin(origin, c?.env) ? origin : null;
   },
   credentials: true,
   allowMethods: ['GET', 'HEAD', 'PUT', 'POST', 'DELETE', 'PATCH', 'OPTIONS'],
@@ -154,28 +156,9 @@ function toSafeUser(row) {
   return toCamelCase(safe);
 }
 
-const MAX_PASSWORD_LENGTH = 256;
 const MAX_ABSOLUTE_SESSION_SECONDS = 30 * 24 * 60 * 60; // 30-day absolute session cap
 const ROLLING_SESSION_SECONDS = 7 * 24 * 60 * 60;       // 7-day rolling cookie TTL
 const DUMMY_SCRYPT_HASH = '00112233445566778899aabbccddeeff:' + 'a'.repeat(128);
-
-async function verifyPassword(password, stored) {
-  if (typeof password !== 'string' || !password || password.length > MAX_PASSWORD_LENGTH || !stored || !stored.includes(':')) return false;
-  const [salt, digest] = stored.split(':');
-  if (!salt || !digest) return false;
-  return new Promise((resolve) => {
-    crypto.scrypt(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (err, derivedKey) => {
-      if (err) resolve(false);
-      else {
-        const computed = derivedKey.toString('hex');
-        const left = Buffer.from(computed, 'hex');
-        const right = Buffer.from(digest, 'hex');
-        if (left.length !== right.length) resolve(false);
-        else resolve(crypto.timingSafeEqual(left, right));
-      }
-    });
-  });
-}
 
 // Public routes
 app.get('/', (c) => c.json({ status: 'success', message: 'DARC Edge API v2' }));
@@ -196,58 +179,66 @@ app.post('/api/auth/login', async (c) => {
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   const cleanPassword = typeof password === 'string' ? password : '';
 
-  // 1. Cloudflare Turnstile Anti-Bot Security Verification (Adaptive Risk-Based Challenge)
+  // 0. Fail-closed JWT_SECRET guard (B16)
+  if (!c.env?.JWT_SECRET || typeof c.env.JWT_SECRET !== 'string' || c.env.JWT_SECRET.length < 32) {
+    return c.json({ error: 'إعدادات المصادقة غير مكتملة.' }, 500);
+  }
+
+  // 1. Cloudflare Turnstile Anti-Bot Security Verification (Fail-Closed in Production - B5)
   const turnstileSecret = c.env?.TURNSTILE_SECRET_KEY;
-  const isProd = c.env?.ENVIRONMENT === 'production' || (!ip.startsWith('127.0.0.1') && !ip.startsWith('localhost') && c.req.url.startsWith('https://'));
+  const isProd = c.env?.ENVIRONMENT === 'production' || c.env?.NODE_ENV === 'production';
   const isDemoUser = (cleanEmail === 'demo@darc-design.bond' || cleanEmail === 'demo@darc.local');
-  const hasGenuineTurnstile = Boolean(turnstileToken && turnstileToken !== 'bypass_dev' && turnstileToken !== 'fallback_client');
+  const hasGenuineTurnstile = Boolean(
+    typeof turnstileToken === 'string' &&
+    turnstileToken.trim().length > 0 &&
+    turnstileToken !== 'bypass_dev' &&
+    turnstileToken !== 'fallback_client'
+  );
   const isFallback = !hasGenuineTurnstile;
 
   if (turnstileSecret && isProd && !isDemoUser) {
-    if (hasGenuineTurnstile) {
-      try {
-        const verifyFormData = new FormData();
-        verifyFormData.append('secret', turnstileSecret);
-        verifyFormData.append('response', turnstileToken);
-        verifyFormData.append('remoteip', ip);
+    if (!hasGenuineTurnstile) {
+      recordAuthFailure(ip);
+      if (cleanEmail) recordAccountAuthFailure(cleanEmail, true);
+      recordIpFallbackFailure(ip, true);
+      return c.json({
+        error: 'يلزم إتمام التحقق الأمني (Cloudflare Turnstile) للمتابعة.',
+        code: 'TURNSTILE_CHALLENGE_REQUIRED'
+      }, 403);
+    }
 
-        const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-          method: 'POST',
-          body: verifyFormData,
-          signal: AbortSignal.timeout(3500)
-        });
-        const verifyData = await verifyRes.json();
-        if (!verifyData.success) {
-          console.warn('[Turnstile] Token verification rejected:', verifyData['error-codes']);
-          recordAuthFailure(ip);
-          return c.json({ error: 'رمز التحقق الأمني منتهي أو غير صالح. يرجى إعادة المحاولة.' }, 403);
-        }
-        const allowedTurnstileHosts = new Set(['darc-design.bond', 'panel.darc-design.bond', 'localhost', '127.0.0.1']);
-        if (verifyData.hostname && !allowedTurnstileHosts.has(String(verifyData.hostname).toLowerCase())) {
-          console.warn('[Turnstile] Hostname mismatch:', verifyData.hostname);
-          recordAuthFailure(ip);
-          return c.json({ error: 'مصدر رمز التحقق الأمني غير صالح.' }, 403);
-        }
-      } catch (err) {
-        console.warn('[Turnstile] Verification timeout or network warning:', err.message);
-        // Fall back gracefully to password scrypt verification and strict IP/account rate-limiters
-      }
-    } else {
-      // Adaptive Risk-Based Escalation Shield (Account + IP):
-      // Escalate to mandatory Turnstile after 3 fallback failures per account OR per IP to stop distributed password spraying.
-      if (isTurnstileMandatoryForAccount(cleanEmail) || isTurnstileMandatoryForIp(ip)) {
+    try {
+      const verifyFormData = new FormData();
+      verifyFormData.append('secret', turnstileSecret);
+      verifyFormData.append('response', turnstileToken);
+      if (ip && ip !== 'unknown') verifyFormData.append('remoteip', ip);
+
+      const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        body: verifyFormData,
+        signal: AbortSignal.timeout(3500)
+      });
+      const verifyData = await verifyRes.json();
+      if (!verifyData.success) {
+        console.warn('[Turnstile] Token verification rejected:', verifyData['error-codes']);
         recordAuthFailure(ip);
-        const retryAfter = Math.max(
-          getAccountAuthLockRemainingSeconds(cleanEmail),
-          getIpFallbackLockRemainingSeconds(ip)
-        );
-        return c.json({
-          error: 'يلزم إتمام التحقق الأمني للمتابعة (أوقف مانع الإعلانات إن وُجد).',
-          code: 'TURNSTILE_CHALLENGE_REQUIRED',
-          retryAfter
-        }, 403, retryAfter > 0 ? { 'Retry-After': String(retryAfter) } : {});
+        return c.json({ error: 'رمز التحقق الأمني منتهي أو غير صالح. يرجى إعادة المحاولة.' }, 403);
       }
-      console.warn('[Turnstile] Client in fallback mode; enforcing rate-limiter and credentials check for:', ip);
+      const allowedTurnstileHosts = new Set(['darc-design.bond', 'panel.darc-design.bond']);
+      if (!verifyData.hostname || !allowedTurnstileHosts.has(String(verifyData.hostname).toLowerCase())) {
+        console.warn('[Turnstile] Hostname missing or mismatch:', verifyData.hostname);
+        recordAuthFailure(ip);
+        return c.json({ error: 'مصدر رمز التحقق الأمني غير صالح.' }, 403);
+      }
+      if (verifyData.action && String(verifyData.action) !== 'login') {
+        console.warn('[Turnstile] Action mismatch:', verifyData.action);
+        recordAuthFailure(ip);
+        return c.json({ error: 'إجراء رمز التحقق الأمني غير صالح.' }, 403);
+      }
+    } catch (err) {
+      console.warn('[Turnstile] Verification failed (fail-closed):', err.message);
+      recordAuthFailure(ip);
+      return c.json({ error: 'تعذر التحقق من رمز الأمان حالياً، يرجى المحاولة مجدداً.', code: 'TURNSTILE_UNAVAILABLE' }, 503);
     }
   }
 
@@ -263,7 +254,7 @@ app.post('/api/auth/login', async (c) => {
         v: 1,
         exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60
       };
-      const token = await sign(payload, c.env.JWT_SECRET);
+      const token = await sign(payload, c.env.JWT_SECRET, 'HS256');
       setSessionCookie(c, token, 604800);
       return c.json({ ok: true, user: demoData.user, bootstrap: demoData });
     } else {
@@ -303,6 +294,13 @@ app.post('/api/auth/login', async (c) => {
     recordAuthFailure(ip);
     recordAccountAuthFailure(cleanEmail, isFallback);
     recordIpFallbackFailure(ip, isFallback);
+    runInBackground(c, logAudit(supabase, {
+      userId: user.id,
+      action: 'login_failed',
+      entityType: 'user',
+      entityId: user.id,
+      details: { maskedIp: maskClientIp(ip), ua: (c.req.header('user-agent') || '').slice(0, 120) }
+    }).catch(() => {}));
     return c.json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' }, 401);
   }
   if (user.status !== 'active') {
@@ -318,7 +316,7 @@ app.post('/api/auth/login', async (c) => {
   clearIpFallbackFailure(ip);
 
   const nowIso = new Date().toISOString();
-  const tokenVer = Number(user.custom_fields?.tokenVersion || 1);
+  const tokenVer = Math.max(Number(user.token_version || 1), Number(user.custom_fields?.tokenVersion || 1));
   const updatedCustomFields = {
     ...(user.custom_fields || {}),
     tokenVersion: tokenVer,
@@ -348,33 +346,47 @@ app.post('/api/auth/login', async (c) => {
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
   const nowSec = Math.floor(Date.now() / 1000);
+  const sid = crypto.randomUUID();
   const payload = {
     userId: user.id,
     roleId: user.role_id,
     v: tokenVer,
     jti: crypto.randomUUID(),
+    sid,
+    iat: nowSec,
+    authTime: nowSec,
+    iss: 'darc-api',
+    aud: 'darc-panel',
     fpt: clientFpt,
     dfpt: clientDeviceFpt,
     exp: nowSec + ROLLING_SESSION_SECONDS,
     absExp: nowSec + MAX_ABSOLUTE_SESSION_SECONDS
   };
-  const token = await sign(payload, c.env.JWT_SECRET);
+  const token = await sign(payload, c.env.JWT_SECRET, 'HS256');
   setSessionCookie(c, token, ROLLING_SESSION_SECONDS);
 
-  // Run non-critical background writes (last_login_at, audit_log) asynchronously via waitUntil
-  // This cuts login latency by more than 60% without blocking the response!
+  // Run non-critical background writes (last_login_at, audit_log, transparent scrypt N=32768 upgrade) via waitUntil
+  const shouldUpgradeHash = needsPasswordRehash(user.password_hash);
   const bgTasks = async () => {
     try {
       const userUpdates = { updated_at: nowIso, custom_fields: updatedCustomFields };
+      if (shouldUpgradeHash) {
+        userUpdates.password_hash = await hashPassword(cleanPassword);
+      }
       const upRes = await supabase.from('users').update({ ...userUpdates, last_login_at: nowIso, last_active_at: nowIso }).eq('id', user.id);
       if (upRes.error) {
         await supabase.from('users').update(userUpdates).eq('id', user.id);
       }
-      await supabase.from('audit_logs').insert([{
-        user_id: user.id, action: 'login', entity_type: 'user', entity_id: user.id
-      }]);
+      await logAudit(supabase, {
+        userId: user.id,
+        action: 'login',
+        entityType: 'user',
+        entityId: user.id,
+        details: { maskedIp: maskClientIp(ip), ua: (c.req.header('user-agent') || '').slice(0, 120) }
+      });
       await recordLoginDevice(c, supabase, user, {
         jti: payload.jti,
+        sid,
         authMethod: 'password',
         nowIso
       });
@@ -416,27 +428,23 @@ app.post('/api/auth/logout', async (c) => {
   if (token && c.env?.JWT_SECRET) {
     try {
       const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
-      if (payload?.userId && payload.userId !== 'usr_demo' && payload?.jti) {
-        addRevokedJti(payload.userId, payload.jti, payload.exp);
-        const persistRevoke = async () => {
-          try {
-            const supabase = getDB(c.env);
-            if (!supabase) return;
-            const { data: uRow } = await supabase.from('users').select('custom_fields').eq('id', payload.userId).maybeSingle();
-            if (uRow) {
-              const nowSec = Math.floor(Date.now() / 1000);
-              const existing = Array.isArray(uRow.custom_fields?.revokedJtis)
-                ? uRow.custom_fields.revokedJtis.filter((r) => r && r.jti && r.jti !== payload.jti && (!r.exp || r.exp > nowSec))
-                : [];
-              const nextRevoked = [...existing, { jti: payload.jti, exp: payload.exp || (nowSec + 7 * 24 * 3600) }].slice(-25);
-              await supabase.from('users').update({
-                custom_fields: { ...(uRow.custom_fields || {}), revokedJtis: nextRevoked },
-                updated_at: new Date().toISOString()
-              }).eq('id', payload.userId);
-            }
-          } catch (e) { /* non-blocking revoke persist */ }
-        };
-        runInBackground(c, persistRevoke());
+      if (payload?.userId && payload.userId !== 'usr_demo' && (payload?.jti || payload?.sid)) {
+        const supabase = getDB(c.env);
+        // B6: Await durable revocation BEFORE responding so logout is immediately effective across isolates
+        await persistSessionRevocation(supabase, {
+          userId: payload.userId,
+          jti: payload.jti || null,
+          sid: payload.sid || null,
+          exp: payload.exp
+        }).catch(() => {});
+        if (supabase) {
+          runInBackground(c, logAudit(supabase, {
+            userId: payload.userId,
+            action: 'logout',
+            entityType: 'user',
+            entityId: payload.userId
+          }).catch(() => {}));
+        }
       }
     } catch (e) { /* invalid/expired token on logout */ }
   }
@@ -501,6 +509,10 @@ app.use('/api/*', async (c, next) => {
       clearSessionCookie(c);
       return c.json({ error: 'تم تسجيل الخروج من هذه الجلسة، يرجى تسجيل الدخول مجدداً' }, 401);
     }
+    if (payload.sid && Array.isArray(userRec.revokedSids) && userRec.revokedSids.includes(payload.sid)) {
+      clearSessionCookie(c);
+      return c.json({ error: 'تم إنهاء جلسة هذا الجهاز، يرجى تسجيل الدخول مجدداً' }, 401);
+    }
     // Anti-Session Hijacking: Verify cryptographic client fingerprint if bound to token
     if (payload.fpt && payload.userId !== 'usr_demo') {
       const currentFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
@@ -525,6 +537,8 @@ app.use('/api/*', async (c, next) => {
     // Enforce authoritative database role (prevents stale admin token retention after demotion - CWE-270)
     c.set('roleId', userRec.roleId || payload.roleId);
     c.set('sessionJti', payload.jti || null);
+    c.set('sessionSid', payload.sid || null);
+    c.set('authTime', payload.authTime || payload.iat || 0);
     const isImpersonatedSession = Boolean(payload.isImpersonated || payload.impBy);
     c.set('isImpersonated', isImpersonatedSession);
     if (payload.impBy) {
@@ -541,18 +555,31 @@ app.use('/api/*', async (c, next) => {
         const nextExp = Math.min(nowSec + ROLLING_SESSION_SECONDS, absExp);
         const nextTtl = nextExp - nowSec;
         if (nextTtl > remainingSeconds + 3600) {
+          const newJti = crypto.randomUUID();
           const refreshedPayload = {
             userId: payload.userId,
             roleId: userRec.roleId || payload.roleId,
             v: userRec.ver || payload.v || 1,
-            jti: crypto.randomUUID(),
+            jti: newJti,
+            sid: payload.sid || crypto.randomUUID(),
+            iat: nowSec,
+            authTime: payload.authTime || payload.iat || nowSec,
+            iss: 'darc-api',
+            aud: 'darc-panel',
             fpt: payload.fpt,
             dfpt: payload.dfpt,
             exp: nextExp,
             absExp
           };
-          const newToken = await sign(refreshedPayload, c.env.JWT_SECRET);
+          const newToken = await sign(refreshedPayload, c.env.JWT_SECRET, 'HS256');
           setSessionCookie(c, newToken, nextTtl);
+          // B3: Keep user_login_devices.jti in sync & revoke superseded jti
+          runInBackground(c, updateDeviceSessionOnRefresh(supabase, payload.userId, {
+            sid: refreshedPayload.sid,
+            oldJti: payload.jti || null,
+            newJti,
+            oldExp: payload.exp
+          }).catch(() => {}));
         }
       } catch (refreshErr) {
         /* non-blocking refresh error */

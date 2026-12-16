@@ -102,9 +102,19 @@ self.addEventListener('fetch', (event) => {
 });
 
 // 5. Native Push & Notification Click Handlers (Cross-Platform Mobile & Desktop)
+function resolveSafeSameOriginUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '/'), self.location.origin);
+    if (parsed.origin === self.location.origin && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
+      return parsed.href;
+    }
+  } catch (e) {}
+  return self.location.origin + '/';
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const urlToOpen = event.notification.data?.url || '/';
+  const urlToOpen = resolveSafeSameOriginUrl(event.notification.data?.url || '/');
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windowClients) => {

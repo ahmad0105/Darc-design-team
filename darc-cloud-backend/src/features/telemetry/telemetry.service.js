@@ -1291,8 +1291,45 @@ export function recordTelemetryHeartbeat(env, {
 }
 
 export function getTelemetryAnalytics(env = null) {
-  const totalVisits = _telemetryStore.liveVisits;
-  const uniqueVisitors = Math.max(_seenVisitorsSet.size, _timeframeData.allTimeIps.size);
+  const todayUnique = _timeframeData.todayIps.size;
+  const weekUnique = Math.max(_timeframeData.weekIps.size, todayUnique);
+  const monthUnique = Math.max(_timeframeData.monthIps.size, weekUnique);
+  const yearUnique = Math.max(_timeframeData.yearIps.size, monthUnique);
+
+  const todayVisits = Math.max(_timeframeData.todayVisits, todayUnique);
+  const weekVisits = Math.max(_timeframeData.weekVisits, weekUnique, todayVisits);
+  const monthVisits = Math.max(_timeframeData.monthVisits, monthUnique, weekVisits);
+  const yearVisits = Math.max(_timeframeData.yearVisits, yearUnique, monthVisits);
+
+  const timeframes = {
+    today: {
+      visits: todayVisits,
+      uniqueVisitors: todayUnique,
+      labelAr: 'اليوم',
+      labelEn: 'Today'
+    },
+    thisWeek: {
+      visits: weekVisits,
+      uniqueVisitors: weekUnique,
+      labelAr: 'هذا الأسبوع',
+      labelEn: 'This Week'
+    },
+    thisMonth: {
+      visits: monthVisits,
+      uniqueVisitors: monthUnique,
+      labelAr: 'هذا الشهر',
+      labelEn: 'This Month'
+    },
+    thisYear: {
+      visits: yearVisits,
+      uniqueVisitors: yearUnique,
+      labelAr: 'هذا العام',
+      labelEn: 'This Year'
+    }
+  };
+
+  const uniqueVisitors = Math.max(_seenVisitorsSet.size, _timeframeData.allTimeIps.size, yearUnique);
+  const totalVisits = Math.max(_telemetryStore.liveVisits, _timeframeData.allTimeVisits, yearVisits, uniqueVisitors);
   const totalDurationMinutes = Math.round(_telemetryStore.liveDurationSeconds / 60);
   const avgMinutes = totalVisits > 0 ? (totalDurationMinutes / totalVisits).toFixed(1) : '0.0';
 
@@ -1365,33 +1402,6 @@ export function getTelemetryAnalytics(env = null) {
   const returnRate = totalVisits > 0 && uniqueVisitors > 0
     ? `${Math.min(100, Math.max(0, ((totalVisits - uniqueVisitors) / totalVisits) * 100)).toFixed(1)}%`
     : '0.0%';
-
-  const timeframes = {
-    today: {
-      visits: Math.max(_timeframeData.todayVisits, _timeframeData.todayIps.size),
-      uniqueVisitors: _timeframeData.todayIps.size,
-      labelAr: 'اليوم',
-      labelEn: 'Today'
-    },
-    thisWeek: {
-      visits: Math.max(_timeframeData.weekVisits, _timeframeData.weekIps.size),
-      uniqueVisitors: _timeframeData.weekIps.size,
-      labelAr: 'هذا الأسبوع',
-      labelEn: 'This Week'
-    },
-    thisMonth: {
-      visits: Math.max(_timeframeData.monthVisits, _timeframeData.monthIps.size),
-      uniqueVisitors: _timeframeData.monthIps.size,
-      labelAr: 'هذا الشهر',
-      labelEn: 'This Month'
-    },
-    thisYear: {
-      visits: Math.max(_timeframeData.yearVisits, _timeframeData.yearIps.size),
-      uniqueVisitors: _timeframeData.yearIps.size,
-      labelAr: 'هذا العام',
-      labelEn: 'This Year'
-    }
-  };
 
   return {
     stats: {

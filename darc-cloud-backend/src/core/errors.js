@@ -45,7 +45,7 @@ export function createErrorHandler() {
     const isSyntax = err instanceof SyntaxError || err.name === 'SyntaxError';
     const isValidation = err.name === 'ValidationError' || isSyntax;
     const status = err.status || err.statusCode || (isValidation ? 400 : 500);
-    const isOperational = err.isOperational || (status < 500);
+    const isOperational = (err instanceof AppError) || Boolean(err.isOperational) || isSyntax;
 
     // Operational logging with correlation ID for full traceability
     console.error('[DARC Error]', requestId, status, err.message || err);

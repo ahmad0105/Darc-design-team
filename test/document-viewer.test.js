@@ -684,7 +684,7 @@ test('--- Universal Document Viewer, Security & Cross-Layer Regression Suite ---
     assert.match(headersText, /img-src[^;\n]*blob:[^;\n]*\*\.googleusercontent\.com/);
     assert.match(headersText, /media-src[^;\n]*blob:[^;\n]*https:\/\/\*\.darc-design\.bond/);
     assert.match(headersText, /frame-src[^;\n]*blob:/);
-    assert.match(headersText, /object-src[^;\n]*blob:/);
+    assert.match(headersText, /object-src\s+'none'/);
 
     assert.equal(getFileFormatInfo('render.heic').isImg, true);
     assert.equal(getFileFormatInfo('walk.mov').isVideo, true);

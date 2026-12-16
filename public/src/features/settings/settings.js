@@ -126,11 +126,16 @@ export async function fetchNotificationChannelsStatus(force = false) {
             sessionStorage.setItem(CHANNELS_CACHE_KEY, JSON.stringify(res));
           }
         } catch (e) {}
-        if (prevSig !== nextSig && typeof document !== 'undefined' && state.view === 'settings' && state.settingsSection === 'notifications') {
+        if (typeof document !== 'undefined' && state.view === 'settings' && state.settingsSection === 'notifications') {
           const grid = document.getElementById('settings-channels-matrix');
-          if (grid) {
+          if (grid && (prevSig !== nextSig || grid.querySelector('.is-checking'))) {
             grid.innerHTML = renderConnectedChannelsMatrixInnerHtml(_channelsStatusCache, false);
           }
+        }
+      } else if (typeof document !== 'undefined' && state.view === 'settings' && state.settingsSection === 'notifications') {
+        const grid = document.getElementById('settings-channels-matrix');
+        if (grid && grid.querySelector('.is-checking')) {
+          grid.innerHTML = renderConnectedChannelsMatrixInnerHtml(_channelsStatusCache, false);
         }
       }
       return _channelsStatusCache;
@@ -138,8 +143,8 @@ export async function fetchNotificationChannelsStatus(force = false) {
     .catch(() => {
       if (typeof document !== 'undefined' && state.view === 'settings' && state.settingsSection === 'notifications') {
         const grid = document.getElementById('settings-channels-matrix');
-        if (grid && !_channelsStatusCache) {
-          grid.innerHTML = renderConnectedChannelsMatrixInnerHtml(null, false);
+        if (grid && (!_channelsStatusCache || grid.querySelector('.is-checking'))) {
+          grid.innerHTML = renderConnectedChannelsMatrixInnerHtml(_channelsStatusCache, false);
         }
       }
       return _channelsStatusCache;
@@ -153,6 +158,17 @@ export async function fetchNotificationChannelsStatus(force = false) {
 let _authDevicesCache = null;
 let _authDevicesFetchedAt = 0;
 let _authDevicesInFlight = null;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('darc:session-cleared', () => {
+    _channelsStatusCache = null;
+    _channelsStatusFetchedAt = 0;
+    _channelsStatusInFlight = null;
+    _authDevicesCache = null;
+    _authDevicesFetchedAt = 0;
+    _authDevicesInFlight = null;
+  });
+}
 
 function formatAuthMethodLabel(method = '') {
   const m = String(method || '').toLowerCase();
@@ -192,7 +208,8 @@ function renderRecentDevicesListInnerHtml(devicesData, isLoading = false) {
         const devIcon = type === 'mobile' ? 'phone' : (type === 'tablet' ? 'layers' : 'grid');
         const label = d.deviceLabel || `${d.browser || 'Browser'} on ${d.os || 'OS'}`;
         const locationText = d.location || [d.city, d.country].filter(Boolean).join(', ') || choose('موقع غير محدد', 'Unknown location');
-        const lastSeen = d.lastSeenAt ? formatDateTime(d.lastSeenAt) : choose('الآن', 'Just now');
+        const formattedLastSeen = d.lastSeenAt ? formatDateTime(d.lastSeenAt) : null;
+        const lastSeen = (formattedLastSeen && typeof formattedLastSeen === 'object' ? formattedLastSeen.full : formattedLastSeen) || choose('الآن', 'Just now');
         return `
           <div class="security-device-row ${d.isCurrent ? 'is-current' : ''}">
             <div class="security-device-main">
@@ -968,7 +985,7 @@ export function renderSettings() {
           <label for="user-avatar-file-input" class="avatar-upload-trigger" id="profile-avatar-preview" role="button" tabindex="0" title="${choose('انقر لرفع صورة شخصية جديدة', 'Click to upload a new profile picture')}">
             <div class="avatar-upload-circle">
               ${currentUser.avatarUrl
-        ? `<img src="${esc(currentUser.avatarUrl)}" alt="Avatar" loading="lazy" decoding="async" class="avatar-upload-img" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><div class="avatar-upload-fallback" style="display:none;background:${/^#[0-9a-f]{6}$/i.test(currentUser.avatarColor || '') ? currentUser.avatarColor : '#0d6269'};">${esc(initials(currentUser))}</div>`
+        ? `<img src="${esc(currentUser.avatarUrl)}" alt="Avatar" loading="lazy" decoding="async" class="avatar-upload-img" data-img-fallback="sibling" /><div class="avatar-upload-fallback" style="display:none;background:${/^#[0-9a-f]{6}$/i.test(currentUser.avatarColor || '') ? currentUser.avatarColor : '#0d6269'};">${esc(initials(currentUser))}</div>`
         : `<div class="avatar-upload-fallback" style="background:${/^#[0-9a-f]{6}$/i.test(currentUser.avatarColor || '') ? currentUser.avatarColor : '#0d6269'};">${esc(initials(currentUser))}</div>`
       }
               <div class="avatar-upload-overlay">
@@ -1010,7 +1027,7 @@ export function renderSettings() {
             </div>
             <div class="field full">
               <label>${choose('رقم الواتساب للتنبيهات الفردية', 'WhatsApp Phone for Alerts')}</label>
-              <input type="tel" name="phone" dir="ltr" value="${esc(currentUser.phone || currentUser.customFields?.phone || '')}" placeholder="مثال: +966501234567" pattern="^\\+?[0-9]{7,16}$" />
+              <input type="tel" name="phone" dir="ltr" value="${esc(currentUser.phone || currentUser.customFields?.phone || '')}" placeholder="${choose('مثال: +966501234567', 'e.g. +966501234567')}" pattern="^\\+?[0-9]{7,16}$" />
               <small class="field-hint">${choose('أدخل رقم هاتفك مع مفتاح الدولة لاستلام تنبيهات المهام والمخططات المسندة إليك مباشرة على الواتساب.', 'Enter your phone number with country code to receive alerts for assigned tasks and drawings directly on WhatsApp.')}</small>
             </div>
             <div class="field full">
@@ -1046,7 +1063,7 @@ export function renderSettings() {
           <label for="company-logo-file-input" class="logo-upload-trigger" id="company-logo-preview" role="button" tabindex="0" title="${choose('انقر لرفع وتعديل شعار الشركة', 'Click to upload and change company logo')}">
             <div class="logo-upload-box">
               ${comp.logoUrl
-        ? `<img src="${esc(comp.logoUrl)}" alt="Logo" loading="lazy" decoding="async" class="logo-upload-img" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><span class="brand-mark" style="display:none;">${icon('building', 24)}</span>`
+        ? `<img src="${esc(comp.logoUrl)}" alt="Logo" loading="lazy" decoding="async" class="logo-upload-img" data-img-fallback="sibling" /><span class="brand-mark" style="display:none;">${icon('building', 24)}</span>`
         : `<span class="brand-mark">${icon('building', 24)}</span>`
       }
               <div class="logo-upload-overlay">
@@ -1199,7 +1216,7 @@ export function renderSettings() {
 
   // NOTIFICATIONS SECTION (All users)
   if (state.settingsSection === 'notifications') {
-    fetchNotificationChannelsStatus(false);
+    setTimeout(() => { fetchNotificationChannelsStatus(false); }, 0);
     const perm = getNotificationPermission();
     const isIOSNonPwa = isIOSDevice() && !isStandalonePWA();
     const isGranted = perm === 'granted';
@@ -2164,6 +2181,6 @@ export function openUserModal(user = null) {
   const permissionOnly = !isAdmin() && !can('manage_users');
   const locked = permissionOnly ? 'disabled' : '';
   const availableRoles = (state.data?.roles || []).filter((role) => isAdmin() || role.id !== 'admin');
-  const form = `<form id="user-form" data-user-id="${esc(user?.id || '')}" data-permission-only="${permissionOnly}"><div class="form-grid"><div class="field full"><label>${t('nameAr')}</label><input name="name" value="${esc(user?.name || '')}" ${locked} required /></div><div class="field"><label>${t('jobTitle')}</label><input name="jobTitleAr" value="${esc(user?.jobTitleAr || '')}" ${locked} /></div><div class="field"><label>${t('email')}</label><input name="email" type="email" value="${esc(user?.email || '')}" placeholder="name@darc.com" ${locked} /></div><div class="field"><label>${choose('رقم الواتساب للتنبيهات', 'WhatsApp Phone')}</label><input name="phone" type="tel" dir="ltr" value="${esc(user?.phone || user?.customFields?.phone || '')}" placeholder="مثال: +966501234567" pattern="^\\+?[0-9]{7,16}$" ${locked} /></div><div class="field"><label>${t('role')}</label><select name="roleId">${availableRoles.map((role) => `<option value="${esc(role.id)}" ${user?.roleId === role.id ? 'selected' : ''}>${esc(choose(role.nameAr, role.nameEn))}</option>`).join('')}</select></div></div><div class="field-hint">${permissionOnly ? choose('يمكنك هنا تغيير دور الحساب الموجود فقط. إدارة الاسم والبريد والحذف وإضافة الحسابات محصورة بأحمد مدير النظام.', 'Here you can change the role of an existing account only. Names, email, deletion, and account creation remain restricted to Ahmed, the system administrator.') : choose('إذا تركت البريد فارغًا يبقى الحساب مسجلًا داخل الفريق بانتظار دعوة. عند إضافة بريد يمكنك إرسال دعوة من قائمة الحسابات.', 'If email is left blank, the member remains in the team directory awaiting an invite. Add an email to send an invitation from Accounts.')}</div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">${t('cancel')}</button><button type="submit" class="btn btn-primary">${icon('check', 14)} ${user ? (permissionOnly ? choose('حفظ الصلاحية', 'Save permission') : t('save')) : t('create')}</button></div></form>`;
+  const form = `<form id="user-form" data-user-id="${esc(user?.id || '')}" data-permission-only="${permissionOnly}"><div class="form-grid"><div class="field full"><label>${t('nameAr')}</label><input name="name" value="${esc(user?.name || '')}" ${locked} required /></div><div class="field"><label>${t('jobTitle')}</label><input name="jobTitleAr" value="${esc(user?.jobTitleAr || '')}" ${locked} /></div><div class="field"><label>${t('email')}</label><input name="email" type="email" value="${esc(user?.email || '')}" placeholder="name@darc.com" ${locked} /></div><div class="field"><label>${choose('رقم الواتساب للتنبيهات', 'WhatsApp Phone')}</label><input name="phone" type="tel" dir="ltr" value="${esc(user?.phone || user?.customFields?.phone || '')}" placeholder="${choose('مثال: +966501234567', 'e.g. +966501234567')}" pattern="^\\+?[0-9]{7,16}$" ${locked} /></div><div class="field"><label>${t('role')}</label><select name="roleId">${availableRoles.map((role) => `<option value="${esc(role.id)}" ${user?.roleId === role.id ? 'selected' : ''}>${esc(choose(role.nameAr, role.nameEn))}</option>`).join('')}</select></div></div><div class="field-hint">${permissionOnly ? choose('يمكنك هنا تغيير دور الحساب الموجود فقط. إدارة الاسم والبريد والحذف وإضافة الحسابات محصورة بأحمد مدير النظام.', 'Here you can change the role of an existing account only. Names, email, deletion, and account creation remain restricted to Ahmed, the system administrator.') : choose('إذا تركت البريد فارغًا يبقى الحساب مسجلًا داخل الفريق بانتظار دعوة. عند إضافة بريد يمكنك إرسال دعوة من قائمة الحسابات.', 'If email is left blank, the member remains in the team directory awaiting an invite. Add an email to send an invitation from Accounts.')}</div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">${t('cancel')}</button><button type="submit" class="btn btn-primary">${icon('check', 14)} ${user ? (permissionOnly ? choose('حفظ الصلاحية', 'Save permission') : t('save')) : t('create')}</button></div></form>`;
   document.getElementById('modal-root').innerHTML = modalShell(user ? (permissionOnly ? choose('تعديل صلاحية الحساب', 'Change account permission') : choose('تعديل حساب العضو', 'Edit member account')) : t('addMember'), choose('الصلاحية تحدد ما يستطيع العضو رؤيته وتعديله داخل المشاريع.', 'The role defines what this member can see and change across projects.'), form, 'user');
 }

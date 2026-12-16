@@ -7,9 +7,12 @@ import { Hono } from 'hono';
 import { sign } from 'hono/jwt';
 import {
   SESSION_COOKIE_NAME,
+  HOST_SESSION_COOKIE_NAME,
   CLIENT_INDICATOR_COOKIE,
   WEBAUTHN_CHALLENGE_COOKIE_NAME,
+  HOST_WEBAUTHN_CHALLENGE_COOKIE_NAME,
   WEBAUTHN_MFA_COOKIE_NAME,
+  HOST_WEBAUTHN_MFA_COOKIE_NAME,
   isSecureRequest,
   setSessionCookie,
   clearSessionCookie,
@@ -46,13 +49,13 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     );
 
     const setCookies = getSetCookies(res.headers);
-    const sessionCookie = setCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=jwt.header.payload`));
+    const sessionCookie = setCookies.find((c) => c.startsWith(`${HOST_SESSION_COOKIE_NAME}=jwt.header.payload`));
     const legacyPurgeCookie = setCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=;`) && c.includes('Domain=.darc-design.bond'));
     const indicatorCookie = setCookies.find((c) => c.startsWith(`${CLIENT_INDICATOR_COOKIE}=1`));
 
     assert.ok(legacyPurgeCookie, 'Legacy domain-scoped darc_session must be purged on login/refresh');
-    assert.ok(sessionCookie, 'Primary darc_session Set-Cookie header must be present');
-    assert.ok(sessionCookie.includes('darc_session=jwt.header.payload'), 'Session cookie must contain the JWT');
+    assert.ok(sessionCookie, 'Primary __Host-darc_session Set-Cookie header must be present');
+    assert.ok(sessionCookie.includes('__Host-darc_session=jwt.header.payload'), 'Session cookie must contain the JWT');
     assert.ok(sessionCookie.includes('HttpOnly'), 'Session cookie must have HttpOnly flag');
     assert.ok(sessionCookie.includes('Secure'), 'Session cookie must have Secure flag');
     assert.ok(sessionCookie.includes('SameSite=Strict'), 'Session cookie must enforce SameSite=Strict');
@@ -191,14 +194,14 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     assert.ok(loginJson.user, 'Login JSON response must include safe user profile');
 
     const setCookies = getSetCookies(loginRes.headers);
-    const sessionHeader = setCookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`) && !c.startsWith(`${SESSION_COOKIE_NAME}=;`));
-    assert.ok(sessionHeader, 'Login must emit darc_session Set-Cookie');
-    assert.ok(sessionHeader.includes('HttpOnly'), 'Login darc_session must be HttpOnly');
-    assert.ok(sessionHeader.includes('Secure'), 'Login darc_session must be Secure');
-    assert.ok(sessionHeader.includes('SameSite=Strict'), 'Login darc_session must be SameSite=Strict');
+    const sessionHeader = setCookies.find((c) => c.startsWith(`${HOST_SESSION_COOKIE_NAME}=`) && !c.startsWith(`${HOST_SESSION_COOKIE_NAME}=;`));
+    assert.ok(sessionHeader, 'Login must emit __Host-darc_session Set-Cookie');
+    assert.ok(sessionHeader.includes('HttpOnly'), 'Login __Host-darc_session must be HttpOnly');
+    assert.ok(sessionHeader.includes('Secure'), 'Login __Host-darc_session must be Secure');
+    assert.ok(sessionHeader.includes('SameSite=Strict'), 'Login __Host-darc_session must be SameSite=Strict');
 
     const jwtValue = sessionHeader.split(';')[0].split('=')[1];
-    assert.ok(jwtValue && jwtValue.split('.').length === 3, 'darc_session cookie must contain a valid 3-part JWT');
+    assert.ok(jwtValue && jwtValue.split('.').length === 3, '__Host-darc_session cookie must contain a valid 3-part JWT');
 
     // B. Protected route with HttpOnly Cookie succeeds
     const bootstrapCookieRes = await worker.fetch(
@@ -206,7 +209,7 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
         method: 'GET',
         headers: {
           'Origin': 'https://panel.darc-design.bond',
-          'Cookie': `${SESSION_COOKIE_NAME}=${jwtValue}`
+          'Cookie': `${HOST_SESSION_COOKIE_NAME}=${jwtValue}`
         }
       }),
       testEnv
@@ -308,7 +311,11 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     assert.ok(eventsCode.includes('xhr.withCredentials = true'), 'events.js XHR uploads must use xhr.withCredentials = true');
 
     const indexHtml = fs.readFileSync(path.resolve('public/index.html'), 'utf8');
-    assert.ok(indexHtml.includes("localStorage.removeItem('darc_token')"), 'index.html pre-flight must purge legacy localStorage darc_token');
+    const prebootJs = fs.existsSync(path.resolve('public/preboot.js')) ? fs.readFileSync(path.resolve('public/preboot.js'), 'utf8') : '';
+    assert.ok(
+      indexHtml.includes("localStorage.removeItem('darc_token')") || prebootJs.includes("localStorage.removeItem('darc_token')"),
+      'index.html or preboot.js pre-flight must purge legacy localStorage darc_token'
+    );
 
     const utilsCode = fs.readFileSync(path.resolve('public/src/core/utils.js'), 'utf8');
     assert.ok(utilsCode.includes('SameSite=Strict'), 'utils.js session indicator cookie must align with SameSite=Strict');
@@ -348,7 +355,7 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     assert.ok(staticHeaders.includes('Content-Security-Policy:'), 'static/_headers must enforce production Content-Security-Policy on Cloudflare');
     assert.ok(staticHeaders.includes("frame-ancestors 'none'"), 'Production CSP must forbid framing');
     assert.ok(netlifyToml.includes('Content-Security-Policy ='), 'netlify.toml must enforce aligned Content-Security-Policy');
-    assert.ok(netlifyToml.includes("object-src 'self' blob:"), 'CSP must permit self/blob PDF object previews without unsafe wildcards');
+    assert.ok(netlifyToml.includes("object-src 'none'"), 'CSP must enforce object-src none');
     assert.ok(netlifyToml.includes("frame-ancestors 'none'"), 'CSP must forbid frame-ancestors');
 
     const passkeysCode = fs.readFileSync(path.resolve('darc-cloud-backend/src/features/auth/passkeys.routes.js'), 'utf8');
@@ -432,8 +439,8 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     assert.strictEqual(optsRes.status, 200, 'Zero-enumeration /login/options must return 200 without leaking account status');
     const optsJson = await optsRes.json();
     assert.strictEqual(optsJson.allowCredentials, undefined, 'Unauthenticated /login/options must not leak allowCredentials');
-    const challengeSetCookie = getSetCookies(optsRes.headers).find((c) => c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`));
-    assert.ok(challengeSetCookie, 'Options endpoint must emit darc_webauthn_ch cookie');
+    const challengeSetCookie = getSetCookies(optsRes.headers).find((c) => c.startsWith(`${HOST_WEBAUTHN_CHALLENGE_COOKIE_NAME}=`) || c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`));
+    assert.ok(challengeSetCookie, 'Options endpoint must emit __Host-darc_webauthn_ch cookie');
     const challengeCookiePair = challengeSetCookie.split(';')[0];
 
     // 2) Attempting Passkey 2FA step (mode: '2fa') WITHOUT darc_mfa_ch must be rejected (401)
@@ -469,13 +476,13 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
       }),
       passkeyTestEnv
     );
-    const challengeCookiePairMismatch = getSetCookies(optsResMismatch.headers).find((c) => c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`)).split(';')[0];
+    const challengeCookiePairMismatch = getSetCookies(optsResMismatch.headers).find((c) => c.startsWith(`${HOST_WEBAUTHN_CHALLENGE_COOKIE_NAME}=`) || c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`)).split(';')[0];
     const reqForFptMismatch = new Request('https://api.darc-design.bond/api/auth/passkey/login/verify', {
       headers: { 'User-Agent': 'DARC-Test-Agent/1.0', 'CF-Connecting-IP': '203.0.113.15' }
     });
     const fptMismatch = await computeClientFingerprint({ req: { header: (n) => reqForFptMismatch.headers.get(n) } }, secretKey);
     const wrongUserPreauthVal = await signChallengeCookieValue(
-      { userId: 'usr_other_admin', fpt: fptMismatch, exp: Date.now() + 60000 },
+      { cid: 'cid_mismatch_1', userId: 'usr_other_admin', fpt: fptMismatch, exp: Date.now() + 60000 },
       secretKey,
       PURPOSE_MFA_PREAUTH
     );
@@ -514,7 +521,7 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
       }),
       passkeyTestEnv
     );
-    const challengeCookiePairDirect = getSetCookies(optsResDirect.headers).find((c) => c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`)).split(';')[0];
+    const challengeCookiePairDirect = getSetCookies(optsResDirect.headers).find((c) => c.startsWith(`${HOST_WEBAUTHN_CHALLENGE_COOKIE_NAME}=`) || c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`)).split(';')[0];
     const directAttemptRes = await worker.fetch(
       new Request('https://api.darc-design.bond/api/auth/passkey/login/verify', {
         method: 'POST',
@@ -551,7 +558,7 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
       }),
       passkeyTestEnv
     );
-    const challengeCookiePair2 = getSetCookies(optsRes2.headers).find((c) => c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`)).split(';')[0];
+    const challengeCookiePair2 = getSetCookies(optsRes2.headers).find((c) => c.startsWith(`${HOST_WEBAUTHN_CHALLENGE_COOKIE_NAME}=`) || c.startsWith(`${WEBAUTHN_CHALLENGE_COOKIE_NAME}=`)).split(';')[0];
     const reqForFpt = new Request('https://api.darc-design.bond/api/auth/passkey/login/verify', {
       headers: { 'User-Agent': 'DARC-Test-Agent/1.0', 'CF-Connecting-IP': '203.0.113.13' }
     });
@@ -636,8 +643,8 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     const resetJson = await resetRes.json();
     assert.strictEqual(resetJson.requiresPasskey2fa, true, 'Password reset must enforce Passkey 2FA when enabled');
     const resetCookies = getSetCookies(resetRes.headers);
-    assert.ok(!resetCookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`)), 'Reset password for 2FA admin must NOT issue darc_session');
-    assert.ok(resetCookies.some((c) => c.startsWith(`${WEBAUTHN_MFA_COOKIE_NAME}=`)), 'Reset password for 2FA admin must issue darc_mfa_ch preauth cookie');
+    assert.ok(!resetCookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`) || c.startsWith(`${HOST_SESSION_COOKIE_NAME}=`)), 'Reset password for 2FA admin must NOT issue session cookie');
+    assert.ok(resetCookies.some((c) => c.startsWith(`${HOST_WEBAUTHN_MFA_COOKIE_NAME}=`) || c.startsWith(`${WEBAUTHN_MFA_COOKIE_NAME}=`)), 'Reset password for 2FA admin must issue MFA preauth cookie');
     assert.strictEqual(savedResetFields.resetTokenHash, undefined, 'resetTokenHash must be wiped after use');
     assert.strictEqual(savedResetFields.tokenVersion, 3, 'Password reset must increment tokenVersion');
 

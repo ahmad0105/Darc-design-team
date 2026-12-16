@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getClientIp } from '../../core/rate-limit.js';
-import { addRevokedJti } from '../../core/cache.js';
+import { persistSessionRevocation } from './password.utils.js';
 
 const MAX_DEVICES_PER_USER = 12;
 
@@ -90,10 +90,17 @@ function isMissingTableError(error) {
   return code === '42P01' || code === 'PGRST205' || msg.includes('user_login_devices') || msg.includes('relation') || msg.includes('does not exist');
 }
 
-function toPublicDevice(row, currentJtiHash, isImpersonated) {
+function toPublicDevice(row, currentJtiHash, currentSid, isImpersonated) {
   const sessionIdHash = row.session_id_hash || row.sessionIdHash || '';
+  const rowSid = row.sid || null;
   const city = row.city || null;
   const country = row.country || null;
+  const matchesCurrent = Boolean(
+    !isImpersonated && (
+      (currentJtiHash && sessionIdHash && sessionIdHash === currentJtiHash) ||
+      (currentSid && rowSid && rowSid === currentSid)
+    )
+  );
   return {
     id: row.id,
     deviceType: row.device_type || row.deviceType || 'desktop',
@@ -108,7 +115,7 @@ function toPublicDevice(row, currentJtiHash, isImpersonated) {
     sessionIdHash,
     firstSeenAt: row.first_seen_at || row.firstSeenAt || row.last_seen_at || row.lastSeenAt || null,
     lastSeenAt: row.last_seen_at || row.lastSeenAt || null,
-    isCurrent: Boolean(!isImpersonated && currentJtiHash && sessionIdHash && sessionIdHash === currentJtiHash)
+    isCurrent: matchesCurrent
   };
 }
 
@@ -136,6 +143,7 @@ export async function recordLoginDevice(c, supabase, user, opts = {}) {
   const { country, city } = extractGeoFromContext(c);
   const authMethod = String(opts.authMethod || 'password').slice(0, 32);
   const jti = typeof opts.jti === 'string' ? opts.jti : '';
+  const sid = typeof opts.sid === 'string' && opts.sid ? opts.sid : (jti || crypto.randomUUID());
   const sessionIdHash = hashSessionJti(jti || `${userId}:${Date.now()}`);
   const nowIso = opts.nowIso || new Date().toISOString();
 
@@ -150,7 +158,7 @@ export async function recordLoginDevice(c, supabase, user, opts = {}) {
   try {
     const tableQuery = supabase.from?.('user_login_devices');
     if (tableQuery && typeof tableQuery.upsert === 'function') {
-      const { error } = await tableQuery.upsert([{
+      const rowData = {
         id: deviceId,
         user_id: userId,
         device_key: deviceKey,
@@ -164,13 +172,20 @@ export async function recordLoginDevice(c, supabase, user, opts = {}) {
         auth_method: authMethod,
         session_id_hash: sessionIdHash,
         jti: jti || null,
+        sid,
         last_seen_at: nowIso,
         revoked_at: null,
         updated_at: nowIso
-      }], { onConflict: 'user_id,device_key' });
+      };
+      let { error } = await tableQuery.upsert([rowData], { onConflict: 'user_id,device_key' });
+      if (error && (error.code === '42703' || error.code === 'PGRST204' || String(error.message || '').includes('sid'))) {
+        delete rowData.sid;
+        const retry = await tableQuery.upsert([rowData], { onConflict: 'user_id,device_key' });
+        error = retry.error;
+      }
 
       if (!error) {
-        return { ok: true, storage: 'table', deviceId, sessionIdHash };
+        return { ok: true, storage: 'table', deviceId, sessionIdHash, sid };
       }
       if (!isMissingTableError(error)) {
         console.warn('[Devices] Table upsert warning:', error.message);
@@ -199,6 +214,7 @@ export async function recordLoginDevice(c, supabase, user, opts = {}) {
       authMethod,
       sessionIdHash,
       jti: jti || null,
+      sid,
       firstSeenAt: prev?.firstSeenAt || nowIso,
       lastSeenAt: nowIso
     };
@@ -207,14 +223,45 @@ export async function recordLoginDevice(c, supabase, user, opts = {}) {
       custom_fields: { ...existingFields, loginDevices: nextList },
       updated_at: nowIso
     }).eq('id', userId);
-    return { ok: true, storage: 'custom_fields', deviceId, sessionIdHash };
+    return { ok: true, storage: 'custom_fields', deviceId, sessionIdHash, sid };
   } catch (err) {
     console.warn('[Devices] Fallback persist warning:', err.message);
     return { ok: false, error: err.message };
   }
 }
 
-export async function listUserDevices(supabase, userId, { currentJti = null, isImpersonated = false } = {}) {
+/**
+ * Updates the active jti/session_id_hash on sliding session refresh and revokes the previous jti
+ * so single-device revocation remains accurate across sliding refreshes (B3).
+ */
+export async function updateDeviceSessionOnRefresh(supabase, userId, { sid = null, oldJti = null, newJti = null, oldExp = 0 } = {}) {
+  if (!supabase || !userId || !newJti) return;
+  const nowIso = new Date().toISOString();
+  const newHash = hashSessionJti(newJti);
+
+  // 1. Update matching device row in user_login_devices by sid or oldJti
+  try {
+    const table = supabase.from?.('user_login_devices');
+    if (table && typeof table.update === 'function') {
+      if (sid) {
+        await table.update({ jti: newJti, session_id_hash: newHash, last_seen_at: nowIso, updated_at: nowIso })
+          .eq('user_id', userId)
+          .eq('sid', sid);
+      } else if (oldJti) {
+        await table.update({ jti: newJti, session_id_hash: newHash, last_seen_at: nowIso, updated_at: nowIso })
+          .eq('user_id', userId)
+          .eq('jti', oldJti);
+      }
+    }
+  } catch (_) {}
+
+  // 2. Revoke the superseded JTI so it cannot be replayed during the remaining 48h window
+  if (oldJti && oldJti !== newJti) {
+    await persistSessionRevocation(supabase, { userId, jti: oldJti, exp: oldExp }).catch(() => {});
+  }
+}
+
+export async function listUserDevices(supabase, userId, { currentJti = null, currentSid = null, isImpersonated = false } = {}) {
   if (!supabase || !userId) return [];
   const currentJtiHash = hashSessionJti(currentJti);
 
@@ -222,18 +269,26 @@ export async function listUserDevices(supabase, userId, { currentJti = null, isI
   try {
     const tableQuery = supabase.from?.('user_login_devices');
     if (tableQuery && typeof tableQuery.select === 'function') {
-      const res = await tableQuery
-        .select('id, device_type, os, browser, device_label, masked_ip, country, city, auth_method, session_id_hash, first_seen_at, last_seen_at')
+      let res = await tableQuery
+        .select('id, device_type, os, browser, device_label, masked_ip, country, city, auth_method, session_id_hash, sid, first_seen_at, last_seen_at')
         .eq('user_id', userId)
         .is('revoked_at', null)
         .order('last_seen_at', { ascending: false })
         .limit(MAX_DEVICES_PER_USER);
 
+      if (res?.error && (res.error.code === '42703' || res.error.code === 'PGRST204' || String(res.error.message || '').includes('sid'))) {
+        res = await tableQuery
+          .select('id, device_type, os, browser, device_label, masked_ip, country, city, auth_method, session_id_hash, first_seen_at, last_seen_at')
+          .eq('user_id', userId)
+          .is('revoked_at', null)
+          .order('last_seen_at', { ascending: false })
+          .limit(MAX_DEVICES_PER_USER);
+      }
+
       if (!res?.error && Array.isArray(res?.data)) {
         if (res.data.length > 0) {
-          return res.data.map((row) => toPublicDevice(row, currentJtiHash, isImpersonated));
+          return res.data.map((row) => toPublicDevice(row, currentJtiHash, currentSid, isImpersonated));
         }
-        // If table exists and is empty, still check custom_fields fallback for pre-migration records
       } else if (res?.error && !isMissingTableError(res.error)) {
         console.warn('[Devices] Table select warning:', res.error.message);
       }
@@ -248,7 +303,7 @@ export async function listUserDevices(supabase, userId, { currentJti = null, isI
       .filter((d) => d && d.id && !d.revokedAt)
       .sort((a, b) => Date.parse(b.lastSeenAt || 0) - Date.parse(a.lastSeenAt || 0))
       .slice(0, MAX_DEVICES_PER_USER)
-      .map((row) => toPublicDevice(row, currentJtiHash, isImpersonated));
+      .map((row) => toPublicDevice(row, currentJtiHash, currentSid, isImpersonated));
   } catch (err) {
     console.warn('[Devices] Fallback list warning:', err.message);
     return [];
@@ -261,24 +316,34 @@ export async function revokeUserDevice(supabase, userId, deviceId) {
   }
 
   const nowIso = new Date().toISOString();
-  const nowSec = Math.floor(Date.now() / 1000);
   let revokedJti = null;
+  let revokedSid = null;
   let found = false;
 
   // 1. Mark revoked in user_login_devices if table exists
   try {
     const tableQuery = supabase.from?.('user_login_devices');
     if (tableQuery && typeof tableQuery.select === 'function') {
-      const { data: devRow, error: selErr } = await tableQuery
-        .select('id, jti')
+      let selRes = await tableQuery
+        .select('id, jti, sid')
         .eq('id', deviceId)
         .eq('user_id', userId)
         .is('revoked_at', null)
         .maybeSingle();
 
-      if (!selErr && devRow) {
+      if (selRes?.error && (selRes.error.code === '42703' || selRes.error.code === 'PGRST204' || String(selRes.error.message || '').includes('sid'))) {
+        selRes = await tableQuery
+          .select('id, jti')
+          .eq('id', deviceId)
+          .eq('user_id', userId)
+          .is('revoked_at', null)
+          .maybeSingle();
+      }
+
+      if (!selRes?.error && selRes?.data) {
         found = true;
-        revokedJti = devRow.jti || null;
+        revokedJti = selRes.data.jti || null;
+        revokedSid = selRes.data.sid || null;
         await supabase
           .from('user_login_devices')
           .update({ revoked_at: nowIso, updated_at: nowIso })
@@ -288,7 +353,7 @@ export async function revokeUserDevice(supabase, userId, deviceId) {
     }
   } catch (_) {}
 
-  // 2. Also remove from custom_fields.loginDevices and persist JTI revocation
+  // 2. Also check custom_fields.loginDevices fallback
   try {
     const { data: uRow } = await supabase.from('users').select('custom_fields').eq('id', userId).maybeSingle();
     if (uRow) {
@@ -298,22 +363,10 @@ export async function revokeUserDevice(supabase, userId, deviceId) {
       if (match) {
         found = true;
         if (!revokedJti && match.jti) revokedJti = match.jti;
-      }
-
-      const nextList = existingList.filter((d) => d && d.id !== deviceId);
-      const nextFields = { ...existingFields, loginDevices: nextList };
-
-      if (revokedJti) {
-        addRevokedJti(userId, revokedJti, nowSec + 30 * 24 * 3600);
-        const existingRevoked = Array.isArray(existingFields.revokedJtis)
-          ? existingFields.revokedJtis.filter((r) => r && r.jti && r.jti !== revokedJti && (!r.exp || r.exp > nowSec))
-          : [];
-        nextFields.revokedJtis = [...existingRevoked, { jti: revokedJti, exp: nowSec + 30 * 24 * 3600 }].slice(-25);
-      }
-
-      if (match || revokedJti) {
+        if (!revokedSid && match.sid) revokedSid = match.sid;
+        const nextList = existingList.filter((d) => d && d.id !== deviceId);
         await supabase.from('users').update({
-          custom_fields: nextFields,
+          custom_fields: { ...existingFields, loginDevices: nextList },
           updated_at: nowIso
         }).eq('id', userId);
       }
@@ -324,6 +377,15 @@ export async function revokeUserDevice(supabase, userId, deviceId) {
 
   if (!found) {
     return { ok: false, status: 404, error: 'الجهاز غير موجود أو تم تسجيل خروجه مسبقاً.' };
+  }
+
+  // 3. Persist durable revocation for BOTH jti and sid so refreshed sessions in this device family are blocked
+  if (revokedJti || revokedSid) {
+    await persistSessionRevocation(supabase, {
+      userId,
+      jti: revokedJti,
+      sid: revokedSid
+    });
   }
 
   return { ok: true, revoked: true, deviceId };

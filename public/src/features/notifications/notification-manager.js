@@ -148,7 +148,14 @@ export async function dispatchUniversalNotification({
       n.onclick = () => {
         window.focus();
         n.close();
-        if (targetUrl) window.location.href = targetUrl;
+        if (targetUrl) {
+          try {
+            const parsed = new URL(String(targetUrl), window.location.origin);
+            if (parsed.origin === window.location.origin && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
+              window.location.href = parsed.href;
+            }
+          } catch (e) {}
+        }
       };
       dispatched = true;
       return { success: true, channel: 'notification_api' };

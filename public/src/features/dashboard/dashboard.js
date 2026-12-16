@@ -13,7 +13,9 @@ export function projectProgress(project) {
 }
 
 export function projectRow(project) {
-  return `<div class="project-row"><div class="project-main"><span class="project-symbol">${icon('building', 17)}</span><div class="project-name"><strong>${esc(choose(project.nameAr, project.nameEn))}</strong><span>${esc(project.code)} · ${esc(choose(project.clientAr, project.clientEn))}</span></div></div>${projectProgress(project)}<div class="project-owner">${avatar(project.manager)}<span>${esc(project.manager ? choose(project.manager.name, project.manager.nameEn || project.manager.name) : '—')}</span></div><button class="project-arrow" data-action="open-project" data-project-id="${esc(project.id)}" aria-label="${t('viewDetails')}">${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrow', 14)}</button></div>`;
+  const clientName = (choose(project.clientAr, project.clientEn) || '').trim();
+  const projectSub = [project.code, clientName].filter(Boolean).map(esc).join(' · ');
+  return `<div class="project-row"><div class="project-main"><span class="project-symbol">${icon('building', 17)}</span><div class="project-name"><strong>${esc(choose(project.nameAr, project.nameEn))}</strong><span>${projectSub}</span></div></div>${projectProgress(project)}<div class="project-owner">${avatar(project.manager)}<span>${esc(project.manager ? choose(project.manager.name, project.manager.nameEn || project.manager.name) : '—')}</span></div><button class="project-arrow" data-action="open-project" data-project-id="${esc(project.id)}" aria-label="${t('viewDetails')}">${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrow', 14)}</button></div>`;
 }
 
 export function attentionItem(task) {
@@ -27,7 +29,8 @@ export { teamMetrics } from '../../core/utils.js';
 
 export function teamRow(user, tasks) {
   const metrics = teamMetrics(user.id, tasks);
-  return `<div class="team-row"><div class="team-member">${avatar(user)}<div class="team-member-copy"><strong>${esc(choose(user.name, user.nameEn || user.name))}</strong><span>${esc(choose(user.jobTitleAr, user.jobTitleEn || user.jobTitleAr))}</span></div></div><div class="team-stat"><strong>${metrics.tasks}</strong> ${t('tasks')}</div><div class="team-progress"><div class="progress-meta"><span>${t('progress')}</span><strong>${metrics.progress}%</strong></div><div class="progress-track"><div class="progress-fill" style="width:${metrics.progress}%"></div></div></div><button class="team-menu" data-action="open-user" data-user-id="${esc(user.id)}">${icon('more', 15)}</button></div>`;
+  const taskUnit = choose(metrics.tasks === 1 ? 'مهمة' : 'مهام', metrics.tasks === 1 ? 'Task' : 'Tasks');
+  return `<div class="team-row"><div class="team-member">${avatar(user)}<div class="team-member-copy"><strong>${esc(choose(user.name, user.nameEn || user.name))}</strong><span>${esc(choose(user.jobTitleAr, user.jobTitleEn || user.jobTitleAr))}</span></div></div><div class="team-stat"><strong>${metrics.tasks}</strong> ${taskUnit}</div><div class="team-progress"><div class="progress-meta"><span>${t('progress')}</span><strong>${metrics.progress}%</strong></div><div class="progress-track"><div class="progress-fill" style="width:${metrics.progress}%"></div></div></div><button class="team-menu" data-action="open-user" data-user-id="${esc(user.id)}">${icon('more', 15)}</button></div>`;
 }
 
 export function pulseChart() {
@@ -44,8 +47,15 @@ export function renderDashboard() {
   const user = state.data?.user || {};
   const userName = user.name || user.email || choose('مستخدم', 'User');
 
-  const totalWeight = projects.reduce((sum, project) => sum + (Number(project.totalWeight) || 0), 0);
-  const portfolioProgress = totalWeight ? Math.round(projects.reduce((sum, project) => sum + (Number(project.progress) || 0) * (Number(project.totalWeight) || 0), 0) / totalWeight) : 0;
+  const activeProjectsList = projects.filter((p) => !p.deletedAt && !p.deleted_at);
+  const activeTasks = tasks.filter((task) => !task.deletedAt && !task.deleted_at && task.status !== 'canceled');
+  const taskTotalWeight = activeTasks.reduce((sum, task) => sum + Number(task.weight || 1), 0);
+  const projectTotalWeight = activeProjectsList.reduce((sum, project) => sum + (Number(project.totalWeight) || 0), 0);
+  const portfolioProgress = taskTotalWeight
+    ? Math.round(activeTasks.reduce((sum, task) => sum + (Number(task.progress) || 0) * Number(task.weight || 1), 0) / taskTotalWeight)
+    : (projectTotalWeight
+      ? Math.round(activeProjectsList.reduce((sum, project) => sum + (Number(project.progress) || 0) * (Number(project.totalWeight) || 0), 0) / projectTotalWeight)
+      : 0);
   const attention = [...tasks].filter((task) => {
     if (isOverdue(task) || task.status === 'blocked') return true;
     if (task.dueDate) {
@@ -68,8 +78,8 @@ export function renderDashboard() {
   const dueSoonCount = stats.dueSoon ?? 0;
   const completedTasksCount = stats.completedTasks ?? tasks.filter(t => t.status === 'done').length;
 
-  return `<div class="welcome-banner"><div class="welcome-copy"><p class="eyebrow">${choose('لوحة قيادة المشاريع', 'PROJECT COMMAND CENTER')}</p><h1>${getTimeBasedGreeting()}، ${esc(choose(userName.replace(/^م\.\s?/, ''), user.nameEn || userName))}</h1><p>${t('welcomeText')}</p></div><div class="welcome-status"><span>${t('portfolioHealth')}</span><strong>${portfolioProgress}%</strong><small>${choose('إنجاز المحفظة الموزون', 'Weighted portfolio progress')}</small></div></div>
-    <div class="metrics-grid">${metricCard(t('activeProjects'), stats.activeProjects || 0, choose(`${projectCount} مشاريع إجمالًا`, `${projectCount} projects total`), 'teal', 'building', 'up')}${metricCard(t('openTasks'), stats.openTasks ?? tasks.length, choose(`${myTasksCount} مسندة لك`, `${myTasksCount} assigned to you`), 'blue', 'checklist')}${metricCard(t('overdue'), overdueTasksCount, choose('تحتاج تصعيدًا ومتابعة', 'Needs escalation and follow-up'), 'red', overdueTasksCount ? 'alert' : 'check', overdueTasksCount ? 'alert' : '')}${metricCard(t('dueThisWeek'), dueSoonCount, choose('موعد قريب', 'Near-term due dates'), 'amber', 'clock')}</div>
+  return `<div class="welcome-banner"><div class="welcome-copy"><p class="eyebrow">${choose('لوحة قيادة المشاريع', 'PROJECT COMMAND CENTER')}</p><h1>${getTimeBasedGreeting()}${state.lang === 'ar' ? '، ' : ', '}${esc(choose(userName.replace(/^م\.\s?/, ''), user.nameEn || userName))}</h1><p>${t('welcomeText')}</p></div><div class="welcome-status"><span>${t('portfolioHealth')}</span><strong>${portfolioProgress}%</strong><small>${choose('إنجاز المحفظة الموزون', 'Weighted portfolio progress')}</small></div></div>
+    <div class="metrics-grid">${metricCard(t('activeProjects'), stats.activeProjects || 0, choose(`${projectCount} ${projectCount === 1 ? 'مشروع' : 'مشاريع'} إجمالًا`, `${projectCount} ${projectCount === 1 ? 'project' : 'projects'} total`), 'teal', 'building', 'up')}${metricCard(t('openTasks'), stats.openTasks ?? tasks.length, choose(`${myTasksCount} مسندة لك`, `${myTasksCount} assigned to you`), 'blue', 'checklist')}${metricCard(t('overdue'), overdueTasksCount, choose('تحتاج تصعيدًا ومتابعة', 'Needs escalation and follow-up'), 'red', overdueTasksCount ? 'alert' : 'check', overdueTasksCount ? 'alert' : '')}${metricCard(t('dueThisWeek'), dueSoonCount, choose('موعد قريب', 'Near-term due dates'), 'amber', 'clock')}</div>
     <div class="content-grid"><div class="stack"><section class="panel"><div class="panel-head"><div><h2 class="panel-title">${t('projectProgress')}</h2><p class="panel-subtitle">${t('projectProgressSub')}</p></div>${can('view_projects') ? `<button class="text-link" data-view="projects">${t('seeAll')} ${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrow', 12)}</button>` : ''}</div><div class="project-list">${projects.length ? projects.slice(0, 5).map(projectRow).join('') : `<div class="empty">${icon('building', 18)}<span>${t('noProjects')}</span></div>`}</div></section>${(isAdmin() || can('manage_users')) ? `<section class="panel"><div class="panel-head"><div><h2 class="panel-title">${t('teamProgress')}</h2><p class="panel-subtitle">${t('teamProgressSub')}</p></div><button class="text-link" data-view="team">${t('seeAll')} ${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrow', 12)}</button></div><div class="team-table">${activeUsers.slice(0, 6).map((member) => teamRow(member, tasks)).join('')}</div></section>` : ''}</div><div class="stack"><section class="panel"><div class="panel-head"><div><h2 class="panel-title">${t('attention')}</h2><p class="panel-subtitle">${t('attentionSub')}</p></div><span class="mini-badge badge-attention" style="padding:6px 8px;">${attention.length}</span></div><div class="attention-list">${attention.length ? attention.map(attentionItem).join('') : `<div class="empty">${icon('check', 18)}<span>${t('noAttention')}</span></div>`}</div></section><section class="panel"><div class="panel-head"><div><h2 class="panel-title">${t('recentPulse')}</h2><p class="panel-subtitle">${t('recentPulseSub')}</p></div><span class="mini-badge badge-pulse" style="padding:6px 8px;">${completedTasksCount} ${t('done')}</span></div>${pulseChart()}</section></div></div>`;
 }
 

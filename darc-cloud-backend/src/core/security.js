@@ -1,5 +1,6 @@
 // Security & Hardening Middlewares for DARC Cloud Backend
-import { getClientIp } from './rate-limit.js';
+import { getClientIp, expandIpv6 } from './rate-limit.js';
+import { isSecureRequest } from './cookie.js';
 
 /**
  * Standard HTTP Security Headers & Strict CSP for API responses.
@@ -52,21 +53,17 @@ export function securityHeadersMiddleware() {
       c.res.headers.set('Referrer-Policy', 'no-referrer');
       c.res.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=()');
       c.res.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
-      c.res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+      c.res.headers.set('Cross-Origin-Resource-Policy', 'same-site');
       c.res.headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
     }
 
-    // HSTS — force HTTPS for 2 years with preload
-    if (c.req.url.startsWith('https://')) {
+    // HSTS — force HTTPS for 2 years with preload (using fail-secure isSecureRequest)
+    if (isSecureRequest(c)) {
       c.res.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
     }
 
-    // No-cache for auth and sensitive mutation endpoints
-    if (
-      path.startsWith('/api/auth/') ||
-      path.startsWith('/api/users/') ||
-      path.startsWith('/api/roles/')
-    ) {
+    // No-cache for all authenticated/sensitive JSON API responses (excluding explicit media streams)
+    if (!isMediaStream && path.startsWith('/api/')) {
       c.res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       c.res.headers.set('Pragma', 'no-cache');
     }
@@ -161,8 +158,9 @@ export async function computeClientFingerprint(c, secret = 'darc_sec_salt') {
     const parts = ip.split('.');
     if (parts.length === 4) subnet = `${parts[0]}.${parts[1]}.${parts[2]}.0`;
   } else if (ip.includes(':')) {
-    const parts = ip.split(':');
-    if (parts.length >= 4) subnet = parts.slice(0, 4).join(':');
+    const expanded = expandIpv6(ip);
+    const parts = expanded.split(':');
+    if (parts.length === 8) subnet = parts.slice(0, 4).join(':');
   }
 
   const raw = `${ua}|${subnet}|${secret}`;
@@ -195,12 +193,15 @@ export async function computeDeviceFingerprint(c, secret = 'darc_sec_salt') {
  */
 export function correlationIdMiddleware() {
   return async (c, next) => {
-    let requestId = c.req.header('x-request-id');
+    const rawHeader = c.req.header('x-request-id');
+    let requestId = (typeof rawHeader === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(rawHeader))
+      ? rawHeader
+      : null;
     if (!requestId) {
       if (typeof crypto !== 'undefined' && crypto.randomUUID) {
         requestId = 'req_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
       } else {
-        requestId = 'req_' + Math.random().toString(36).substr(2, 12);
+        requestId = 'req_' + Math.random().toString(36).slice(2, 14);
       }
     }
     c.set('requestId', requestId);
@@ -245,17 +246,13 @@ export function payloadLimitMiddleware(maxBytes = 2.5 * 1024 * 1024) {
 }
 
 // Allowed frontend origins for CORS and CSRF protection
-const ALLOWED_ORIGINS = [
-  'http://localhost:4318',
-  'http://127.0.0.1:4318',
-  'http://localhost:8787',
-  'http://127.0.0.1:8787',
+const PROD_ALLOWED_ORIGINS = [
   'https://darc-design.bond',
   'https://panel.darc-design.bond',
   'https://api.darc-design.bond'
 ];
 
-export function isAllowedOrigin(originStr) {
+export function isAllowedOrigin(originStr, env = null) {
   if (!originStr || typeof originStr !== 'string') return false;
   if (!originStr.startsWith('http://') && !originStr.startsWith('https://')) return false;
   try {
@@ -264,14 +261,18 @@ export function isAllowedOrigin(originStr) {
     const protocol = parsedUrl.protocol;
     const hostname = parsedUrl.hostname.toLowerCase();
 
-    if (ALLOWED_ORIGINS.includes(origin)) return true;
+    if (PROD_ALLOWED_ORIGINS.includes(origin)) return true;
 
-    // Local development origins (strict hostname match prevents localhost:80@evil.com or localhost.evil.com)
-    if ((protocol === 'http:' || protocol === 'https:') && (hostname === 'localhost' || hostname === '127.0.0.1')) {
-      return true;
-    }
-    if ((protocol === 'http:' || protocol === 'https:') && hostname.endsWith('.darc.local')) {
-      return true;
+    const isProdEnv = env?.ENVIRONMENT === 'production' || env?.NODE_ENV === 'production';
+
+    // Local development origins strictly gated to non-production environments (B8)
+    if (!isProdEnv) {
+      if ((protocol === 'http:' || protocol === 'https:') && (hostname === 'localhost' || hostname === '127.0.0.1')) {
+        return true;
+      }
+      if ((protocol === 'http:' || protocol === 'https:') && hostname.endsWith('.darc.local')) {
+        return true;
+      }
     }
 
     // Production domains MUST strictly use HTTPS (exact portal & API origins only; no wildcard subdomains)
@@ -299,16 +300,17 @@ export function csrfGuardMiddleware() {
   return async (c, next) => {
     const method = c.req.method;
 
-    // Safe read-only & preflight methods + telemetry beacons
-    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS' || c.req.path === '/api/telemetry/heartbeat' || c.req.path === '/api/telemetry/report-error') {
+    // Safe read-only & preflight methods
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
       return next();
     }
 
     const origin = c.req.header('origin');
     const referer = c.req.header('referer');
     const secFetchSite = c.req.header('sec-fetch-site');
+    const isTelemetryBeacon = c.req.path === '/api/telemetry/heartbeat' || c.req.path === '/api/telemetry/report-error';
 
-    // 1. Block explicit cross-site fetch metadata
+    // 1. Block explicit cross-site fetch metadata (including telemetry beacons)
     if (secFetchSite === 'cross-site') {
       return c.json(
         { error: 'طلب محجوب: مصدر غير مصرح به (Cross-Site Request Blocked).' },
@@ -318,7 +320,7 @@ export function csrfGuardMiddleware() {
 
     // 2. Validate Origin if present
     if (origin) {
-      if (!isAllowedOrigin(origin)) {
+      if (!isAllowedOrigin(origin, c.env)) {
         return c.json(
           { error: 'طلب محجوب: مصدر غير مصرح به لمنع تزوير الطلبات (CSRF / Origin Rejected).' },
           403
@@ -329,7 +331,7 @@ export function csrfGuardMiddleware() {
 
     // 3. Fallback: Validate Referer if Origin is omitted
     if (referer) {
-      if (!isAllowedOrigin(referer)) {
+      if (!isAllowedOrigin(referer, c.env)) {
         return c.json(
           { error: 'طلب محجوب: ترويسة المرجع غير مصرح بها (CSRF / Referer Rejected).' },
           403
@@ -338,8 +340,13 @@ export function csrfGuardMiddleware() {
       return next();
     }
 
-    // 4. If neither Origin nor Referer is provided:
-    // Reject all state-changing requests missing Origin/Referer (strict cookie-auth CSRF defense)
+    // Telemetry beacons sent via sendBeacon in non-browser/test environments without Origin/Referer
+    // are still rejected in production unless Origin/Referer matches an allowed origin.
+    if (isTelemetryBeacon && c.env?.ENVIRONMENT !== 'production') {
+      return next();
+    }
+
+    // 4. Reject all state-changing requests missing Origin/Referer (strict cookie-auth CSRF defense)
     return c.json(
       { error: 'طلب محجوب: يجب تحديد مصدر الطلب (Missing Origin/Referer in state-changing request).' },
       403

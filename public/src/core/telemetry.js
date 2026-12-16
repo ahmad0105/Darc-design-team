@@ -110,8 +110,18 @@ export function getNetworkLatencyDiagnostics() {
 const SENSITIVE_KEY_REGEX = /(password|token|secret|authorization|cookie|creditCard|apiKey|turnstile|sessionToken)/i;
 
 /**
+ * Strips query strings and token parameters from route/hash strings so reset/activation tokens never leak into telemetry.
+ */
+export function sanitizeTelemetryRoute(rawRoute = '') {
+  const str = String(rawRoute || '').trim();
+  if (!str) return '#dashboard';
+  const stripped = str.split(/[?&]/)[0].split('=')[0];
+  return stripped || '#dashboard';
+}
+
+/**
  * Deterministic OWASP PII & Credential Scrubber
- * Redacts JWT tokens, secrets, passwords, cards, and session identifiers.
+ * Redacts JWT tokens, secrets, passwords, cards, and session/reset/activation identifiers.
  */
 export function scrubPII(value) {
   if (value === null || value === undefined) return value;
@@ -121,7 +131,7 @@ export function scrubPII(value) {
       .replace(/ey[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*/g, '[REDACTED_JWT]')
       .replace(/\b[A-Fa-f0-9]{32,64}\b/g, '[REDACTED_HASH]')
       .replace(/\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b/g, '[REDACTED_CARD]')
-      .replace(/(password|secret|token|apiKey)=(?:[^\s&]+)/gi, '$1=[REDACTED]');
+      .replace(/(password|secret|token|apiKey|activate|reset)=(?:[^\s&]+)/gi, '$1=[REDACTED]');
   }
   if (Array.isArray(value)) {
     return value.map(scrubPII);
@@ -190,9 +200,15 @@ if (typeof window !== 'undefined') {
     recordBreadcrumb('webgl.guard', 'WebGL Context successfully restored with optimized buffer allocation.');
   }, false);
 
-  // 5D Flight Recorder: Navigation & Route Tracking
+  // 5D Flight Recorder: Navigation & Route Tracking (scrub query/token params)
   window.addEventListener('hashchange', () => {
-    recordBreadcrumb('navigation', `الانتقال إلى: ${window.location.hash || '#dashboard'}`);
+    recordBreadcrumb('navigation', `الانتقال إلى: ${sanitizeTelemetryRoute(window.location.hash || '#dashboard')}`);
+  });
+
+  // Clear in-memory breadcrumbs and error throttles on session logout/expiry
+  window.addEventListener('darc:session-cleared', () => {
+    _breadcrumbs.length = 0;
+    _clientErrorThrottle.clear();
   });
 
   // 5D Flight Recorder: UI Click Interception (Buttons, Nav items, Modals)
@@ -266,7 +282,7 @@ if (typeof window !== 'undefined') {
           : Object.assign(new Error(msg), {
               stack: event?.filename ? `at ${event.filename}:${event.lineno || 0}:${event.colno || 0}` : ''
             });
-        const currentHash = window.location.hash || `#${state.view || 'dashboard'}`;
+        const currentHash = sanitizeTelemetryRoute(window.location.hash || `#${state.view || 'dashboard'}`);
         reportClientError(errObj, {
           errorType: errObj.name || 'UncaughtError',
           service: inferServiceTag(currentHash),
@@ -286,7 +302,7 @@ if (typeof window !== 'undefined') {
         const msg = String(reason?.message || reason || '');
         if (!msg || msg.includes('ResizeObserver loop')) return;
         const errObj = reason instanceof Error ? reason : new Error(msg);
-        const currentHash = window.location.hash || `#${state.view || 'dashboard'}`;
+        const currentHash = sanitizeTelemetryRoute(window.location.hash || `#${state.view || 'dashboard'}`);
         reportClientError(errObj, {
           errorType: errObj.name || 'UnhandledPromiseRejection',
           service: inferServiceTag(reason?.endpoint || currentHash),
@@ -372,7 +388,8 @@ export async function reportClientError(error, context = {}) {
 
   const user = state.data?.user || {};
   const isDemo = isDemoSession();
-  const currentView = context.route || (state.view ? `#${state.view}` : (typeof window !== 'undefined' ? window.location.hash || '#dashboard' : '#dashboard'));
+  const rawView = context.route || (state.view ? `#${state.view}` : (typeof window !== 'undefined' ? window.location.hash || '#dashboard' : '#dashboard'));
+  const currentView = sanitizeTelemetryRoute(rawView);
   const serviceTag = context.service || inferServiceTag(context.endpoint || currentView);
   const viewport = typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'Unknown';
   const payload = {

@@ -9,11 +9,77 @@ import {
 } from '@simplewebauthn/server';
 import { getDB } from '../../core/db.js';
 import { getBootstrapCache } from '../../core/cache.js';
-import { setSessionCookie, isSecureRequest, WEBAUTHN_CHALLENGE_COOKIE_NAME, WEBAUTHN_MFA_COOKIE_NAME } from '../../core/cookie.js';
+import {
+  setSessionCookie,
+  isSecureRequest,
+  WEBAUTHN_CHALLENGE_COOKIE_NAME,
+  HOST_WEBAUTHN_CHALLENGE_COOKIE_NAME,
+  WEBAUTHN_MFA_COOKIE_NAME,
+  HOST_WEBAUTHN_MFA_COOKIE_NAME,
+  getActiveWebAuthnChallengeCookieName,
+  getActiveWebAuthnMfaCookieName
+} from '../../core/cookie.js';
 import { computeClientFingerprint, computeDeviceFingerprint, isAllowedOrigin, runInBackground } from '../../core/security.js';
 import { recordAuthFailure, clearAuthFailure, getClientIp } from '../../core/rate-limit.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
 import { recordLoginDevice } from './devices.service.js';
+import { logAudit } from '../../core/audit.js';
+
+const _usedChallengeCids = new Map();
+const STEP_UP_MAX_AGE_SECONDS = 15 * 60;
+
+async function consumeSingleUseChallenge(supabase, cid, expMs) {
+  if (!cid || typeof cid !== 'string') return false;
+  const now = Date.now();
+  if (_usedChallengeCids.size > 500) {
+    for (const [k, v] of _usedChallengeCids.entries()) {
+      if (now > v) _usedChallengeCids.delete(k);
+    }
+  }
+  if (_usedChallengeCids.has(cid)) return false;
+
+  const expiresAtIso = new Date(Math.max(now + 60000, Number(expMs) || (now + 10 * 60 * 1000))).toISOString();
+  if (supabase) {
+    try {
+      const table = supabase.from?.('webauthn_used_challenges');
+      if (table && typeof table.insert === 'function') {
+        const { error } = await table.insert([{ cid, expires_at: expiresAtIso }]);
+        if (error) {
+          if (error.code === '23505' || String(error.message || '').toLowerCase().includes('duplicate')) {
+            _usedChallengeCids.set(cid, Number(expMs) || (now + 10 * 60 * 1000));
+            return false;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  _usedChallengeCids.set(cid, Number(expMs) || (now + 10 * 60 * 1000));
+  return true;
+}
+
+function readWebAuthnChallengeCookie(c) {
+  return getCookie(c, HOST_WEBAUTHN_CHALLENGE_COOKIE_NAME) || getCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME) || null;
+}
+
+function readWebAuthnMfaCookie(c) {
+  return getCookie(c, HOST_WEBAUTHN_MFA_COOKIE_NAME) || getCookie(c, WEBAUTHN_MFA_COOKIE_NAME) || null;
+}
+
+function clearWebAuthnChallengeCookies(c) {
+  const secure = isSecureRequest(c);
+  if (secure) {
+    deleteCookie(c, HOST_WEBAUTHN_CHALLENGE_COOKIE_NAME, { path: '/', httpOnly: true, secure: true, sameSite: 'Strict' });
+  }
+  deleteCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME, { path: '/', httpOnly: true, secure, sameSite: 'Strict' });
+}
+
+function isStepUpFresh(c) {
+  const authTime = Number(c.get('authTime') || 0);
+  if (!authTime) return true;
+  const ageSec = Math.floor(Date.now() / 1000) - authTime;
+  return ageSec <= STEP_UP_MAX_AGE_SECONDS;
+}
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const MAX_PASSKEYS_PER_ADMIN = 10;
@@ -116,16 +182,19 @@ export async function setPasskey2faPreauthCookie(c, userId) {
   const secret = c.env?.JWT_SECRET;
   if (!secret || !userId) return false;
   const fpt = await computeClientFingerprint(c, secret);
+  const cid = crypto.randomUUID();
   const signed = await signChallengeCookieValue(
-    { userId, fpt, exp: Date.now() + CHALLENGE_TTL_MS },
+    { cid, userId, fpt, exp: Date.now() + CHALLENGE_TTL_MS },
     secret,
     PURPOSE_MFA_PREAUTH
   );
   if (!signed) return false;
-  setCookie(c, WEBAUTHN_MFA_COOKIE_NAME, signed, {
+  const secure = isSecureRequest(c);
+  const cookieName = getActiveWebAuthnMfaCookieName(c);
+  setCookie(c, cookieName, signed, {
     path: '/',
     httpOnly: true,
-    secure: isSecureRequest(c),
+    secure,
     sameSite: 'Strict',
     maxAge: 300
   });
@@ -133,16 +202,25 @@ export async function setPasskey2faPreauthCookie(c, userId) {
 }
 
 function consumePasskey2faPreauthCookie(c) {
+  const secure = isSecureRequest(c);
+  if (secure) {
+    deleteCookie(c, HOST_WEBAUTHN_MFA_COOKIE_NAME, {
+      path: '/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict'
+    });
+  }
   deleteCookie(c, WEBAUTHN_MFA_COOKIE_NAME, {
     path: '/',
     httpOnly: true,
-    secure: isSecureRequest(c),
+    secure,
     sameSite: 'Strict'
   });
 }
 
 async function verifyPasskey2faPreauthCookie(c) {
-  const raw = getCookie(c, WEBAUTHN_MFA_COOKIE_NAME);
+  const raw = readWebAuthnMfaCookie(c);
   if (!raw) return null;
   const parsed = await verifyChallengeCookieValue(raw, c.env?.JWT_SECRET, PURPOSE_MFA_PREAUTH, 'userId');
   if (!parsed) return null;
@@ -161,6 +239,14 @@ function toSafeUserProfile(row) {
 
 // 1. Authenticated Admin Passkey Management Routes (/api/auth/passkeys/*)
 export const passkeyManageApp = new Hono();
+
+// B2: Strictly block impersonated sessions from viewing or modifying Passkeys / 2FA settings
+passkeyManageApp.use('*', async (c, next) => {
+  if (c.get('isImpersonated') || c.get('impersonatedBy')) {
+    return c.json({ error: 'لا يمكن إدارة مفاتيح المرور (Passkeys) أو التحقق الثنائي أثناء وضع المعاينة الإدارية.' }, 403);
+  }
+  await next();
+});
 
 passkeyManageApp.get('/', async (c) => {
   if (c.get('isDemo')) {
@@ -208,6 +294,9 @@ passkeyManageApp.post('/register/options', async (c) => {
   const roleId = c.get('roleId');
   if (!isAdminUserRecord({ id: userId, roleId })) {
     return c.json({ error: 'تسجيل Passkey متاح لحساب مدير النظام فقط.' }, 403);
+  }
+  if (!isStepUpFresh(c)) {
+    return c.json({ error: 'يرجى إعادة تسجيل الدخول مؤخراً قبل تسجيل مفتاح مرور جديد.', code: 'STEP_UP_REQUIRED' }, 403);
   }
   const supabase = getDB(c.env);
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
@@ -276,6 +365,9 @@ passkeyManageApp.post('/register/verify', async (c) => {
   if (!isAdminUserRecord({ id: userId, roleId })) {
     return c.json({ error: 'تسجيل Passkey متاح لحساب مدير النظام فقط.' }, 403);
   }
+  if (!isStepUpFresh(c)) {
+    return c.json({ error: 'يرجى إعادة تسجيل الدخول مؤخراً قبل تسجيل مفتاح مرور جديد.', code: 'STEP_UP_REQUIRED' }, 403);
+  }
   const supabase = getDB(c.env);
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
 
@@ -314,10 +406,16 @@ passkeyManageApp.post('/register/verify', async (c) => {
       requireUserVerification: true
     });
   } catch (err) {
+    const clearedFields = { ...(user.custom_fields || {}) };
+    delete clearedFields.webauthnChallenge;
+    await supabase.from('users').update({ custom_fields: clearedFields, updated_at: new Date().toISOString() }).eq('id', user.id).catch(() => {});
     return c.json({ error: 'فشل التحقق من التوقيع الرقمي لـ Passkey.' }, 400);
   }
 
   if (!verification.verified || !verification.registrationInfo) {
+    const clearedFields = { ...(user.custom_fields || {}) };
+    delete clearedFields.webauthnChallenge;
+    await supabase.from('users').update({ custom_fields: clearedFields, updated_at: new Date().toISOString() }).eq('id', user.id).catch(() => {});
     return c.json({ error: 'لم يتم اعتماد مفتاح المرور.' }, 400);
   }
 
@@ -383,6 +481,9 @@ passkeyManageApp.patch('/settings', async (c) => {
   if (!isAdminUserRecord({ id: userId, roleId })) {
     return c.json({ error: 'غير مصرح.' }, 403);
   }
+  if (!isStepUpFresh(c)) {
+    return c.json({ error: 'يرجى إعادة تسجيل الدخول مؤخراً قبل تعديل إعدادات التحقق الثنائي.', code: 'STEP_UP_REQUIRED' }, 403);
+  }
   const supabase = getDB(c.env);
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
 
@@ -416,6 +517,14 @@ passkeyManageApp.patch('/settings', async (c) => {
 
   if (upErr) return c.json({ error: 'فشل تحديث الإعداد.' }, 500);
 
+  runInBackground(c, logAudit(supabase, {
+    userId: user.id,
+    action: 'update_passkey_2fa',
+    entityType: 'user',
+    entityId: user.id,
+    details: { requirePasskey2fa }
+  }).catch(() => {}));
+
   return c.json({ ok: true, requirePasskey2fa });
 });
 
@@ -427,6 +536,9 @@ passkeyManageApp.delete('/:credId', async (c) => {
   const roleId = c.get('roleId');
   if (!isAdminUserRecord({ id: userId, roleId })) {
     return c.json({ error: 'غير مصرح.' }, 403);
+  }
+  if (!isStepUpFresh(c)) {
+    return c.json({ error: 'يرجى إعادة تسجيل الدخول مؤخراً قبل حذف مفتاح المرور.', code: 'STEP_UP_REQUIRED' }, 403);
   }
   const credId = decodeURIComponent(c.req.param('credId') || '');
   if (!credId) return c.json({ error: 'معرف المفتاح مطلوب.' }, 400);
@@ -457,6 +569,14 @@ passkeyManageApp.delete('/:credId', async (c) => {
 
   if (upErr) return c.json({ error: 'تعذر حذف المفتاح.' }, 500);
 
+  runInBackground(c, logAudit(supabase, {
+    userId: user.id,
+    action: 'delete_passkey',
+    entityType: 'user',
+    entityId: user.id,
+    details: { remainingCount: remaining.length, requirePasskey2fa: nextCustomFields.requirePasskey2fa }
+  }).catch(() => {}));
+
   return c.json({ ok: true, requirePasskey2fa: nextCustomFields.requirePasskey2fa });
 });
 
@@ -470,10 +590,8 @@ passkeyLoginApp.post('/login/options', async (c) => {
 
   const reqBody = await c.req.json().catch(() => ({}));
 
-  // Zero-Enumeration: Only attach allowCredentials when completing the password-2FA step with a verified preauth cookie.
-  // Direct Passkey sign-in (mode === 'direct') uses resident/discoverable credentials cleanly without stale 2FA filtering.
   let allowCredentials = [];
-  const rawPreauth = reqBody.mode === '2fa' ? getCookie(c, WEBAUTHN_MFA_COOKIE_NAME) : null;
+  const rawPreauth = reqBody.mode === '2fa' ? readWebAuthnMfaCookie(c) : null;
   if (rawPreauth) {
     const preauth = await verifyChallengeCookieValue(rawPreauth, c.env.JWT_SECRET, PURPOSE_MFA_PREAUTH, 'userId');
     if (preauth?.userId) {
@@ -500,8 +618,9 @@ passkeyLoginApp.post('/login/options', async (c) => {
     allowCredentials: allowCredentials.length > 0 ? allowCredentials : undefined
   });
 
+  const cid = crypto.randomUUID();
   const signedChallenge = await signChallengeCookieValue(
-    { challenge: options.challenge, rpID, origin, exp: Date.now() + CHALLENGE_TTL_MS },
+    { cid, challenge: options.challenge, rpID, origin, exp: Date.now() + CHALLENGE_TTL_MS },
     c.env.JWT_SECRET,
     PURPOSE_WEBAUTHN_CHALLENGE
   );
@@ -509,10 +628,12 @@ passkeyLoginApp.post('/login/options', async (c) => {
     return c.json({ error: 'تعذر تهيئة تحدي التحقق' }, 500);
   }
 
-  setCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME, signedChallenge, {
+  const secure = isSecureRequest(c);
+  const cookieName = getActiveWebAuthnChallengeCookieName(c);
+  setCookie(c, cookieName, signedChallenge, {
     path: '/',
     httpOnly: true,
-    secure: isSecureRequest(c),
+    secure,
     sameSite: 'Strict',
     maxAge: 300
   });
@@ -526,13 +647,8 @@ passkeyLoginApp.post('/login/verify', async (c) => {
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
   if (!c.env?.JWT_SECRET) return c.json({ error: 'إعدادات المصادقة غير مكتملة' }, 500);
 
-  const rawChallengeCookie = getCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME);
-  deleteCookie(c, WEBAUTHN_CHALLENGE_COOKIE_NAME, {
-    path: '/',
-    httpOnly: true,
-    secure: isSecureRequest(c),
-    sameSite: 'Strict'
-  });
+  const rawChallengeCookie = readWebAuthnChallengeCookie(c);
+  clearWebAuthnChallengeCookies(c);
 
   const challengeData = await verifyChallengeCookieValue(
     rawChallengeCookie,
@@ -540,9 +656,15 @@ passkeyLoginApp.post('/login/verify', async (c) => {
     PURPOSE_WEBAUTHN_CHALLENGE,
     'challenge'
   );
-  if (!challengeData) {
+  if (!challengeData || !challengeData.cid) {
     recordAuthFailure(ip);
     return c.json({ error: 'انتهت صلاحية جلسة التحقق بـ Passkey، يرجى المحاولة مجدداً.' }, 400);
+  }
+
+  const challengeFresh = await consumeSingleUseChallenge(supabase, challengeData.cid, challengeData.exp);
+  if (!challengeFresh) {
+    recordAuthFailure(ip);
+    return c.json({ error: 'تم استخدام رمز التحقق مسبقاً أو انتهت صلاحيته، يرجى إعادة المحاولة.' }, 401);
   }
 
   const body = await c.req.json().catch(() => ({}));
@@ -585,7 +707,7 @@ passkeyLoginApp.post('/login/verify', async (c) => {
   const is2faStep = body.mode === '2fa';
   const preauth = await verifyPasskey2faPreauthCookie(c);
   if (is2faStep) {
-    if (!preauth) {
+    if (!preauth || !preauth.cid) {
       recordAuthFailure(ip);
       return c.json({
         error: 'انتهت صلاحية خطوة كلمة المرور، يرجى إعادة إدخال كلمة المرور والمحاولة مجدداً.'
@@ -596,6 +718,14 @@ passkeyLoginApp.post('/login/verify', async (c) => {
       consumePasskey2faPreauthCookie(c);
       return c.json({
         error: 'مفتاح المرور المختار لا يطابق الحساب الذي تم إدخال كلمة مروره.'
+      }, 401);
+    }
+    const preauthFresh = await consumeSingleUseChallenge(supabase, preauth.cid, preauth.exp);
+    if (!preauthFresh) {
+      recordAuthFailure(ip);
+      consumePasskey2faPreauthCookie(c);
+      return c.json({
+        error: 'تم استخدام جلسة التحقق الثنائي مسبقاً، يرجى إعادة إدخال كلمة المرور.'
       }, 401);
     }
   }
@@ -617,6 +747,16 @@ passkeyLoginApp.post('/login/verify', async (c) => {
     });
   } catch (err) {
     recordAuthFailure(ip);
+    const errMsg = String(err?.message || '');
+    if (/counter/i.test(errMsg)) {
+      runInBackground(c, logAudit(supabase, {
+        userId: matchedUser.id,
+        action: 'passkey_clone_suspected',
+        entityType: 'user',
+        entityId: matchedUser.id,
+        details: { credentialId: matchedPasskey.id, error: errMsg.slice(0, 200) }
+      }).catch(() => {}));
+    }
     return c.json({ error: 'فشل التحقق البيومتري من Apple Passkey.' }, 401);
   }
 
@@ -627,8 +767,7 @@ passkeyLoginApp.post('/login/verify', async (c) => {
 
   clearAuthFailure(ip);
 
-  // Consume any MFA preauth cookie strictly AFTER biometric verification succeeds
-  if (preauth || getCookie(c, WEBAUTHN_MFA_COOKIE_NAME)) {
+  if (preauth || readWebAuthnMfaCookie(c)) {
     consumePasskey2faPreauthCookie(c);
   }
 
@@ -647,39 +786,50 @@ passkeyLoginApp.post('/login/verify', async (c) => {
   if (body.theme === 'dark' || body.theme === 'light') updatedCustomFields.theme = body.theme;
   if (body.lang === 'ar' || body.lang === 'en') updatedCustomFields.lang = body.lang;
 
-  const tokenVer = Number(matchedUser.custom_fields?.tokenVersion || 1);
+  // B12: Synchronously persist updated signCount BEFORE issuing session cookie
+  try {
+    await supabase.from('users').update({
+      custom_fields: updatedCustomFields,
+      last_login_at: nowIso,
+      last_active_at: nowIso,
+      updated_at: nowIso
+    }).eq('id', matchedUser.id);
+  } catch (_) {}
+
+  const tokenVer = Math.max(Number(matchedUser.token_version || 1), Number(matchedUser.custom_fields?.tokenVersion || 1));
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
   const nowSec = Math.floor(Date.now() / 1000);
+  const sid = crypto.randomUUID();
   const jwtPayload = {
     userId: matchedUser.id,
     roleId: matchedUser.role_id,
     v: tokenVer,
     jti: crypto.randomUUID(),
+    sid,
+    iat: nowSec,
+    authTime: nowSec,
+    iss: 'darc-api',
+    aud: 'darc-panel',
     fpt: clientFpt,
     dfpt: clientDeviceFpt,
     exp: nowSec + 7 * 24 * 60 * 60,
     absExp: nowSec + 30 * 24 * 60 * 60
   };
-  const sessionToken = await sign(jwtPayload, c.env.JWT_SECRET);
+  const sessionToken = await sign(jwtPayload, c.env.JWT_SECRET, 'HS256');
   setSessionCookie(c, sessionToken, 604800);
 
   runInBackground(c, (async () => {
     try {
-      await supabase.from('users').update({
-        custom_fields: updatedCustomFields,
-        last_login_at: nowIso,
-        last_active_at: nowIso,
-        updated_at: nowIso
-      }).eq('id', matchedUser.id);
-      await supabase.from('audit_logs').insert([{
-        user_id: matchedUser.id,
+      await logAudit(supabase, {
+        userId: matchedUser.id,
         action: is2faStep ? 'login_password_passkey_2fa' : 'login_passkey',
-        entity_type: 'user',
-        entity_id: matchedUser.id
-      }]);
+        entityType: 'user',
+        entityId: matchedUser.id
+      });
       await recordLoginDevice(c, supabase, matchedUser, {
         jti: jwtPayload.jti,
+        sid,
         authMethod: is2faStep ? 'passkey_2fa' : 'passkey',
         nowIso
       });

@@ -165,7 +165,8 @@ test('--- Cross-Layer Audit Regression Guard Suite ---', async (t) => {
 
     const avatarHtml = avatar({ name: 'Ahmad', avatarUrl: 'https://cdn.example.com/a.png', avatarColor: '#0d6269' }, 'bad"class');
     assert.equal(avatarHtml.includes('bad&quot;class'), true);
-    assert.equal(avatarHtml.includes('this.dataset.bg'), true);
+    assert.equal(avatarHtml.includes('onerror='), false, 'Avatar must not use inline onerror handler (strict CSP)');
+    assert.equal(avatarHtml.includes('data-bg="#0d6269"'), true);
 
     for (const iconName of ['award', 'message', 'hourglass', 'clock', 'chat', 'arrow', 'arrowLeft']) {
       assert.equal(icon(iconName, 14).includes('<svg'), true, `Missing icon SVG for ${iconName}`);

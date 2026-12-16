@@ -239,7 +239,7 @@ export function renderReports() {
 
       <div class="view-toolbar-end report-toolbar-end">
         <span class="mini-badge report-badge-count">
-          ${icon('target', 12)} ${filteredProjects.length} ${choose('مشاريع مشمولة', 'projects analyzed')} · ${filteredTasks.length} ${choose('مهمة', 'tasks')}
+          ${icon('target', 12)} ${filteredProjects.length} ${choose(filteredProjects.length === 1 ? 'مشروع مشمول' : 'مشاريع مشمولة', filteredProjects.length === 1 ? 'project analyzed' : 'projects analyzed')} · ${filteredTasks.length} ${choose(filteredTasks.length === 1 ? 'مهمة' : 'مهام', filteredTasks.length === 1 ? 'task' : 'tasks')}
         </span>
       </div>
     </div>
@@ -849,8 +849,8 @@ function renderDrawingsSubmittalsTab(filteredDocs, filteredProjects) {
           </button>
         </div>
 
-        <div class="table-wrap">
-          <table class="data-table">
+        <div class="table-wrap report-drawings-table-wrap">
+          <table class="data-table report-drawings-table">
             <thead>
               <tr>
                 <th>${choose('اسم المخطط / الملف', 'File / Blueprint Name')}</th>
@@ -858,7 +858,7 @@ function renderDrawingsSubmittalsTab(filteredDocs, filteredProjects) {
                 <th>${choose('الحالة', 'Status')}</th>
                 <th>${choose('الحجم', 'Size')}</th>
                 <th>${choose('تاريخ الرفع', 'Date')}</th>
-                <th style="text-align:end;">${choose('المعاينة والتحميل', 'Actions')}</th>
+                <th class="report-drawings-actions-col">${choose('المعاينة والتحميل', 'Actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -870,28 +870,28 @@ function renderDrawingsSubmittalsTab(filteredDocs, filteredProjects) {
 
                 return `
                   <tr>
-                    <td>
-                      <div style="display:flex;align-items:center;gap:8px;cursor:pointer;" data-action="preview-doc" data-doc-id="${esc(doc.id)}">
-                        <span style="color:var(--brand-teal);">${icon('document', 16)}</span>
-                        <div>
-                          <strong style="display:block;font-size:13px;color:var(--ink);">${esc(doc.originalName || doc.name || 'Drawing.pdf')}</strong>
-                          <span style="font-size:10.5px;color:var(--muted);">${esc(doc.mimeType || 'application/pdf')}</span>
+                    <td class="report-drawings-file-cell">
+                      <div class="report-drawings-file-wrap" data-action="preview-doc" data-doc-id="${esc(doc.id)}">
+                        <span class="report-drawings-file-icon">${icon('document', 15)}</span>
+                        <div class="report-drawings-file-copy">
+                          <strong title="${esc(doc.originalName || doc.name || 'Drawing.pdf')}">${esc(doc.originalName || doc.name || 'Drawing.pdf')}</strong>
+                          <span>${esc(doc.mimeType || 'application/pdf')}</span>
                         </div>
                       </div>
                     </td>
-                    <td>
+                    <td class="report-drawings-proj-cell">
                       <span class="badge badge-teal" style="font-size:10.5px;">${esc(proj ? proj.code : '—')}</span>
-                      <span style="font-size:11px;color:var(--ink);margin-inline-start:4px;">${esc(proj ? choose(proj.nameAr, proj.nameEn) : '—')}</span>
+                      <span class="report-drawings-proj-name" title="${esc(proj ? choose(proj.nameAr, proj.nameEn) : '')}">${esc(proj ? choose(proj.nameAr, proj.nameEn) : '—')}</span>
                     </td>
-                    <td>
+                    <td style="white-space:nowrap;">
                       <span class="status-badge ${esc(doc.status || 'draft')}">
                         ${esc(statusText(doc.status || 'draft'))}
                       </span>
                     </td>
-                    <td style="font-size:12px;color:var(--ink-soft);">${sizeMB}</td>
-                    <td style="font-size:12px;color:var(--ink-soft);">${dateLabel(doc.createdAt, true)}</td>
-                    <td style="text-align:end;">
-                      <div style="display:inline-flex;gap:4px;">
+                    <td style="font-size:12px;color:var(--ink-soft);white-space:nowrap;">${sizeMB}</td>
+                    <td style="font-size:12px;color:var(--ink-soft);white-space:nowrap;">${dateLabel(doc.createdAt, true)}</td>
+                    <td class="report-drawings-actions-col">
+                      <div class="report-drawings-actions-group">
                         <button class="btn btn-ghost btn-sm" data-action="preview-doc" data-doc-id="${esc(doc.id)}" title="${choose('معاينة', 'Preview')}">
                           ${icon('eye', 14)}
                         </button>

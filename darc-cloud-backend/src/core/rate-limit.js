@@ -34,6 +34,10 @@ const _uploadTracker = new Map();
 
 // ip -> { count: number, resetAt: number }
 const _forgotPwTracker = new Map();
+// email -> { count: number, resetAt: number }
+const _forgotPwEmailTracker = new Map();
+const FORGOT_PW_EMAIL_MAX = 4;
+const FORGOT_PW_EMAIL_WINDOW_MS = 15 * 60 * 1000;
 
 // email / ip -> { count: number, resetAt: number } (Adaptive Risk-Based Turnstile Escalation)
 export const ACCOUNT_FALLBACK_MAX = 3;
@@ -89,6 +93,9 @@ function maybeCleanup() {
   for (const [key, item] of _forgotPwTracker.entries()) {
     if (now > item.resetAt) _forgotPwTracker.delete(key);
   }
+  for (const [key, item] of _forgotPwEmailTracker.entries()) {
+    if (now > item.resetAt) _forgotPwEmailTracker.delete(key);
+  }
   const maxLadderMs = ACCOUNT_FALLBACK_BACKOFF_LADDER_MS[ACCOUNT_FALLBACK_BACKOFF_LADDER_MS.length - 1];
   for (const [email, item] of _accountFallbackFailures.entries()) {
     if (now > item.resetAt + maxLadderMs) _accountFallbackFailures.delete(email);
@@ -103,6 +110,10 @@ export function getClientIp(c) {
   if (cfIp) {
     return cfIp.trim();
   }
+  // In production behind Cloudflare, never trust spoofable X-Forwarded-For / X-Real-IP headers (B9)
+  if (c.env?.ENVIRONMENT === 'production' || c.env?.NODE_ENV === 'production') {
+    return 'unknown';
+  }
   const xff = c.req.header('x-forwarded-for');
   if (xff) {
     return xff.split(',')[0].trim();
@@ -111,16 +122,59 @@ export function getClientIp(c) {
 }
 
 /**
+ * Expands compressed IPv6 addresses (handling :: shorthand) into 8 canonical 4-hex-digit hextets.
+ */
+export function expandIpv6(ip) {
+  if (!ip || typeof ip !== 'string' || !ip.includes(':')) return ip || '';
+  const clean = ip.trim().toLowerCase().split('%')[0];
+  const halves = clean.split('::');
+  if (halves.length > 2) return clean;
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0) return clean;
+  const full = halves.length === 2
+    ? [...left, ...Array(missing).fill('0'), ...right]
+    : left;
+  if (full.length !== 8) return clean;
+  return full.map((h) => h.padStart(4, '0')).join(':');
+}
+
+/**
  * Normalizes IP addresses for rate limiting:
- * Groups IPv6 into /64 subnets to prevent rotating ephemeral interface ID attacks.
+ * Expands compressed IPv6 and groups into exact /64 subnets to prevent rotating interface ID attacks.
  */
 export function getIpRateLimitKey(ip) {
   if (!ip) return '127.0.0.1';
   if (ip.includes(':')) {
-    const parts = ip.split(':');
+    const expanded = expandIpv6(ip);
+    const parts = expanded.split(':');
+    if (parts.length === 8) {
+      return parts.slice(0, 4).join(':') + '::/64';
+    }
     return parts.slice(0, 4).join(':') + '::/64';
   }
   return ip;
+}
+
+/**
+ * Per-email rate limit guard for /forgot-password (prevents distributed IP email bombing).
+ */
+export function isForgotPasswordEmailRateLimited(email) {
+  const clean = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!clean) return false;
+  maybeCleanup();
+  const now = Date.now();
+  const entry = _forgotPwEmailTracker.get(clean);
+  if (entry && now < entry.resetAt && entry.count >= FORGOT_PW_EMAIL_MAX) {
+    return true;
+  }
+  if (!entry || now >= entry.resetAt) {
+    safeSetMap(_forgotPwEmailTracker, clean, { count: 1, resetAt: now + FORGOT_PW_EMAIL_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+  return false;
 }
 
 /**

@@ -1,6 +1,6 @@
 
 import { state } from './state.js';
-import { api, API_BASE, invalidateBootstrapEtag, markPendingLogout, clearPendingLogout, flushPendingLogout, PENDING_LOGOUT_KEY } from './api.js';
+import { api, API_BASE, invalidateBootstrapEtag, markPendingLogout, clearPendingLogout, flushPendingLogout, PENDING_LOGOUT_KEY, clearAllClientSessionData } from './api.js';
 import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
 import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
@@ -8,7 +8,7 @@ import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.j
 import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows, buildAssigneeChipsHtml, renderCollaboratorDropdownHtml, renderLibraryDropdownHtml, renderPrimaryAssigneeDropdownHtml } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
 import { exportPortfolioXLS, exportProjectXLS, exportProjectPDF, exportPortfolioPDF, openProjectModal, openCloneModal } from '../features/projects/projects.js';
-import { renderActivation, renderLogin, renderResetPassword, openForcePasswordModal } from '../features/auth/auth.js';
+import { renderActivation, renderLogin, renderResetPassword, openForcePasswordModal, getPendingActivationToken, getPendingResetToken, clearPendingAuthTokens } from '../features/auth/auth.js';
 import { registerAdminPasskey } from '../features/auth/passkey-client.js';
 import { playNotificationChime, isDemoSession, ensureRealtimeConnected, updateNotificationDotInDom, notifyStateMutation, recordRecentLocalMutation } from './realtime.js';
 import { openTemplateModal, getNextAvailableTemplateCode, isTemplateCodeReserved } from '../features/templates/templates.js';
@@ -975,8 +975,8 @@ export async function handleClick(event) {
       renderApp(); 
     } else {
       const authRoute = resolveAuthHashRoute(window.location.hash);
-      if (authRoute?.mode === 'activate') renderActivation(authRoute.token);
-      else if (authRoute?.mode === 'reset') renderResetPassword(authRoute.token);
+      if (authRoute?.mode === 'activate') renderActivation(authRoute.token || getPendingActivationToken());
+      else if (authRoute?.mode === 'reset') renderResetPassword(authRoute.token || getPendingResetToken());
       else {
         const currentEmail = document.getElementById('login-email')?.value || '';
         const currentPass = document.getElementById('login-password')?.value || '';
@@ -1085,29 +1085,14 @@ export async function handleClick(event) {
       logoutSynced = true;
     } catch (_) {}
     if (logoutSynced) clearPendingLogout();
-    else markPendingLogout('logout');
-    setSessionIndicator(false);
-    docBlobManager.clear();
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('darc_user_id');
+    else {
+      markPendingLogout('logout');
+      showToast(choose('أنت دون اتصال: سيتم إنهاء الجلسة على الخادم تلقائياً عند عودة الإنترنت.', 'Offline: server session revocation queued and will run on reconnect.'), false);
     }
-    try {
-      await clearOfflineBootstrap();
-    } catch (e) {
-      try {
-        localStorage.removeItem('darc_offline_bootstrap');
-        localStorage.removeItem('darc_offline_mutations_queue');
-        localStorage.removeItem('darc_offline_queue');
-      } catch (err) {}
-    }
-    invalidateBootstrapEtag();
+    await clearAllClientSessionData({ broadcast: true, reason: 'logout' });
     resetPrefetchSchedule();
     resetSessionWorkspaceFilters();
-    state._adminPasskeys = null;
-    state._adminPasskeysLoading = false;
-    state._requirePasskey2fa = false;
-    state.data = null;
-    state.view = 'login';
+    clearPendingAuthTokens();
     if (typeof history !== 'undefined' && history.replaceState) {
       history.replaceState(null, '', '#login');
     } else if (typeof window !== 'undefined') {
@@ -1176,29 +1161,14 @@ export async function handleClick(event) {
       logoutAllSynced = true;
     } catch (_) {}
     if (logoutAllSynced) clearPendingLogout();
-    else markPendingLogout('logout-all');
-    setSessionIndicator(false);
-    docBlobManager.clear();
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('darc_user_id');
+    else {
+      markPendingLogout('logout-all');
+      showToast(choose('أنت دون اتصال: سيتم إنهاء جلسات كافة الأجهزة تلقائياً عند عودة الإنترنت.', 'Offline: sign-out-all queued and will revoke all devices on reconnect.'), false);
     }
-    try {
-      await clearOfflineBootstrap();
-    } catch (e) {
-      try {
-        localStorage.removeItem('darc_offline_bootstrap');
-        localStorage.removeItem('darc_offline_mutations_queue');
-        localStorage.removeItem('darc_offline_queue');
-      } catch (err) {}
-    }
-    invalidateBootstrapEtag();
+    await clearAllClientSessionData({ broadcast: true, reason: 'logout_all' });
     resetPrefetchSchedule();
     resetSessionWorkspaceFilters();
-    state._adminPasskeys = null;
-    state._adminPasskeysLoading = false;
-    state._requirePasskey2fa = false;
-    state.data = null;
-    state.view = 'login';
+    clearPendingAuthTokens();
     if (typeof history !== 'undefined' && history.replaceState) {
       history.replaceState(null, '', '#login');
     } else if (typeof window !== 'undefined') {
@@ -4749,8 +4719,10 @@ export async function init() {
     }
   }
 
-  // Instant 0ms Paint: If offline cache is available, pre-render workspace immediately
-  const cachedData = getOfflineBootstrap();
+  // Only pre-paint offline bootstrap synchronously when genuinely offline;
+  // when online, render neutral loading shell until /api/bootstrap verifies the HttpOnly session
+  const isOfflineStart = typeof navigator !== 'undefined' && !navigator.onLine;
+  const cachedData = isOfflineStart ? getOfflineBootstrap() : null;
   let deepLinkOpened = false;
   if (cachedData && cachedData.user) {
     state.data = cachedData;
@@ -4858,16 +4830,9 @@ export function startLiveSync() {
     }
     if (!hasSessionIndicator()) {
       if (state.data?.user) {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.removeItem('darc_user_id');
-        }
-        docBlobManager.clear();
-        try { clearOfflineBootstrap(); } catch (e) {}
-        state.data = null;
-        state.view = 'login';
-        if (typeof window.disconnectSupabaseRealtime === 'function') {
-          window.disconnectSupabaseRealtime('cookie_deleted_poll');
-        }
+        await clearAllClientSessionData({ broadcast: true, reason: 'cookie_deleted_poll' });
+        resetPrefetchSchedule();
+        resetSessionWorkspaceFilters();
         window.location.hash = '#login';
         renderLogin();
         return;
@@ -4910,21 +4875,14 @@ export function startLiveSync() {
   if (typeof window.cookieStore !== 'undefined' && typeof window.cookieStore.addEventListener === 'function' && !window._darcCookieListenerBound) {
     window._darcCookieListenerBound = true;
     try {
-      window.cookieStore.addEventListener('change', (event) => {
+      window.cookieStore.addEventListener('change', async (event) => {
         const deleted = event.deleted || [];
-        const isSessionCleared = deleted.some(c => c.name === 'darc_logged_in' || c.name === 'darc_session');
+        const isSessionCleared = deleted.some(c => c.name === 'darc_logged_in' || c.name === 'darc_session' || c.name === '__Host-darc_session');
         if (isSessionCleared || !hasSessionIndicator()) {
           if (state.data?.user) {
-            if (typeof localStorage !== 'undefined') {
-              localStorage.removeItem('darc_user_id');
-            }
-            docBlobManager.clear();
-            try { clearOfflineBootstrap(); } catch (e) {}
-            state.data = null;
-            state.view = 'login';
-            if (typeof window.disconnectSupabaseRealtime === 'function') {
-              window.disconnectSupabaseRealtime('cookie_deleted_event');
-            }
+            await clearAllClientSessionData({ broadcast: true, reason: 'cookie_deleted_event' });
+            resetPrefetchSchedule();
+            resetSessionWorkspaceFilters();
             window.location.hash = '#login';
             renderLogin();
           }

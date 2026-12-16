@@ -37,19 +37,88 @@ export async function flushPendingLogout() {
   } catch (e) {}
   if (!mode) return false;
   const endpoint = mode === 'logout-all' ? '/api/auth/logout-all' : '/api/auth/logout';
-  try {
-    const res = await fetch(API_BASE + endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include'
-    });
-    if (res.ok || res.status === 401) {
-      clearPendingLogout();
-      setSessionIndicator(false);
-      return true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(API_BASE + endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include'
+      });
+      if (res.ok || res.status === 401) {
+        clearPendingLogout();
+        setSessionIndicator(false);
+        return true;
+      }
+    } catch (e) {}
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 400));
     }
-  } catch (e) {}
+  }
   return false;
+}
+
+const SESSION_STORAGE_KEYS_TO_PURGE = [
+  'darc_diagnostics_cache_v2',
+  'darc_analytics_cache_v2',
+  'darc_notif_channels_cache',
+  'darc_trash_cache',
+  'darc_last_route',
+  'darc_bootstrap_etag',
+  'darc_sid'
+];
+
+export async function clearAllClientSessionData({ broadcast = true, reason = 'logout' } = {}) {
+  invalidateBootstrapEtag();
+  setSessionIndicator(false);
+  docBlobManager.clear();
+  if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
+    try { window.disconnectSupabaseRealtime(reason); } catch (e) {}
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem('darc_user_id');
+      localStorage.removeItem('darc_offline_bootstrap');
+      localStorage.removeItem('darc_offline_queue');
+      localStorage.removeItem('darc_offline_mutations_queue');
+    } catch (e) {}
+  }
+  if (typeof sessionStorage !== 'undefined') {
+    for (const key of SESSION_STORAGE_KEYS_TO_PURGE) {
+      try { sessionStorage.removeItem(key); } catch (e) {}
+    }
+  }
+  try {
+    await clearOfflineBootstrap();
+  } catch (e) {}
+
+  state._adminPasskeys = null;
+  state._adminPasskeysLoading = false;
+  state._requirePasskey2fa = false;
+  state.trash = null;
+  state.trashLoaded = false;
+  state._trashFetching = false;
+  state.data = null;
+  state.view = 'login';
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('darc:session-cleared', { detail: { reason } }));
+    } catch (e) {}
+
+    if (broadcast) {
+      const ts = Date.now();
+      if (window._darcBroadcastChannel) {
+        try {
+          window._darcBroadcastChannel.postMessage({ type: 'AUTH_LOGOUT', reason, ts });
+        } catch (e) {}
+      }
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('darc_logout_ts', String(ts));
+        } catch (e) {}
+      }
+    }
+  }
 }
 
 export function invalidateBootstrapEtag() {
@@ -125,8 +194,9 @@ export async function api(path, options = {}) {
     return { ok: true, queued: true, offline: true, id: item?.id, ...simResult };
   }
 
-  // If a prior offline logout hasn't been synced to the server yet, flush it before protected requests
-  if (!isAuth && typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY)) {
+  // If a prior offline logout hasn't been synced to the server yet, flush it before protected requests or new logins
+  const shouldFlushLogout = !isAuth || path === '/api/auth/login' || path === '/api/auth/passkey/login/verify';
+  if (shouldFlushLogout && typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY)) {
     await flushPendingLogout();
   }
 
@@ -134,18 +204,8 @@ export async function api(path, options = {}) {
 
   // Zero-Trust Session Guard: If cookies were deleted and route is not a public auth route, reject immediately
   if (!isAuth && !hasSession) {
-    invalidateBootstrapEtag();
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('darc_user_id');
-    }
-    docBlobManager.clear();
-    clearOfflineBootstrap();
-    state.data = null;
-    state.view = 'login';
+    await clearAllClientSessionData({ broadcast: true, reason: 'cookie_deleted' });
     if (typeof window !== 'undefined') {
-      if (typeof window.disconnectSupabaseRealtime === 'function') {
-        window.disconnectSupabaseRealtime('cookie_deleted');
-      }
       if (window.location.hash !== '#login') {
         window.location.hash = '#login';
       }
@@ -223,19 +283,8 @@ export async function api(path, options = {}) {
     try { payload = JSON.parse(text); } catch(e) {}
     
     if (response.status === 401) {
-      invalidateBootstrapEtag();
-      setSessionIndicator(false);
-      if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
-        window.disconnectSupabaseRealtime('unauthorized_401');
-      }
       if (path !== '/api/auth/login') {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.removeItem('darc_user_id');
-        }
-        docBlobManager.clear();
-        try { clearOfflineBootstrap(); } catch (e) {}
-        state.data = null;
-        state.view = 'login';
+        await clearAllClientSessionData({ broadcast: true, reason: 'unauthorized_401' });
         if (typeof window !== 'undefined') {
           if (window.location.hash !== '#login') {
             window.location.hash = '#login';
@@ -244,6 +293,9 @@ export async function api(path, options = {}) {
             window.renderLogin();
           }
         }
+      } else {
+        invalidateBootstrapEtag();
+        setSessionIndicator(false);
       }
     }
     
@@ -379,4 +431,5 @@ export async function api(path, options = {}) {
 
 if (typeof window !== 'undefined') {
   window.api = api;
+  window.clearAllClientSessionData = clearAllClientSessionData;
 }

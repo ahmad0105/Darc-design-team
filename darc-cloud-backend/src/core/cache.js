@@ -30,13 +30,17 @@ export async function getUserTokenRecord(supabase, userId) {
     return { ver: 0, status: 'inactive', roleId: 'team_member', notFound: true, time: now };
   }
   const cached = _userTokenVersions.get(userId);
-  // 30 seconds TTL: protects DB from polling floods while ensuring instant revocation
-  if (cached && (now - cached.time < 30000)) {
+  // Short 5s TTL reduces cross-isolate revocation lag while protecting DB from burst polling
+  if (cached && (now - cached.time < 5000)) {
     return cached;
   }
-  return supabase.from('users').select('status, role_id, custom_fields').eq('id', userId).maybeSingle().then(({ data, error }) => {
+  try {
+    let userRes = await supabase.from('users').select('status, role_id, token_version, custom_fields').eq('id', userId).maybeSingle();
+    if (userRes?.error && (userRes.error.code === '42703' || userRes.error.code === 'PGRST204' || String(userRes.error.message || '').includes('token_version'))) {
+      userRes = await supabase.from('users').select('status, role_id, custom_fields').eq('id', userId).maybeSingle();
+    }
+    const { data, error } = userRes || {};
     if (error) {
-      // Transient DB/network error: fail closed for this request without poisoning the 30s cache
       return { ver: 0, status: 'inactive', roleId: 'team_member', transientError: true, time: now };
     }
     if (!data) {
@@ -44,17 +48,45 @@ export async function getUserTokenRecord(supabase, userId) {
       _userTokenVersions.set(userId, record);
       return record;
     }
-    const ver = Number(data?.custom_fields?.tokenVersion || 1);
+    const ver = Math.max(Number(data?.token_version || 1), Number(data?.custom_fields?.tokenVersion || 1));
     const status = data?.status || 'active';
     const roleId = data?.role_id || 'team_member';
     const nowSec = Math.floor(now / 1000);
     const revokedJtis = Array.isArray(data?.custom_fields?.revokedJtis)
       ? data.custom_fields.revokedJtis.filter((r) => r && r.jti && (!r.exp || r.exp > nowSec))
       : [];
-    const record = { ver, status, roleId, revokedJtis, time: now };
+    const revokedSids = new Set();
+
+    // Also load durable revocations from public.revoked_sessions (if table exists)
+    try {
+      const revTable = supabase.from?.('revoked_sessions');
+      if (revTable && typeof revTable.select === 'function') {
+        const revRes = await revTable
+          .select('jti, sid, expires_at')
+          .eq('user_id', userId);
+        if (!revRes?.error && Array.isArray(revRes?.data)) {
+          for (const row of revRes.data) {
+            const expMs = row.expires_at ? Date.parse(row.expires_at) : Infinity;
+            if (Number.isFinite(expMs) && expMs <= now) continue;
+            if (row.jti && !revokedJtis.some((r) => r.jti === row.jti)) {
+              revokedJtis.push({ jti: row.jti, exp: Math.floor(expMs / 1000) });
+            }
+            if (row.sid) revokedSids.add(row.sid);
+          }
+        }
+      }
+    } catch (_) {}
+
+    const record = { ver, status, roleId, revokedJtis, revokedSids: Array.from(revokedSids), time: now };
     _userTokenVersions.set(userId, record);
     return record;
-  }).catch(() => ({ ver: 0, status: 'inactive', roleId: 'team_member', transientError: true, time: now }));
+  } catch (_) {
+    return { ver: 0, status: 'inactive', roleId: 'team_member', transientError: true, time: now };
+  }
+}
+
+export function invalidateUserTokenRecord(userId) {
+  if (userId) _userTokenVersions.delete(userId);
 }
 
 export async function getUserTokenVersion(supabase, userId) {
@@ -69,8 +101,8 @@ export function setUserTokenVersion(userId, ver) {
   }
 }
 
-export function addRevokedJti(userId, jti, exp = 0) {
-  if (!userId || !jti) return;
+export function addRevokedJti(userId, jti, exp = 0, sid = null) {
+  if (!userId || (!jti && !sid)) return;
   const now = Date.now();
   const nowSec = Math.floor(now / 1000);
   const cached = _userTokenVersions.get(userId);
@@ -78,8 +110,12 @@ export function addRevokedJti(userId, jti, exp = 0) {
     const existing = Array.isArray(cached.revokedJtis)
       ? cached.revokedJtis.filter((r) => r && r.jti && r.jti !== jti && (!r.exp || r.exp > nowSec))
       : [];
-    const updated = [...existing, { jti, exp: exp || (nowSec + 7 * 24 * 3600) }].slice(-25);
-    _userTokenVersions.set(userId, { ...cached, revokedJtis: updated, time: now });
+    const updatedJtis = jti
+      ? [...existing, { jti, exp: exp || (nowSec + 7 * 24 * 3600) }]
+      : existing;
+    const updatedSids = new Set(Array.isArray(cached.revokedSids) ? cached.revokedSids : []);
+    if (sid) updatedSids.add(sid);
+    _userTokenVersions.set(userId, { ...cached, revokedJtis: updatedJtis, revokedSids: Array.from(updatedSids), time: now });
   }
 }
 

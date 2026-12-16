@@ -1,6 +1,6 @@
 import { state } from '../../core/state.js';
 import { api } from '../../core/api.js';
-import { choose, esc, icon, statusDot } from '../../core/utils.js';
+import { choose, esc, icon, statusDot, isSafeMediaUrl } from '../../core/utils.js';
 import { getNetworkLatencyDiagnostics, measureApiPing } from '../../core/telemetry.js';
 import { isDemoSession, getRealtimeDiagnostics } from '../../core/realtime.js';
 import { getPendingMutations } from '../../core/offline.js';
@@ -15,6 +15,18 @@ let _selectedUserId = 'all';
 let _selectedSeverity = 'all';
 let _selectedStatus = 'all';
 let _selectedService = 'all';
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('darc:session-cleared', () => {
+    _cachedDiagnostics = null;
+    _lastFetchedAt = 0;
+    _inFlightPromise = null;
+    _selectedUserId = 'all';
+    _selectedSeverity = 'all';
+    _selectedStatus = 'all';
+    _selectedService = 'all';
+  });
+}
 
 try {
   if (typeof sessionStorage !== 'undefined') {
@@ -359,6 +371,12 @@ function renderDiagnosticsInnerHtml() {
           ${users.map(u => {
             const isSelected = _selectedUserId === u.userId;
             const hasActive = (u.activeIncidents || 0) > 0;
+            const matchedStateUser = (state.data?.users || []).find(su => su.id === u.userId);
+            const displayName = choose(u.name || matchedStateUser?.name || '', u.nameEn || matchedStateUser?.nameEn || u.name || '');
+            const displayInitials = (displayName || 'US').trim().split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase() || displayName.slice(0, 2).toUpperCase();
+            const avatarColor = /^#[0-9a-f]{3,8}$/i.test(u.avatarColor || matchedStateUser?.avatarColor || '') ? (u.avatarColor || matchedStateUser?.avatarColor) : '#0d6269';
+            const avatarUrl = u.avatarUrl || matchedStateUser?.avatarUrl || '';
+            const safeAvatarUrl = (avatarUrl && isSafeMediaUrl(avatarUrl)) ? avatarUrl : '';
             return `
               <div
                 class="diag-user-card user-diag-card ${isSelected ? 'is-active' : ''}"
@@ -367,13 +385,15 @@ function renderDiagnosticsInnerHtml() {
                 title="${choose('انقر لعرض الحوادث الخاصة بهذا المستخدم فقط', 'Click to view only incidents for this user')}"
               >
                 <div style="display:flex;align-items:center;gap:10px;">
-                  <div style="width:34px;height:34px;border-radius:50%;background:${/^#[0-9a-f]{3,8}$/i.test(u.avatarColor || '') ? u.avatarColor : '#0d6269'};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;flex-shrink:0;">
-                    ${esc((u.name || 'US').slice(0, 2))}
+                  <div style="width:34px;height:34px;border-radius:50%;background:${safeAvatarUrl ? 'transparent' : avatarColor};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;flex-shrink:0;overflow:hidden;border:1px solid rgba(13,98,105,0.18);">
+                    ${safeAvatarUrl
+                      ? `<img src="${esc(safeAvatarUrl)}" alt="${esc(displayName)}" loading="lazy" decoding="async" data-bg="${esc(avatarColor)}" data-initials="${esc(displayInitials)}" data-img-fallback="avatar" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" />`
+                      : esc(displayInitials)}
                   </div>
                   <div style="flex:1;min-width:0;">
                     <div style="display:flex;align-items:center;gap:6px;justify-content:space-between;">
                       <div style="font-size:12px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                        ${esc(choose(u.name || '', u.nameEn || u.name || ''))}
+                        ${esc(displayName)}
                       </div>
                       ${u.isRealAccount ? `
                         <span style="background:rgba(16,185,129,0.12);color:#059669;border:1px solid rgba(16,185,129,0.25);font-size:9px;font-weight:700;padding:1px 5px;border-radius:4px;flex-shrink:0;display:inline-flex;align-items:center;gap:3px;">

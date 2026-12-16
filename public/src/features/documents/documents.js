@@ -332,10 +332,8 @@ function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin
                 >
                   ${esc(doc.originalName)}
                 </h4>
-                <div style="display:flex;align-items:center;gap:6px;margin-top:3px;font-size:11px;color:var(--muted);">
-                  <span>${sizeFormatted}</span>
-                  <span>•</span>
-                  <span>${dateLabel(doc.createdAt, true)}</span>
+                <div class="doc-card-meta" style="display:flex;align-items:center;gap:6px;margin-top:3px;font-size:11px;color:var(--muted);">
+                  <span>${esc(sizeFormatted)} · ${esc(dateLabel(doc.createdAt, true))}</span>
                 </div>
                 ${renderSupersededNotice(doc, docMap)}
               </div>

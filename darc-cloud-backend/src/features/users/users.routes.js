@@ -7,6 +7,7 @@ import { hasPermission } from '../../utils/permissions.js';
 import { computeClientFingerprint, computeDeviceFingerprint, runInBackground } from '../../core/security.js';
 import { autoTranslateEntity } from '../../core/translate.service.js';
 import { sendEmail } from '../email/email.service.js';
+import { hashPassword as hashPasswordV2, validatePasswordStrength, incrementUserTokenVersion } from '../auth/password.utils.js';
 
 const isValidEntityId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(id);
 const PRIVILEGED_ROLES = new Set(['admin', 'owner', 'superadmin']);
@@ -521,28 +522,15 @@ app.delete('/:id', requireManageUsers, async (c) => {
   if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام تعطيل أو حذف حسابات مدراء النظام.' }, 403);
   }
-  const currentVer = Number(user.custom_fields?.tokenVersion || 1);
-  const nextVer = currentVer + 1;
-  const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
+  const incRes = await incrementUserTokenVersion(supabase, targetId, user.custom_fields || {}, 1);
+  const newFields = incRes.nextFields || { ...(user.custom_fields || {}), tokenVersion: incRes.nextVer };
   const { error } = await supabase.from('users').update({ status: 'inactive', custom_fields: newFields, updated_at: new Date().toISOString() }).eq('id', targetId);
   if (error) throw error;
-  setUserTokenVersion(targetId, nextVer);
   setUserStatus(targetId, 'inactive');
-  invalidateUsersCache();
   invalidateBootstrapCache();
+  runInBackground(c, logAudit(supabase, { userId: currentUserId, action: 'deactivate_user', entityType: 'user', entityId: targetId }).catch(() => {}));
   return c.json({ ok: true });
 });
-
-async function hashPassword(password) {
-  const { default: crypto } = await import('node:crypto');
-  const salt = crypto.randomBytes(16).toString('hex');
-  return new Promise((resolve, reject) => {
-    crypto.scrypt(password, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (err, derivedKey) => {
-      if (err) reject(err);
-      else resolve(`${salt}:${derivedKey.toString('hex')}`);
-    });
-  });
-}
 
 app.post('/:id/force-password', requireManageUsers, async (c) => {
   const targetId = c.req.param('id');
@@ -556,29 +544,27 @@ app.post('/:id/force-password', requireManageUsers, async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const rawPassword = body.newPassword !== undefined ? body.newPassword : body.password;
   const newPassword = typeof rawPassword === 'string' ? rawPassword : '';
-  if (newPassword.length < 10) return c.json({ error: 'كلمة المرور قصيرة جداً (10 أحرف كحد أدنى).' }, 400);
-  if (newPassword.length > 256) return c.json({ error: 'كلمة المرور تتجاوز الحد الأقصى المسموح به (256 حرفاً).' }, 400);
+  const pwCheck = validatePasswordStrength(newPassword);
+  if (!pwCheck.ok) return c.json({ error: pwCheck.error }, 400);
 
-  const { data: user } = await supabase.from('users').select('role_id, custom_fields').eq('id', targetId).maybeSingle();
+  const { data: user } = await supabase.from('users').select('role_id, email, custom_fields').eq('id', targetId).maybeSingle();
   if (!user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
   if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام تغيير كلمة مرور حسابات مدراء النظام.' }, 403);
   }
-  const currentVer = Number(user.custom_fields?.tokenVersion || 1);
-  const nextVer = currentVer + 1;
-  const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
+  const incRes = await incrementUserTokenVersion(supabase, targetId, user.custom_fields || {}, 1);
+  const newFields = { ...(incRes.nextFields || user.custom_fields || {}), tokenVersion: incRes.nextVer };
   delete newFields.resetToken;
   delete newFields.resetTokenHash;
   delete newFields.resetExpiresAt;
 
-  const hashedNew = await hashPassword(newPassword);
+  const hashedNew = await hashPasswordV2(newPassword);
   const updates = { password_hash: hashedNew, status: 'active', custom_fields: newFields, updated_at: new Date().toISOString() };
   const { error } = await supabase.from('users').update(updates).eq('id', targetId);
   if (error) throw error;
-  setUserTokenVersion(targetId, nextVer);
   setUserStatus(targetId, 'active');
-  invalidateUsersCache();
   invalidateBootstrapCache();
+  runInBackground(c, logAudit(supabase, { userId: currentUserId, action: 'force_password_reset', entityType: 'user', entityId: targetId }).catch(() => {}));
   return c.json({ ok: true });
 });
 
@@ -591,10 +577,14 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
     return c.json({ error: 'محظور: لا يمكن دعوة حساب مدير ومطور النظام.' }, 403);
   }
   const supabase = c.get('supabase');
-  const { data: user, error } = await supabase.from('users').select('id, role_id, email, name, name_en').eq('id', targetId).maybeSingle();
+  const { data: user, error } = await supabase.from('users').select('id, role_id, status, email, name, name_en').eq('id', targetId).maybeSingle();
   if (error || !user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
   if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام دعوة حسابات برتبة مدير النظام.' }, 403);
+  }
+  // B4: Invites are strictly restricted to pending (unactivated) accounts to prevent overwriting active accounts or bypassing 2FA
+  if (user.status !== 'pending') {
+    return c.json({ error: 'لا يمكن إرسال رابط تفعيل لحساب مفعل بالفعل. استخدم إعادة تعيين كلمة المرور بدلاً من ذلك.' }, 400);
   }
   if (!user.email) return c.json({ error: 'لا يوجد بريد إلكتروني لهذا المستخدم.' }, 400);
 
@@ -637,6 +627,8 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
     console.warn('[Invite Email Error]', err.message);
   }
 
+  runInBackground(c, logAudit(supabase, { userId: currentUserId, action: 'invite_user', entityType: 'user', entityId: targetId }).catch(() => {}));
+
   return c.json({
     ok: true,
     emailSent,
@@ -649,6 +641,10 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
 app.post('/:id/impersonate', requireAdmin, async (c) => {
   if (c.get('isDemo')) {
     return c.json({ error: 'محظور: خاصية تقمص الحسابات معطلة تماماً في بيئة العرض التجريبية.' }, 403);
+  }
+  // B2: Strictly block chained impersonation (impersonated sessions cannot impersonate another user)
+  if (c.get('isImpersonated') || c.get('impersonatedBy')) {
+    return c.json({ error: 'محظور: لا يمكن بدء جلسة معاينة جديدة من داخل جلسة معاينة حالية.' }, 403);
   }
   const targetId = c.req.param('id');
   if (!isValidEntityId(targetId)) return c.json({ error: 'معرف غير صالح' }, 400);
@@ -665,8 +661,9 @@ app.post('/:id/impersonate', requireAdmin, async (c) => {
   const { sign } = await import('hono/jwt');
   const { setSessionCookie } = await import('../../core/cookie.js');
   const secret = c.env.JWT_SECRET;
-  const tokenVer = Number(user.custom_fields?.tokenVersion || 1);
-  const exp = Math.floor(Date.now() / 1000) + 60 * 60 * 4; // Strict 4-hour fixed cap
+  const tokenVer = Math.max(Number(user.token_version || 1), Number(user.custom_fields?.tokenVersion || 1));
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exp = nowSec + 60 * 60 * 4; // Strict 4-hour fixed cap
   const clientFpt = await computeClientFingerprint(c, secret);
   const clientDeviceFpt = await computeDeviceFingerprint(c, secret);
   const token = await sign({
@@ -674,6 +671,9 @@ app.post('/:id/impersonate', requireAdmin, async (c) => {
     roleId: user.role_id,
     v: tokenVer,
     jti: crypto.randomUUID(),
+    iat: nowSec,
+    iss: 'darc-api',
+    aud: 'darc-panel',
     fpt: clientFpt,
     dfpt: clientDeviceFpt,
     impBy: currentUserId,
@@ -681,7 +681,7 @@ app.post('/:id/impersonate', requireAdmin, async (c) => {
     noExtend: true,
     exp,
     absExp: exp
-  }, secret);
+  }, secret, 'HS256');
   setSessionCookie(c, token, 60 * 60 * 4);
   await logAudit(supabase, { userId: currentUserId, action: 'impersonate', entityType: 'user', entityId: targetId });
   return c.json({ ok: true, user: { id: user.id, roleId: user.role_id } });

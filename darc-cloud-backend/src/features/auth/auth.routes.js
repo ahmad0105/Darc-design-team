@@ -1,16 +1,23 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
-import { setSessionCookie, clearSessionCookie, getSessionToken } from '../../core/cookie.js';
-import { verify, sign } from 'hono/jwt';
+import { setSessionCookie, clearSessionCookie } from '../../core/cookie.js';
+import { sign } from 'hono/jwt';
 import crypto from 'node:crypto';
-import { Buffer } from 'node:buffer';
 import { toCamelCase } from '../../utils/transformers.js';
-import { invalidateUsersCache, setUserTokenVersion, setUserStatus } from '../../core/cache.js';
+import { setUserStatus, invalidateUsersCache } from '../../core/cache.js';
 import { computeClientFingerprint, computeDeviceFingerprint, runInBackground } from '../../core/security.js';
-import { recordAuthFailure, clearAuthFailure, getClientIp } from '../../core/rate-limit.js';
+import { recordAuthFailure, clearAuthFailure, getClientIp, isForgotPasswordEmailRateLimited } from '../../core/rate-limit.js';
 import { setPasskey2faPreauthCookie } from './passkeys.routes.js';
 import { sendEmail } from '../email/email.service.js';
 import { recordLoginDevice, listUserDevices, revokeUserDevice, getDemoDevices } from './devices.service.js';
+import { logAudit } from '../../core/audit.js';
+import {
+  verifyPassword,
+  hashPassword,
+  validatePasswordStrength,
+  incrementUserTokenVersion,
+  MAX_PASSWORD_LENGTH
+} from './password.utils.js';
 
 const app = new Hono();
 
@@ -19,8 +26,6 @@ app.use('*', async (c, next) => {
   await next();
 });
 
-const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
-const MAX_PASSWORD_LENGTH = 256;
 const MAX_ABSOLUTE_SESSION_SECONDS = 30 * 24 * 60 * 60;
 
 function sha256Hex(val) {
@@ -31,72 +36,49 @@ function escapeHtml(val) {
   return String(val ?? '').replace(/[&<>'"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch]));
 }
 
-async function verifyPassword(password, stored) {
-  if (typeof password !== 'string' || !password || password.length > MAX_PASSWORD_LENGTH || !stored || !stored.includes(':')) return false;
-  const [salt, digest] = stored.split(':');
-  if (!salt || !digest) return false;
-  return new Promise((resolve) => {
-    crypto.scrypt(password, salt, 64, SCRYPT_OPTIONS, (err, derivedKey) => {
-      if (err) resolve(false);
-      else {
-        const computed = derivedKey.toString('hex');
-        const left = Buffer.from(computed, 'hex');
-        const right = Buffer.from(digest, 'hex');
-        if (left.length !== right.length) resolve(false);
-        else resolve(crypto.timingSafeEqual(left, right));
-      }
-    });
-  });
-}
-
-async function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  return new Promise((resolve, reject) => {
-    crypto.scrypt(password, salt, 64, SCRYPT_OPTIONS, (err, derivedKey) => {
-      if (err) reject(err);
-      else resolve(`${salt}:${derivedKey.toString('hex')}`);
-    });
-  });
-}
-
-// Helper: get userId from JWT cookie (for routes mounted outside or inspected directly)
-async function getUserIdFromCookie(c) {
-  const token = getSessionToken(c);
-  if (!token) return null;
-  try {
-    const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
-    if (payload.userId === 'usr_demo' || payload.isDemo) return null;
-    return payload.userId || null;
-  } catch (e) {
-    return null;
-  }
-}
-
 app.post('/forgot-password', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const supabase = c.get('supabase');
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   if (!email) return c.json({ error: 'البريد الإلكتروني مطلوب' }, 400);
+  const uniformResponse = { ok: true, message: 'إذا كان البريد مسجلاً لدينا، ستصلك رسالة قريباً.' };
   if (email === 'demo@darc-design.bond' || email === 'demo@darc.local') {
-    return c.json({ ok: true, message: 'إذا كان البريد مسجلاً لدينا، ستصلك رسالة قريباً.' });
+    return c.json(uniformResponse);
   }
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
 
-  const { data: user } = await supabase
-    .from('users')
-    .select('id, name, name_en, email, custom_fields')
-    .eq('email', email)
-    .eq('status', 'active')
-    .maybeSingle();
-  
-  if (user) {
-    const resetToken = crypto.randomBytes(24).toString('hex');
-    const resetTokenHash = sha256Hex(resetToken);
-    const resetExpiresAt = new Date(Date.now() + 3600000).toISOString();
-    const newFields = { ...(user.custom_fields || {}), resetTokenHash, resetExpiresAt };
-    delete newFields.resetToken;
-    const { error: updateErr } = await supabase.from('users').update({ custom_fields: newFields }).eq('id', user.id);
-    if (!updateErr) {
+  // B9: Per-email rate limit (silent uniform response to prevent account enumeration)
+  if (isForgotPasswordEmailRateLimited(email)) {
+    return c.json(uniformResponse);
+  }
+
+  // B11: Uniform timing via runInBackground so response time never reveals account existence
+  const bgForgot = async () => {
+    try {
+      const { data: user } = await supabase
+        .from('users')
+        .select('id, name, name_en, email, custom_fields')
+        .eq('email', email)
+        .eq('status', 'active')
+        .maybeSingle();
+
+      if (!user) return;
+
+      const resetToken = crypto.randomBytes(24).toString('hex');
+      const resetTokenHash = sha256Hex(resetToken);
+      const resetExpiresAt = new Date(Date.now() + 3600000).toISOString();
+      const newFields = { ...(user.custom_fields || {}), resetTokenHash, resetExpiresAt };
+      delete newFields.resetToken;
+      const { error: updateErr } = await supabase.from('users').update({ custom_fields: newFields }).eq('id', user.id);
+      if (updateErr) return;
+
+      await logAudit(supabase, {
+        userId: user.id,
+        action: 'forgot_password_requested',
+        entityType: 'user',
+        entityId: user.id
+      }).catch(() => {});
+
       const userName = user.name || user.name_en || 'عضو فريق دارك';
       const safeUserName = escapeHtml(userName);
       const resetUrl = `https://panel.darc-design.bond/#reset-password?token=${resetToken}`;
@@ -115,17 +97,17 @@ app.post('/forgot-password', async (c) => {
         </div>
       `;
 
-      const emailTask = sendEmail(c.env, {
+      await sendEmail(c.env, {
         to: user.email,
         subject,
         html,
         text: `مرحباً ${userName}،\n\nلإعادة تعيين كلمة المرور الخاصة بحسابك، يرجى فتح الرابط التالي:\n${resetUrl}\n\nهذا الرابط صالح لمدة ساعة واحدة.`
-      }).catch(err => console.warn('[ForgotPassword Email Error]', err.message));
+      }).catch((err) => console.warn('[ForgotPassword Email Error]', err.message));
+    } catch (_) {}
+  };
 
-      runInBackground(c, emailTask);
-    }
-  }
-  return c.json({ ok: true, message: 'إذا كان البريد مسجلاً لدينا، ستصلك رسالة قريباً.' });
+  runInBackground(c, bgForgot());
+  return c.json(uniformResponse);
 });
 
 app.post('/reset-password', async (c) => {
@@ -139,8 +121,8 @@ app.post('/reset-password', async (c) => {
     recordAuthFailure(ip);
     return c.json({ error: 'الرابط غير صالح أو منتهي الصلاحية.' }, 400);
   }
-  if (newPassword.length < 10) return c.json({ error: 'كلمة المرور يجب أن تكون 10 أحرف على الأقل.' }, 400);
-  if (newPassword.length > MAX_PASSWORD_LENGTH) return c.json({ error: 'كلمة المرور تتجاوز الحد الأقصى المسموح به (256 حرفاً).' }, 400);
+  const pwCheck = validatePasswordStrength(newPassword);
+  if (!pwCheck.ok) return c.json({ error: pwCheck.error }, 400);
 
   const tokenHash = sha256Hex(token);
   const { data: user } = await supabase
@@ -154,7 +136,10 @@ app.post('/reset-password', async (c) => {
     return c.json({ error: 'الرابط منتهي الصلاحية أو غير صحيح.' }, 400);
   }
 
-  const currentVer = Number(user.custom_fields?.tokenVersion || 1);
+  const emailCheck = validatePasswordStrength(newPassword, user.email);
+  if (!emailCheck.ok) return c.json({ error: emailCheck.error }, 400);
+
+  const currentVer = Math.max(Number(user.token_version || 1), Number(user.custom_fields?.tokenVersion || 1));
   const nextVer = currentVer + 1;
   const newFields = { ...user.custom_fields, tokenVersion: nextVer };
   delete newFields.resetToken;
@@ -162,18 +147,38 @@ app.post('/reset-password', async (c) => {
   delete newFields.resetExpiresAt;
 
   const hashedNew = await hashPassword(newPassword);
-  const { error: updateErr } = await supabase.from('users').update({
+  const nowIso = new Date().toISOString();
+
+  // B7: Atomic conditional update prevents TOCTOU double-use of the same reset token
+  const updatePayload = {
     password_hash: hashedNew,
+    token_version: nextVer,
     custom_fields: newFields,
-    updated_at: new Date().toISOString()
-  }).eq('id', user.id);
-  if (updateErr) {
+    updated_at: nowIso
+  };
+  let updateQ = supabase.from('users').update(updatePayload).eq('id', user.id);
+  if (typeof updateQ.eq === 'function' && user.custom_fields?.resetTokenHash) {
+    updateQ = updateQ.eq('custom_fields->>resetTokenHash', tokenHash);
+  }
+  let updateRes = await updateQ;
+  if (updateRes?.error && (updateRes.error.code === '42703' || updateRes.error.code === 'PGRST204' || String(updateRes.error.message || '').includes('token_version'))) {
+    delete updatePayload.token_version;
+    updateRes = await supabase.from('users').update(updatePayload).eq('id', user.id);
+  }
+  if (updateRes?.error) {
     return c.json({ error: 'فشل تحديث كلمة المرور، يرجى المحاولة لاحقاً.' }, 500);
   }
 
   clearAuthFailure(ip);
-  setUserTokenVersion(user.id, nextVer);
+  await incrementUserTokenVersion(null, user.id, newFields, currentVer);
   invalidateUsersCache();
+
+  runInBackground(c, logAudit(supabase, {
+    userId: user.id,
+    action: 'reset_password_completed',
+    entityType: 'user',
+    entityId: user.id
+  }).catch(() => {}));
 
   // Enforce mandatory Apple Passkey 2FA even after password reset so compromised email never bypasses MFA
   if (user.custom_fields?.requirePasskey2fa === true && Array.isArray(user.custom_fields?.passkeys) && user.custom_fields.passkeys.length > 0) {
@@ -186,25 +191,31 @@ app.post('/reset-password', async (c) => {
     });
   }
 
-  // Issue session cookie with new tokenVersion & client device fingerprint (capped at 30d absolute ceiling)
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
   const nowSec = Math.floor(Date.now() / 1000);
+  const sid = crypto.randomUUID();
   const payload = {
     userId: user.id,
     roleId: user.role_id,
     v: nextVer,
     jti: crypto.randomUUID(),
+    sid,
+    iat: nowSec,
+    authTime: nowSec,
+    iss: 'darc-api',
+    aud: 'darc-panel',
     fpt: clientFpt,
     dfpt: clientDeviceFpt,
     exp: nowSec + 7 * 24 * 60 * 60,
     absExp: nowSec + MAX_ABSOLUTE_SESSION_SECONDS
   };
-  const sessionToken = await sign(payload, c.env.JWT_SECRET);
+  const sessionToken = await sign(payload, c.env.JWT_SECRET, 'HS256');
   setSessionCookie(c, sessionToken, 604800);
 
   runInBackground(c, recordLoginDevice(c, supabase, user, {
     jti: payload.jti,
+    sid,
     authMethod: 'password_reset'
   }).catch(() => {}));
 
@@ -216,21 +227,24 @@ app.post('/logout-all', async (c) => {
     clearSessionCookie(c);
     return c.json({ ok: true, isDemo: true });
   }
-  const userId = c.get('userId') || await getUserIdFromCookie(c);
-  if (userId) {
-    const supabase = c.get('supabase');
-    if (supabase) {
-      const { data: user } = await supabase.from('users').select('custom_fields').eq('id', userId).maybeSingle();
-      if (user) {
-        const currentVer = Number(user.custom_fields?.tokenVersion || 1);
-        const nextVer = currentVer + 1;
-        const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
-        const { error: updateErr } = await supabase.from('users').update({ custom_fields: newFields }).eq('id', userId);
-        if (!updateErr) {
-          setUserTokenVersion(userId, nextVer);
-          invalidateUsersCache();
-        }
-      }
+  // B2: Block impersonated sessions from revoking the target user's sessions
+  if (c.get('isImpersonated') || c.get('impersonatedBy')) {
+    return c.json({ error: 'لا يمكن تسجيل الخروج من جميع الأجهزة أثناء وضع المعاينة الإدارية.' }, 403);
+  }
+  const userId = c.get('userId');
+  if (!userId) return c.json({ error: 'غير مصرح.' }, 401);
+
+  const supabase = c.get('supabase');
+  if (supabase) {
+    const { data: user } = await supabase.from('users').select('custom_fields').eq('id', userId).maybeSingle();
+    if (user) {
+      await incrementUserTokenVersion(supabase, userId, user.custom_fields || {}, 1);
+      await logAudit(supabase, {
+        userId,
+        action: 'logout_all_sessions',
+        entityType: 'user',
+        entityId: userId
+      }).catch(() => {});
     }
   }
   clearSessionCookie(c);
@@ -241,7 +255,11 @@ app.post('/change-password', async (c) => {
   if (c.get('isDemo')) {
     return c.json({ ok: true, isDemo: true });
   }
-  const userId = c.get('userId') || await getUserIdFromCookie(c);
+  // B2: Block impersonated sessions from changing target user's password
+  if (c.get('isImpersonated') || c.get('impersonatedBy')) {
+    return c.json({ error: 'لا يمكن تغيير كلمة المرور أثناء وضع المعاينة الإدارية.' }, 403);
+  }
+  const userId = c.get('userId');
   if (!userId) return c.json({ error: 'غير مصرح.' }, 401);
 
   const ip = getClientIp(c);
@@ -250,15 +268,19 @@ app.post('/change-password', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const oldPassword = typeof body.oldPassword === 'string' ? body.oldPassword : '';
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
-  if (newPassword.length < 10) return c.json({ error: 'كلمة المرور يجب أن تكون 10 أحرف على الأقل.' }, 400);
-  if (newPassword.length > MAX_PASSWORD_LENGTH || oldPassword.length > MAX_PASSWORD_LENGTH) {
+  if (oldPassword.length > MAX_PASSWORD_LENGTH) {
     return c.json({ error: 'كلمة المرور تتجاوز الحد الأقصى المسموح به (256 حرفاً).' }, 400);
   }
+  const pwCheck = validatePasswordStrength(newPassword);
+  if (!pwCheck.ok) return c.json({ error: pwCheck.error }, 400);
   if (newPassword === oldPassword) return c.json({ error: 'كلمة المرور الجديدة يجب أن تكون مختلفة عن كلمة المرور الحالية.' }, 400);
 
-  const { data: user } = await supabase.from('users').select('id, role_id, status, password_hash, custom_fields').eq('id', userId).maybeSingle();
+  const { data: user } = await supabase.from('users').select('id, email, role_id, status, password_hash, custom_fields').eq('id', userId).maybeSingle();
   if (!user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
   if (user.status !== 'active') return c.json({ error: 'الحساب غير مفعل.' }, 403);
+
+  const emailCheck = validatePasswordStrength(newPassword, user.email);
+  if (!emailCheck.ok) return c.json({ error: emailCheck.error }, 400);
 
   const isValid = await verifyPassword(oldPassword, user.password_hash);
   if (!isValid) {
@@ -267,9 +289,9 @@ app.post('/change-password', async (c) => {
   }
 
   clearAuthFailure(ip);
-  const currentVer = Number(user.custom_fields?.tokenVersion || 1);
-  const nextVer = currentVer + 1;
-  const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
+  const incRes = await incrementUserTokenVersion(supabase, userId, user.custom_fields || {}, 1);
+  const nextVer = incRes.nextVer;
+  const newFields = { ...(incRes.nextFields || user.custom_fields || {}), tokenVersion: nextVer };
   delete newFields.resetToken;
   delete newFields.resetTokenHash;
   delete newFields.resetExpiresAt;
@@ -282,32 +304,40 @@ app.post('/change-password', async (c) => {
   }).eq('id', userId);
   if (error) throw error;
 
-  setUserTokenVersion(userId, nextVer);
-  invalidateUsersCache();
+  runInBackground(c, logAudit(supabase, {
+    userId,
+    action: 'change_password',
+    entityType: 'user',
+    entityId: userId
+  }).catch(() => {}));
 
-  // Re-issue fresh cookie for current session with incremented version & client device fingerprint
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
   const nowSec = Math.floor(Date.now() / 1000);
+  const sid = crypto.randomUUID();
   const payload = {
     userId: user.id,
     roleId: user.role_id,
     v: nextVer,
     jti: crypto.randomUUID(),
+    sid,
+    iat: nowSec,
+    authTime: nowSec,
+    iss: 'darc-api',
+    aud: 'darc-panel',
     fpt: clientFpt,
     dfpt: clientDeviceFpt,
     exp: nowSec + 7 * 24 * 60 * 60,
     absExp: nowSec + MAX_ABSOLUTE_SESSION_SECONDS
   };
-  const sessionToken = await sign(payload, c.env.JWT_SECRET);
+  const sessionToken = await sign(payload, c.env.JWT_SECRET, 'HS256');
   setSessionCookie(c, sessionToken, 604800);
 
-  if (!c.get('isImpersonated') && !c.get('impersonatedBy')) {
-    runInBackground(c, recordLoginDevice(c, supabase, user, {
-      jti: payload.jti,
-      authMethod: 'password_change'
-    }).catch(() => {}));
-  }
+  runInBackground(c, recordLoginDevice(c, supabase, user, {
+    jti: payload.jti,
+    sid,
+    authMethod: 'password_change'
+  }).catch(() => {}));
 
   return c.json({ ok: true });
 });
@@ -324,14 +354,9 @@ app.post('/activate', async (c) => {
     recordAuthFailure(ip);
     return c.json({ error: 'رمز التفعيل غير صالح.' }, 400);
   }
-  if (password.length < 10) {
-    return c.json({ error: 'كلمة المرور يجب ألا تقل عن 10 أحرف' }, 400);
-  }
-  if (password.length > MAX_PASSWORD_LENGTH) {
-    return c.json({ error: 'كلمة المرور تتجاوز الحد الأقصى المسموح به (256 حرفاً).' }, 400);
-  }
+  const pwCheck = validatePasswordStrength(password);
+  if (!pwCheck.ok) return c.json({ error: pwCheck.error }, 400);
 
-  // Strictly verify token (SHA-256 hashed at rest, with legacy plaintext compatibility) & expiration
   const hashedInvite = `sha256:${sha256Hex(token)}`;
   const { data: user, error: findErr } = await supabase
     .from('users')
@@ -344,6 +369,12 @@ app.post('/activate', async (c) => {
     return c.json({ error: 'رمز التفعيل غير صالح أو تم استخدامه مسبقاً.' }, 400);
   }
 
+  // B4: Strictly require user.status === 'pending' so active accounts cannot be overwritten via invite links
+  if (user.status !== 'pending') {
+    recordAuthFailure(ip);
+    return c.json({ error: 'هذا الحساب مفعل مسبقاً. يرجى تسجيل الدخول أو استخدام إعادة تعيين كلمة المرور.' }, 400);
+  }
+
   if (user.invite_expires_at) {
     const expMs = Date.parse(user.invite_expires_at);
     if (!Number.isFinite(expMs) || expMs < Date.now()) {
@@ -352,6 +383,9 @@ app.post('/activate', async (c) => {
     }
   }
 
+  const emailCheck = validatePasswordStrength(password, user.email);
+  if (!emailCheck.ok) return c.json({ error: emailCheck.error }, 400);
+
   clearAuthFailure(ip);
   const nextVer = Math.max(1, Number(user.custom_fields?.tokenVersion || 0) + 1);
   const hashedNew = await hashPassword(password);
@@ -359,48 +393,93 @@ app.post('/activate', async (c) => {
   delete userFields.resetToken;
   delete userFields.resetTokenHash;
   delete userFields.resetExpiresAt;
-  const { data: updatedUser, error: updateErr } = await supabase
-    .from('users')
-    .update({
-      password_hash: hashedNew,
-      status: 'active',
-      invite_token: null,
-      invite_expires_at: null,
-      custom_fields: userFields,
-      updated_at: new Date().toISOString()
-    })
-    .eq('id', user.id)
-    .select('id, name, name_en, email, role_id, status, avatar_color')
-    .single();
 
-  if (updateErr) {
-    console.error('[Activate Error]', updateErr.message);
-    return c.json({ error: 'فشل تفعيل الحساب، يرجى المحاولة لاحقاً.' }, 500);
+  // B7: Atomic conditional update (id + status='pending') prevents TOCTOU double-activation
+  const updateData = {
+    password_hash: hashedNew,
+    status: 'active',
+    invite_token: null,
+    invite_expires_at: null,
+    token_version: nextVer,
+    custom_fields: userFields,
+    updated_at: new Date().toISOString()
+  };
+
+  let actRes = await supabase
+    .from('users')
+    .update(updateData)
+    .eq('id', user.id)
+    .eq('status', 'pending')
+    .select('id, name, name_en, email, role_id, status, avatar_color')
+    .maybeSingle();
+
+  if (actRes?.error && (actRes.error.code === '42703' || actRes.error.code === 'PGRST204' || String(actRes.error.message || '').includes('token_version'))) {
+    delete updateData.token_version;
+    actRes = await supabase
+      .from('users')
+      .update(updateData)
+      .eq('id', user.id)
+      .eq('status', 'pending')
+      .select('id, name, name_en, email, role_id, status, avatar_color')
+      .maybeSingle();
   }
 
-  setUserTokenVersion(user.id, nextVer);
+  if (actRes?.error) {
+    console.error('[Activate Error]', actRes.error.message);
+    return c.json({ error: 'فشل تفعيل الحساب، يرجى المحاولة لاحقاً.' }, 500);
+  }
+  const updatedUser = actRes?.data;
+  if (!updatedUser) {
+    return c.json({ error: 'تم استخدام رابط التفعيل مسبقاً.' }, 400);
+  }
+
+  await incrementUserTokenVersion(null, user.id, userFields, nextVer - 1);
   setUserStatus(user.id, 'active');
   invalidateUsersCache();
 
-  // Issue session cookie so user is logged in with client device fingerprint
+  runInBackground(c, logAudit(supabase, {
+    userId: user.id,
+    action: 'activate_account',
+    entityType: 'user',
+    entityId: user.id
+  }).catch(() => {}));
+
+  // B4: Enforce mandatory Passkey 2FA if passkeys already exist on this account
+  if (user.custom_fields?.requirePasskey2fa === true && Array.isArray(user.custom_fields?.passkeys) && user.custom_fields.passkeys.length > 0) {
+    const preauthSet = await setPasskey2faPreauthCookie(c, user.id);
+    return c.json({
+      ok: true,
+      requiresPasskey2fa: true,
+      email: user.email,
+      preauthReady: Boolean(preauthSet)
+    });
+  }
+
   const clientFpt = await computeClientFingerprint(c, c.env.JWT_SECRET);
   const clientDeviceFpt = await computeDeviceFingerprint(c, c.env.JWT_SECRET);
   const nowSec = Math.floor(Date.now() / 1000);
+  const sid = crypto.randomUUID();
   const payload = {
     userId: updatedUser.id,
     roleId: updatedUser.role_id,
     v: nextVer,
     jti: crypto.randomUUID(),
+    sid,
+    iat: nowSec,
+    authTime: nowSec,
+    iss: 'darc-api',
+    aud: 'darc-panel',
     fpt: clientFpt,
     dfpt: clientDeviceFpt,
     exp: nowSec + 7 * 24 * 60 * 60,
     absExp: nowSec + MAX_ABSOLUTE_SESSION_SECONDS
   };
-  const sessionToken = await sign(payload, c.env.JWT_SECRET);
+  const sessionToken = await sign(payload, c.env.JWT_SECRET, 'HS256');
   setSessionCookie(c, sessionToken, 604800);
 
   runInBackground(c, recordLoginDevice(c, supabase, updatedUser, {
     jti: payload.jti,
+    sid,
     authMethod: 'invite_activate'
   }).catch(() => {}));
 
@@ -425,7 +504,8 @@ app.get('/devices', async (c) => {
 
   const isImpersonated = Boolean(c.get('isImpersonated') || c.get('impersonatedBy'));
   const currentJti = isImpersonated ? null : (c.get('sessionJti') || null);
-  const devices = await listUserDevices(supabase, userId, { currentJti, isImpersonated });
+  const currentSid = isImpersonated ? null : (c.get('sessionSid') || null);
+  const devices = await listUserDevices(supabase, userId, { currentJti, currentSid, isImpersonated });
 
   return c.json({
     ok: true,
@@ -453,6 +533,15 @@ app.delete('/devices/:deviceId', async (c) => {
   if (!res.ok) {
     return c.json({ error: res.error }, res.status || 400);
   }
+
+  runInBackground(c, logAudit(supabase, {
+    userId,
+    action: 'revoke_device',
+    entityType: 'user',
+    entityId: userId,
+    details: { deviceId }
+  }).catch(() => {}));
+
   return c.json(res);
 });
 

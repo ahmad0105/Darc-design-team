@@ -92,9 +92,14 @@ test('Timeframe Telemetry & IP Deduplication Suite', async (t) => {
       assert.strictEqual(typeof tf.visits, 'number', `${key}.visits must be a number`);
       assert.strictEqual(typeof tf.uniqueVisitors, 'number', `${key}.uniqueVisitors must be a number`);
       assert.ok(tf.visits >= tf.uniqueVisitors, `${key}.visits (${tf.visits}) must be >= uniqueVisitors (${tf.uniqueVisitors})`);
+      assert.ok(analytics.stats.totalVisits >= tf.visits, `totalVisits (${analytics.stats.totalVisits}) must be >= ${key}.visits (${tf.visits})`);
       assert.ok(tf.labelAr, `${key}.labelAr must be defined`);
       assert.ok(tf.labelEn, `${key}.labelEn must be defined`);
     }
+    assert.ok(
+      analytics.stats.totalVisits >= analytics.stats.uniqueVisitors,
+      `totalVisits (${analytics.stats.totalVisits}) must be >= uniqueVisitors (${analytics.stats.uniqueVisitors})`
+    );
   });
 
   await t.test('recordTelemetryHeartbeat captures login screen visits with IP', () => {

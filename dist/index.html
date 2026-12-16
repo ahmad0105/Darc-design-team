@@ -35,171 +35,11 @@
     <!-- Critical Pre-Paint App Shell Styling (Zero Layout Shift & Instant First Contentful Paint) -->
     <style>#darc-splash-screen{z-index:99999;background:#fbfcfb;justify-content:center;align-items:center;display:flex;position:fixed;top:0;bottom:0;left:0;right:0}[data-theme=dark] #darc-splash-screen{background:#0b1416}.darc-splash-box{text-align:center;flex-direction:column;align-items:center;gap:16px;display:flex}.darc-splash-logo{color:#fff;background:#0d6269;border-radius:20px;justify-content:center;align-items:center;width:64px;height:64px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:34px;font-weight:800;display:flex;box-shadow:0 14px 32px #0d626942}.darc-splash-title{color:#18343a;letter-spacing:.3px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:17px;font-weight:700}[data-theme=dark] .darc-splash-title{color:#f4f8f7}.darc-splash-sub{color:#91a3a5;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:12px}.darc-splash-bar{background:#0d62691f;border-radius:4px;width:140px;height:4px;margin-top:4px;overflow:hidden}[data-theme=dark] .darc-splash-bar{background:#ffffff1a}.darc-splash-progress{background:linear-gradient(90deg,#0d6269,#1b9d8f);border-radius:4px;width:50%;height:100%;animation:1.1s cubic-bezier(.4,0,.2,1) infinite darc-splash-slide}@keyframes darc-splash-slide{0%{transform:translate(-100%)}to{transform:translate(250%)}}</style>
 
-    <!-- Dynamic API Base Resolver for Multi-Cloud (Cloudflare / Netlify / Localhost / Custom Domains) -->
-    <script>
-      (function() {
-        if (typeof window !== 'undefined') {
-          var h = window.location.hostname;
-          if (
-            h === 'darc-design.bond' || 
-            h.endsWith('.darc-design.bond')
-          ) {
-            window.__API_BASE__ = 'https://api.darc-design.bond';
-          } else if (
-            h.endsWith('.workers.dev') || 
-            h.endsWith('.pages.dev')
-          ) {
-            window.__API_BASE__ = 'https://darc-cloud-backend.ahmad-hashmi-c.workers.dev';
-          }
-        }
-      })();
-    </script>
-
-    <!-- Pre-Flight: Storage Guard, Theme Pre-Paint & Silent Auto-Healing -->
-    <script>
-      (function() {
-        // 1. Safe Theme & Locale Pre-Paint (Cookies -> LocalStorage -> Device Default)
-        try {
-          function getCookieVal(key) {
-            if (!document.cookie) return null;
-            var pairs = document.cookie.split('; ');
-            for (var i = 0; i < pairs.length; i++) {
-              var parts = pairs[i].split('=');
-              if (parts[0] === key) return decodeURIComponent(parts.slice(1).join('='));
-            }
-            return null;
-          }
-
-          // A. Language: Cookie -> LocalStorage -> Device Language
-          var effectiveLang = getCookieVal('darc_lang') || localStorage.getItem('darc-locale');
-          if (!effectiveLang) {
-            var prefsCookie = getCookieVal('darc_prefs');
-            if (prefsCookie) {
-              try { effectiveLang = JSON.parse(prefsCookie).lang; } catch (e) {}
-            }
-          }
-          if (effectiveLang !== 'ar' && effectiveLang !== 'en') {
-            var navLang = (navigator.languages && navigator.languages[0]) || navigator.language || '';
-            effectiveLang = navLang.toLowerCase().startsWith('ar') ? 'ar' : 'en';
-          }
-          document.documentElement.lang = effectiveLang;
-          document.documentElement.dir = (effectiveLang === 'ar' ? 'rtl' : 'ltr');
-
-          // B. Theme: Cookie -> LocalStorage -> Device Theme
-          var effectiveTheme = getCookieVal('darc_theme') || localStorage.getItem('darc-theme');
-          if (!effectiveTheme) {
-            prefsCookie = prefsCookie || getCookieVal('darc_prefs');
-            if (prefsCookie) {
-              try { effectiveTheme = JSON.parse(prefsCookie).theme; } catch (e) {}
-            }
-          }
-          if (effectiveTheme !== 'dark' && effectiveTheme !== 'light') {
-            if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-              effectiveTheme = 'dark';
-            } else {
-              effectiveTheme = 'light';
-            }
-          }
-          document.documentElement.dataset.theme = effectiveTheme;
-
-          // C. Zero-Trust Session Pre-flight:
-          // Always purge any legacy JWT token from localStorage (auth is strictly HttpOnly cookie-based)
-          try { localStorage.removeItem('darc_token'); } catch (e) {}
-          var loggedInIndicator = getCookieVal('darc_logged_in');
-          if (loggedInIndicator !== '1') {
-            try {
-              localStorage.removeItem('darc_user_id');
-              localStorage.removeItem('darc_offline_bootstrap');
-              localStorage.removeItem('darc_offline_queue');
-              localStorage.removeItem('darc_offline_mutations_queue');
-              if (typeof sessionStorage !== 'undefined') {
-                sessionStorage.removeItem('darc_bootstrap_etag');
-                sessionStorage.removeItem('darc_trash_cache');
-                sessionStorage.removeItem('darc_last_route');
-              }
-            } catch (e) {}
-          } else {
-            // D. Validate offline bootstrap integrity (heal corrupted records without user)
-            try {
-              var rawBootstrap = localStorage.getItem('darc_offline_bootstrap');
-              if (rawBootstrap) {
-                var parsedBootstrap = JSON.parse(rawBootstrap);
-                if (!parsedBootstrap || !parsedBootstrap.data || !parsedBootstrap.data.user) {
-                  localStorage.removeItem('darc_offline_bootstrap');
-                }
-              }
-            } catch (e) {
-              try { localStorage.removeItem('darc_offline_bootstrap'); } catch (err) {}
-            }
-          }
-        } catch (e) {}
-
-        // 2. Silent Auto-Healing Boundary for Stale Module Cache
-        window.__darc_heal_active = false;
-        function triggerAutoHeal(reason) {
-          if (window.__darc_heal_active) return;
-          var LAST_HEAL_KEY = 'darc_last_heal_ts';
-          var now = Date.now();
-          var lastHeal = 0;
-          try { lastHeal = Number(sessionStorage.getItem(LAST_HEAL_KEY) || 0); } catch (e) {}
-          
-          // Auto-heal once silently if occurred more than 10 seconds ago
-          if (now - lastHeal > 10000) {
-            window.__darc_heal_active = true;
-            try { sessionStorage.setItem(LAST_HEAL_KEY, String(now)); } catch (e) {}
-            console.warn('[DARC Auto-Heal] Stale cache detected (' + reason + '). Purging caches and auto-reloading silently...');
-            
-            var purgePromises = [];
-            if ('caches' in window) {
-              purgePromises.push(caches.keys().then(function(keys) {
-                return Promise.all(keys.map(function(k) { return caches.delete(k); }));
-              }).catch(function() {}));
-            }
-            if ('serviceWorker' in navigator) {
-              purgePromises.push(navigator.serviceWorker.getRegistrations().then(function(regs) {
-                return Promise.all(regs.map(function(r) { return r.unregister(); }));
-              }).catch(function() {}));
-            }
-            try {
-              localStorage.removeItem('darc_offline_bootstrap');
-              localStorage.removeItem('darc_offline_queue');
-            } catch (e) {}
-
-            Promise.all(purgePromises).finally(function() {
-              window.location.reload();
-            });
-            return true;
-          }
-          return false;
-        }
-
-        window.addEventListener('error', function(event) {
-          var msg = String(event?.message || event?.error?.message || '');
-          if (
-            msg.indexOf('does not provide an export named') !== -1 ||
-            msg.indexOf('Failed to fetch dynamically imported module') !== -1 ||
-            msg.indexOf('Loading chunk') !== -1
-          ) {
-            triggerAutoHeal(msg);
-          }
-        });
-
-        window.addEventListener('unhandledrejection', function(event) {
-          var reason = String(event?.reason?.message || event?.reason || '');
-          if (
-            reason.indexOf('does not provide an export named') !== -1 ||
-            reason.indexOf('Failed to fetch dynamically imported module') !== -1 ||
-            reason.indexOf('Loading chunk') !== -1
-          ) {
-            triggerAutoHeal(reason);
-          }
-        });
-      })();
-    </script>
-    <script type="module" crossorigin src="/assets/main-Bum21y5W.js"></script>
+    <!-- Pre-Boot Security, Theme, API Base & Image Fallback (External for strict CSP) -->
+    <script type="module" crossorigin src="/assets/main-BXoegqtq.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BQ-_32WO.js">
-    <link rel="modulepreload" crossorigin href="/assets/core-events-Ci_N9RCv.js">
-    <link rel="stylesheet" crossorigin href="/assets/main-C4xRUInO.css">
+    <link rel="modulepreload" crossorigin href="/assets/core-events-BM715q33.js">
+    <link rel="stylesheet" crossorigin href="/assets/main-BJqS7h8H.css">
   </head>
   <body>
     <!-- Fallback Screen when JavaScript is Blocked / Disabled -->
@@ -388,7 +228,7 @@
     <!-- Splash screen: lives OUTSIDE #app so it persists until JS explicitly hides it -->
     <div id="darc-splash-screen" role="status" aria-label="Loading DARC Workspace">
       <div class="darc-splash-box">
-        <div class="darc-splash-logo" style="padding:0;overflow:hidden;background:#0d6269;"><img src="/company-logo.png" alt="DARC Logo" width="64" height="64" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.parentElement.innerHTML='D';" /></div>
+        <div class="darc-splash-logo" style="padding:0;overflow:hidden;background:#0d6269;"><img src="/company-logo.png" alt="DARC Logo" width="64" height="64" style="width:100%;height:100%;object-fit:cover;display:block;" data-img-fallback="splash" /></div>
         <div>
           <div class="darc-splash-title">DARC Design Team</div>
           <div class="darc-splash-sub">Architecture &amp; Workspace</div>
@@ -396,16 +236,5 @@
         <div class="darc-splash-bar"><div class="darc-splash-progress"></div></div>
       </div>
     </div>
-  <script>
-      (function() {
-        try {
-          var savedLogo = localStorage.getItem('darc_company_logo');
-          if (savedLogo && (/^(https?:\/\/|\/(?!\/))/i.test(savedLogo) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(savedLogo)) && !/\.svg($|\?)|javascript:/i.test(savedLogo)) {
-            var splashImg = document.querySelector('.darc-splash-logo img');
-            if (splashImg) splashImg.src = savedLogo;
-          }
-        } catch(e) {}
-      })();
-    </script>
   </body>
 </html>

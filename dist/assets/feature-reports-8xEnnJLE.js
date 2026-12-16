@@ -1,4 +1,4 @@
-import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S,L as ie,Ot as y,Q as N,R as C,St as T,U as R,Z as O,_t as F,dt as z,et as B,gt as ne,ht as J,lt as _,q as n,st as d,tt as Q,vt as b,xt as I}from"./core-events-Ci_N9RCv.js";var fe=re({computeDisciplinesBreakdown:()=>V,computeTeamWorkload:()=>G,exportDisciplinesExcel:()=>ue,exportDrawingsExcel:()=>me,exportRisksExcel:()=>he,exportTeamWorkloadExcel:()=>ve,getDaysOverdue:()=>Q,getDisciplineIcon:()=>Z,getReportFilteredTasks:()=>M,renderReports:()=>le});function Z(v="",g=15){const a=String(v).toLowerCase();return a.includes("معمار")||a.includes("arch")?d("building",g):a.includes("كهرب")||a.includes("elect")?d("zap",g):a.includes("سباك")||a.includes("صحي")||a.includes("plumb")?d("droplet",g):a.includes("تكييف")||a.includes("hvac")||a.includes("ميكانيك")?d("thermometer",g):a.includes("إنشائ")||a.includes("انشائ")||a.includes("struct")?d("layers",g):a.includes("ديكور")||a.includes("داخل")||a.includes("interior")?d("armchair",g):a.includes("3d")||a.includes("رندر")||a.includes("visual")?d("palette",g):a.includes("كميات")||a.includes("boq")||a.includes("quantity")?d("chart",g):a.includes("حريق")||a.includes("fire")?d("flame",g):d("compass",g)}function M(v=[],g="all",a="all"){let r=g==="all"?v:v.filter(u=>u.projectId===g);const s=new Date;if(a==="month"){const u=new Date(s.getFullYear(),s.getMonth(),1);r=r.filter(l=>{const i=l.dueDate?new Date(l.dueDate):l.updatedAt?new Date(l.updatedAt):null;return i&&i>=u})}else if(a==="quarter"){const u=Math.floor(s.getMonth()/3)*3,l=new Date(s.getFullYear(),u,1);r=r.filter(i=>{const h=i.dueDate?new Date(i.dueDate):i.updatedAt?new Date(i.updatedAt):null;return h&&h>=l})}else a==="critical"&&(r=r.filter(u=>z(u)||u.priority==="urgent"||u.status==="blocked"));return r}function V(v=[]){const g=new Map;return v.forEach(a=>{const r=((f.lang==="ar"?a.categoryAr:a.categoryEn)||e(a.typeAr||"معماري",a.typeEn||"Architectural")).trim(),s=g.get(r)||{name:r,weight:0,progress:0,total:0,done:0,overdue:0},u=Number(a.weight||1);s.weight+=u,s.progress+=(a.progress||0)*u,s.total++,["done","completed"].includes(a.status)&&s.done++,z(a)&&s.overdue++,g.set(r,s)}),[...g.values()].map(a=>({...a,percentage:a.weight?Math.round(a.progress/a.weight):0})).sort((a,r)=>r.total-a.total)}function G(v=[],g=[]){const a=new Map;return v.forEach(r=>{const s=new Set;r.assigneeId&&s.add(r.assigneeId),r.assignee_id&&s.add(r.assignee_id);const u=r.customFields?.additionalAssignees||r.customFields?.additional_assignees||r.custom_fields?.additionalAssignees||r.custom_fields?.additional_assignees;Array.isArray(u)&&u.forEach(l=>{l&&s.add(l)}),s.forEach(l=>{const i=a.get(l);i?i.push(r):a.set(l,[r])})}),g.filter(r=>r.status!=="inactive").map(r=>{const s=a.get(r.id)||[],u=s.filter(p=>["done","completed"].includes(p.status)).length,l=s.filter(p=>["in_progress","review","approval"].includes(p.status)).length,i=s.filter(z).length,h=s.reduce((p,x)=>p+Number(x.weight||1),0),m=s.reduce((p,x)=>p+(x.progress||0)*Number(x.weight||1),0),t=h?Math.round(m/h):0;let c="optimal",$=e("متزن","Optimal");return l===0&&s.length===0?(c="idle",$=e("متاح","Available")):l>7||i>=2?(c="critical",$=e("ضغط حرج","Critical Overload")):l>4&&(c="high",$=e("حمولة مرتفعة","High Load")),{user:r,total:s.length,done:u,active:l,overdue:i,progress:t,capacity:c,capacityLabel:$}}).sort((r,s)=>s.active-r.active||s.overdue-r.overdue)}function le(){const{projects:v=[],tasks:g=[],users:a=[],documents:r=[]}=f.data||{},s=v.filter(o=>!o.deletedAt&&!o.deleted_at),u=g.filter(o=>!o.deletedAt&&!o.deleted_at),l=C("export_reports")||_(),i=f.reportProjectFilter||"all",h=f.reportTimeframe||"all",m=f.reportsTab||"overview",t=i==="all"?s:s.filter(o=>o.id===i),c=M(u,i,h),$=c.filter(o=>o.status!=="canceled"),p=$.reduce((o,D)=>o+Number(D.weight||1),0),x=p?Math.round($.reduce((o,D)=>o+(D.progress||0)*Number(D.weight||1),0)/p):0,P=c.filter(o=>["done","completed"].includes(o.status)).length,A=c.filter(o=>o.status==="in_progress").length,W=c.filter(o=>["review","approval"].includes(o.status)).length,k=c.filter(z),E=k.length,j=c.filter(o=>o.status==="blocked").length,L=t.filter(o=>o.health==="on_track").length,H=t.filter(o=>o.health==="at_risk").length,q=t.filter(o=>o.health==="off_track").length,U=t.filter(o=>o.lifecycle==="completed"||o.progress===100).length,w=c.length?Math.max(0,Math.min(100,Math.round((c.length-E)/c.length*100))):100,Y=i==="all"?(r||[]).filter(o=>!o.deletedAt):(r||[]).filter(o=>o.projectId===i&&!o.deletedAt),X=Y.filter(o=>o.status==="approved").length,K=V(c),ee=G(c,a),te=K[0]?.name||e("معماري","Architectural"),ae=[...t].sort((o,D)=>(D.progress||0)-(o.progress||0))[0],se=[...t].filter(o=>o.lifecycle==="active").sort((o,D)=>(o.progress||0)-(D.progress||0))[0];return`
+import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{Ct as T,H as e,J as N,L as ie,Q as S,R as C,St as O,U as R,Z as F,_t as ne,dt as z,et as B,gt as J,jt as f,kt as y,lt as _,q as n,st as d,tt as Q,vt as I,yt as b}from"./core-events-BM715q33.js";var fe=re({computeDisciplinesBreakdown:()=>V,computeTeamWorkload:()=>G,exportDisciplinesExcel:()=>ue,exportDrawingsExcel:()=>me,exportRisksExcel:()=>he,exportTeamWorkloadExcel:()=>ve,getDaysOverdue:()=>Q,getDisciplineIcon:()=>Z,getReportFilteredTasks:()=>M,renderReports:()=>le});function Z(v="",g=15){const a=String(v).toLowerCase();return a.includes("معمار")||a.includes("arch")?d("building",g):a.includes("كهرب")||a.includes("elect")?d("zap",g):a.includes("سباك")||a.includes("صحي")||a.includes("plumb")?d("droplet",g):a.includes("تكييف")||a.includes("hvac")||a.includes("ميكانيك")?d("thermometer",g):a.includes("إنشائ")||a.includes("انشائ")||a.includes("struct")?d("layers",g):a.includes("ديكور")||a.includes("داخل")||a.includes("interior")?d("armchair",g):a.includes("3d")||a.includes("رندر")||a.includes("visual")?d("palette",g):a.includes("كميات")||a.includes("boq")||a.includes("quantity")?d("chart",g):a.includes("حريق")||a.includes("fire")?d("flame",g):d("compass",g)}function M(v=[],g="all",a="all"){let i=g==="all"?v:v.filter(u=>u.projectId===g);const s=new Date;if(a==="month"){const u=new Date(s.getFullYear(),s.getMonth(),1);i=i.filter(l=>{const r=l.dueDate?new Date(l.dueDate):l.updatedAt?new Date(l.updatedAt):null;return r&&r>=u})}else if(a==="quarter"){const u=Math.floor(s.getMonth()/3)*3,l=new Date(s.getFullYear(),u,1);i=i.filter(r=>{const h=r.dueDate?new Date(r.dueDate):r.updatedAt?new Date(r.updatedAt):null;return h&&h>=l})}else a==="critical"&&(i=i.filter(u=>z(u)||u.priority==="urgent"||u.status==="blocked"));return i}function V(v=[]){const g=new Map;return v.forEach(a=>{const i=((f.lang==="ar"?a.categoryAr:a.categoryEn)||e(a.typeAr||"معماري",a.typeEn||"Architectural")).trim(),s=g.get(i)||{name:i,weight:0,progress:0,total:0,done:0,overdue:0},u=Number(a.weight||1);s.weight+=u,s.progress+=(a.progress||0)*u,s.total++,["done","completed"].includes(a.status)&&s.done++,z(a)&&s.overdue++,g.set(i,s)}),[...g.values()].map(a=>({...a,percentage:a.weight?Math.round(a.progress/a.weight):0})).sort((a,i)=>i.total-a.total)}function G(v=[],g=[]){const a=new Map;return v.forEach(i=>{const s=new Set;i.assigneeId&&s.add(i.assigneeId),i.assignee_id&&s.add(i.assignee_id);const u=i.customFields?.additionalAssignees||i.customFields?.additional_assignees||i.custom_fields?.additionalAssignees||i.custom_fields?.additional_assignees;Array.isArray(u)&&u.forEach(l=>{l&&s.add(l)}),s.forEach(l=>{const r=a.get(l);r?r.push(i):a.set(l,[i])})}),g.filter(i=>i.status!=="inactive").map(i=>{const s=a.get(i.id)||[],u=s.filter(p=>["done","completed"].includes(p.status)).length,l=s.filter(p=>["in_progress","review","approval"].includes(p.status)).length,r=s.filter(z).length,h=s.reduce((p,x)=>p+Number(x.weight||1),0),m=s.reduce((p,x)=>p+(x.progress||0)*Number(x.weight||1),0),t=h?Math.round(m/h):0;let c="optimal",$=e("متزن","Optimal");return l===0&&s.length===0?(c="idle",$=e("متاح","Available")):l>7||r>=2?(c="critical",$=e("ضغط حرج","Critical Overload")):l>4&&(c="high",$=e("حمولة مرتفعة","High Load")),{user:i,total:s.length,done:u,active:l,overdue:r,progress:t,capacity:c,capacityLabel:$}}).sort((i,s)=>s.active-i.active||s.overdue-i.overdue)}function le(){const{projects:v=[],tasks:g=[],users:a=[],documents:i=[]}=f.data||{},s=v.filter(o=>!o.deletedAt&&!o.deleted_at),u=g.filter(o=>!o.deletedAt&&!o.deleted_at),l=C("export_reports")||_(),r=f.reportProjectFilter||"all",h=f.reportTimeframe||"all",m=f.reportsTab||"overview",t=r==="all"?s:s.filter(o=>o.id===r),c=M(u,r,h),$=c.filter(o=>o.status!=="canceled"),p=$.reduce((o,D)=>o+Number(D.weight||1),0),x=p?Math.round($.reduce((o,D)=>o+(D.progress||0)*Number(D.weight||1),0)/p):0,P=c.filter(o=>["done","completed"].includes(o.status)).length,A=c.filter(o=>o.status==="in_progress").length,W=c.filter(o=>["review","approval"].includes(o.status)).length,k=c.filter(z),E=k.length,j=c.filter(o=>o.status==="blocked").length,L=t.filter(o=>o.health==="on_track").length,H=t.filter(o=>o.health==="at_risk").length,q=t.filter(o=>o.health==="off_track").length,U=t.filter(o=>o.lifecycle==="completed"||o.progress===100).length,w=c.length?Math.max(0,Math.min(100,Math.round((c.length-E)/c.length*100))):100,Y=r==="all"?(i||[]).filter(o=>!o.deletedAt):(i||[]).filter(o=>o.projectId===r&&!o.deletedAt),X=Y.filter(o=>o.status==="approved").length,K=V(c),ee=G(c,a),te=K[0]?.name||e("معماري","Architectural"),ae=[...t].sort((o,D)=>(D.progress||0)-(o.progress||0))[0],se=[...t].filter(o=>o.lifecycle==="active").sort((o,D)=>(o.progress||0)-(D.progress||0))[0];return`
     <!-- Page Header with Actions -->
     <div class="page-head report-page-head">
       <div>
@@ -29,9 +29,9 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
             ${d("building",13)} ${e("المشروع:","Project:")}
           </span>
           <select class="select-compact report-select" data-action="filter-report-project">
-            <option value="all" ${i==="all"?"selected":""}>${e("كافة مشاريع المحفظة","All Portfolio Projects")}</option>
+            <option value="all" ${r==="all"?"selected":""}>${e("كافة مشاريع المحفظة","All Portfolio Projects")}</option>
             ${s.map(o=>`
-              <option value="${n(o.id)}" ${i===o.id?"selected":""}>
+              <option value="${n(o.id)}" ${r===o.id?"selected":""}>
                 ${n(o.code)} · ${n(e(o.nameAr,o.nameEn))}
               </option>
             `).join("")}
@@ -54,7 +54,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
 
       <div class="view-toolbar-end report-toolbar-end">
         <span class="mini-badge report-badge-count">
-          ${d("target",12)} ${t.length} ${e("مشاريع مشمولة","projects analyzed")} · ${c.length} ${e("مهمة","tasks")}
+          ${d("target",12)} ${t.length} ${e(t.length===1?"مشروع مشمول":"مشاريع مشمولة",t.length===1?"project analyzed":"projects analyzed")} · ${c.length} ${e(c.length===1?"مهمة":"مهام",c.length===1?"task":"tasks")}
         </span>
       </div>
     </div>
@@ -86,7 +86,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
     ${m==="team"?ce(ee,c.length):""}
     ${m==="risks"?pe(k,t,j):""}
     ${m==="drawings"?ge(Y,t):""}
-  `}function oe(v){const{filteredProjects:g,filteredTasks:a,weightedProgress:r,completedTasksCount:s,inProgressTasksCount:u,inReviewTasksCount:l,overdueTasksCount:i,blockedTasksCount:h,onTrackProjectsCount:m,atRiskProjectsCount:t,offTrackProjectsCount:c,completedProjectsCount:$,onTimeRate:p,approvedDocsCount:x,filteredDocs:P,disciplines:A,highestDiscipline:W,highestProject:k,lowestProject:E}=v,j=g.length||1,L=Math.round(m/j*100),H=Math.round(t/j*100),q=Math.round(c/j*100),U=Math.round($/j*100);return`
+  `}function oe(v){const{filteredProjects:g,filteredTasks:a,weightedProgress:i,completedTasksCount:s,inProgressTasksCount:u,inReviewTasksCount:l,overdueTasksCount:r,blockedTasksCount:h,onTrackProjectsCount:m,atRiskProjectsCount:t,offTrackProjectsCount:c,completedProjectsCount:$,onTimeRate:p,approvedDocsCount:x,filteredDocs:P,disciplines:A,highestDiscipline:W,highestProject:k,lowestProject:E}=v,j=g.length||1,L=Math.round(m/j*100),H=Math.round(t/j*100),q=Math.round(c/j*100),U=Math.round($/j*100);return`
     <div style="display:flex;flex-direction:column;gap:20px;">
       <!-- 1. Executive KPIs Grid -->
       <div class="metrics-grid" style="margin-bottom:0;">
@@ -95,7 +95,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
             <span class="metric-label">${e("الإنجاز الموزون العام","Weighted Portfolio Progress")}</span>
             <span class="metric-icon">${d("chart",16)}</span>
           </div>
-          <div class="metric-value">${r}%</div>
+          <div class="metric-value">${i}%</div>
           <span class="metric-note up" style="display:inline-flex;align-items:center;gap:4px;">${d("check",12)} ${s} ${e("مهام مكتملة","tasks done")} (${a.length} ${e("إجمالي","total")})</span>
         </article>
 
@@ -108,13 +108,13 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
           <span class="metric-note ${p>=80?"up":"alert"}">${p>=80?e("وتيرة تسليم مستقرة","Healthy delivery pace"):e("تراجع في وتيرة التسليم","Pace needs correction")}</span>
         </article>
 
-        <article class="metric-card ${i>0?"red":"teal"}">
+        <article class="metric-card ${r>0?"red":"teal"}">
           <div class="metric-top">
             <span class="metric-label">${e("المهام المتأخرة والحرجة","Critical & Overdue Tasks")}</span>
-            <span class="metric-icon">${d(i>0?"alert":"check",16)}</span>
+            <span class="metric-icon">${d(r>0?"alert":"check",16)}</span>
           </div>
-          <div class="metric-value">${i}</div>
-          <span class="metric-note ${i>0?"alert":"up"}">${i>0?e("تتطلب تدخلاً ومتابعة","Immediate escalation needed"):e("لا يوجد تأخير حرج","Zero critical delays")}</span>
+          <div class="metric-value">${r}</div>
+          <span class="metric-note ${r>0?"alert":"up"}">${r>0?e("تتطلب تدخلاً ومتابعة","Immediate escalation needed"):e("لا يوجد تأخير حرج","Zero critical delays")}</span>
         </article>
 
         <article class="metric-card amber">
@@ -138,9 +138,9 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <span class="badge ${r>=70?"badge-teal":r>=40?"badge-amber":"badge-red"}" style="font-size:12px;font-weight:700;padding:4px 10px;display:inline-flex;align-items:center;gap:5px;">
+            <span class="badge ${i>=70?"badge-teal":i>=40?"badge-amber":"badge-red"}" style="font-size:12px;font-weight:700;padding:4px 10px;display:inline-flex;align-items:center;gap:5px;">
               <span class="report-status-dot" style="width:7px;height:7px;border-radius:50%;background:currentColor;"></span>
-              ${r>=70?e("حالة المحفظة: ممتازة","Status: Excellent"):r>=40?e("حالة المحفظة: تحتاج متابعة","Status: Needs Attention"):e("حالة المحفظة: حرجة","Status: Critical")}
+              ${i>=70?e("حالة المحفظة: ممتازة","Status: Excellent"):i>=40?e("حالة المحفظة: تحتاج متابعة","Status: Needs Attention"):e("حالة المحفظة: حرجة","Status: Critical")}
             </span>
           </div>
         </div>
@@ -160,8 +160,8 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
 
           <div style="background:var(--surface);padding:12px 14px;border-radius:10px;border:1px solid var(--line);">
             <span style="font-size:11px;color:var(--muted);font-weight:700;display:flex;align-items:center;gap:5px;margin-bottom:4px;">${d("alert",12)} ${e("أولويات تحتاج انتباهك","Critical Attention Need")}</span>
-            <strong style="font-size:13px;color:${i>0?"var(--red)":"var(--teal)"};display:block;">
-              ${i>0?`${i} ${e("مهام تجاوزت موعد التسليم","tasks overdue")}`:e("جميع المواعيد منتظمة ومستقرة","All schedules on track")}
+            <strong style="font-size:13px;color:${r>0?"var(--red)":"var(--teal)"};display:block;">
+              ${r>0?`${r} ${e("مهام تجاوزت موعد التسليم","tasks overdue")}`:e("جميع المواعيد منتظمة ومستقرة","All schedules on track")}
             </strong>
             <span style="font-size:11px;color:var(--ink-soft);">${h>0?`${h} ${e("مهام بانتظار فك الحجب","blocked tasks")}`:e("لا توجد مهام محجوبة","Zero blockers")}</span>
           </div>
@@ -177,7 +177,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
               <h2 class="panel-title">${e("الإنجاز الموزون حسب التخصص الهندسي","Progress by Engineering Discipline")}</h2>
               <p class="panel-subtitle">${e("نسبة الإنجاز الموزونة لكل تخصص ومخرجاته الهندسية.","Weighted completion for each engineering discipline.")}</p>
             </div>
-            <span class="status-badge on_track">${r}%</span>
+            <span class="status-badge on_track">${i}%</span>
           </div>
           <div class="report-bars">
             ${A.length?A.map(w=>`
@@ -306,7 +306,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
             </tr>
           </thead>
           <tbody>
-            ${v.length?v.map(a=>{const r=g?Math.round(a.total/g*100):0,s=a.overdue===0&&a.percentage>=50,u=a.overdue>0;return`
+            ${v.length?v.map(a=>{const i=g?Math.round(a.total/g*100):0,s=a.overdue===0&&a.percentage>=50,u=a.overdue>0;return`
                 <tr>
                   <td>
                     <div style="display:flex;align-items:center;gap:10px;">
@@ -329,7 +329,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
                       <strong style="font-size:12px;">${a.percentage}%</strong>
                     </div>
                   </td>
-                  <td style="font-size:12px;color:var(--ink-soft);">${r}%</td>
+                  <td style="font-size:12px;color:var(--ink-soft);">${i}%</td>
                   <td>
                     <span class="badge ${u?"badge-red":s?"badge-teal":"badge-amber"}" style="font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:4px;">
                       ${u?`${d("alert",12)} ${a.overdue} ${e("متأخرة","overdue")}`:s?`${d("check",12)} ${e("ممتاز","On Track")}`:`${d("clock",12)} ${e("جارٍ التنفيذ","Active")}`}
@@ -371,18 +371,18 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
             </tr>
           </thead>
           <tbody>
-            ${v.length?v.map(a=>{const r=a.user,s=a.capacity==="idle"?`<span class="badge" style="background:var(--surface-soft);color:var(--ink-soft);border:1px solid var(--line);display:inline-flex;align-items:center;gap:5px;"><span class="report-status-dot" style="width:6px;height:6px;border-radius:50%;background:var(--mint-strong);"></span>${e("متاح للمهام","Available")}</span>`:a.capacity==="optimal"?`<span class="badge badge-teal" style="display:inline-flex;align-items:center;gap:5px;"><span class="report-status-dot" style="width:6px;height:6px;border-radius:50%;background:var(--teal);"></span>${e("حمولة متزنة","Balanced")}</span>`:a.capacity==="high"?`<span class="badge badge-amber" style="display:inline-flex;align-items:center;gap:5px;"><span class="report-status-dot" style="width:6px;height:6px;border-radius:50%;background:var(--amber);"></span>${e("حمولة مرتفعة","High Load")}</span>`:`<span class="badge badge-red" style="display:inline-flex;align-items:center;gap:5px;"><span class="report-status-dot" style="width:6px;height:6px;border-radius:50%;background:var(--red);"></span>${e("عبء حرج / تأخير","Overloaded")}</span>`;return`
+            ${v.length?v.map(a=>{const i=a.user,s=a.capacity==="idle"?`<span class="badge" style="background:var(--surface-soft);color:var(--ink-soft);border:1px solid var(--line);display:inline-flex;align-items:center;gap:5px;"><span class="report-status-dot" style="width:6px;height:6px;border-radius:50%;background:var(--mint-strong);"></span>${e("متاح للمهام","Available")}</span>`:a.capacity==="optimal"?`<span class="badge badge-teal" style="display:inline-flex;align-items:center;gap:5px;"><span class="report-status-dot" style="width:6px;height:6px;border-radius:50%;background:var(--teal);"></span>${e("حمولة متزنة","Balanced")}</span>`:a.capacity==="high"?`<span class="badge badge-amber" style="display:inline-flex;align-items:center;gap:5px;"><span class="report-status-dot" style="width:6px;height:6px;border-radius:50%;background:var(--amber);"></span>${e("حمولة مرتفعة","High Load")}</span>`:`<span class="badge badge-red" style="display:inline-flex;align-items:center;gap:5px;"><span class="report-status-dot" style="width:6px;height:6px;border-radius:50%;background:var(--red);"></span>${e("عبء حرج / تأخير","Overloaded")}</span>`;return`
                 <tr>
                   <td>
                     <div style="display:flex;align-items:center;gap:10px;">
-                      ${ie(r,"mini-avatar")}
+                      ${ie(i,"mini-avatar")}
                       <div>
-                        <strong style="font-size:13px;color:var(--ink);display:block;">${n(e(r.name,r.nameEn||r.name))}</strong>
-                        <span style="font-size:11px;color:var(--muted);">${n(r.email||"")}</span>
+                        <strong style="font-size:13px;color:var(--ink);display:block;">${n(e(i.name,i.nameEn||i.name))}</strong>
+                        <span style="font-size:11px;color:var(--muted);">${n(i.email||"")}</span>
                       </div>
                     </div>
                   </td>
-                  <td style="font-size:12px;color:var(--ink-soft);">${n(ne(r))}</td>
+                  <td style="font-size:12px;color:var(--ink-soft);">${n(ne(i))}</td>
                   <td style="font-weight:700;font-size:13px;color:var(--blue);">${a.active}</td>
                   <td style="font-weight:700;font-size:13px;color:var(--mint-strong);">${a.done}</td>
                   <td style="font-weight:700;font-size:13px;color:${a.overdue>0?"var(--red)":"var(--muted)"};">${a.overdue}</td>
@@ -405,7 +405,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
         </table>
       </div>
     </div>
-  `}function pe(v,g,a){const r=g.filter(s=>s.health==="at_risk"||s.health==="off_track");return`
+  `}function pe(v,g,a){const i=g.filter(s=>s.health==="at_risk"||s.health==="off_track");return`
     <div style="display:flex;flex-direction:column;gap:20px;">
       <!-- Overdue Tasks Register -->
       <div class="panel">
@@ -435,7 +435,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
               </tr>
             </thead>
             <tbody>
-              ${v.length?v.map(s=>{const u=Q(s.dueDate),l=(f.data?.projects||[]).find(h=>h.id===s.projectId),i=s.assignee?e(s.assignee.name,s.assignee.nameEn||s.assignee.name):"—";return`
+              ${v.length?v.map(s=>{const u=Q(s.dueDate),l=(f.data?.projects||[]).find(h=>h.id===s.projectId),r=s.assignee?e(s.assignee.name,s.assignee.nameEn||s.assignee.name):"—";return`
                   <tr>
                     <td>
                       <strong style="display:block;font-size:13px;color:var(--ink);">${n(e(s.titleAr,s.titleEn))}</strong>
@@ -445,7 +445,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
                       <span class="badge badge-teal" style="font-size:10.5px;">${n(l?l.code:"—")}</span>
                       <span style="font-size:11px;color:var(--ink);margin-inline-start:4px;">${n(l?e(l.nameAr,l.nameEn):"—")}</span>
                     </td>
-                    <td>${n(i)}</td>
+                    <td>${n(r)}</td>
                     <td>
                       <span class="badge ${s.priority==="urgent"?"badge-red":s.priority==="high"?"badge-amber":"badge-blue"}" style="font-size:10.5px;">
                         ${n(J(s.priority||"medium"))}
@@ -483,7 +483,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
       <div class="panel">
         <div class="panel-head">
           <div>
-            <h2 class="panel-title">${e("المشاريع ذات المخاطر والانحراف","Projects Requiring Escalation")} (${r.length})</h2>
+            <h2 class="panel-title">${e("المشاريع ذات المخاطر والانحراف","Projects Requiring Escalation")} (${i.length})</h2>
             <p class="panel-subtitle">${e("مشاريع بحاجة لدعم إداري لتلافي تفاقم التأخير.","Projects needing attention to prevent deadline slippage.")}</p>
           </div>
         </div>
@@ -502,13 +502,13 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
               </tr>
             </thead>
             <tbody>
-              ${r.length?r.map(s=>`
+              ${i.length?i.map(s=>`
                 <tr>
                   <td><strong style="color:var(--brand-teal);">${n(s.code)}</strong></td>
                   <td><strong>${n(e(s.nameAr,s.nameEn))}</strong></td>
                   <td>${n(e(s.clientAr,s.clientEn))||"—"}</td>
                   <td>${n(s.manager?e(s.manager.name,s.manager.nameEn||s.manager.name):"—")}</td>
-                  <td><span class="status-badge ${n(s.health)}">${n(I(s.health))}</span></td>
+                  <td><span class="status-badge ${n(s.health)}">${n(O(s.health))}</span></td>
                   <td><strong>${s.progress||0}%</strong></td>
                   <td>${R(s.dueDate,!0)}</td>
                   <td style="text-align:end;">
@@ -527,7 +527,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
         </div>
       </div>
     </div>
-  `}function ge(v,g){const a=v.filter(l=>l.status==="approved"),r=v.filter(l=>l.status==="review"||l.status==="approval"),s=v.filter(l=>!l.status||l.status==="draft"),u=v.filter(l=>l.status==="superseded");return`
+  `}function ge(v,g){const a=v.filter(l=>l.status==="approved"),i=v.filter(l=>l.status==="review"||l.status==="approval"),s=v.filter(l=>!l.status||l.status==="draft"),u=v.filter(l=>l.status==="superseded");return`
     <div style="display:flex;flex-direction:column;gap:20px;">
       <!-- Document Status Cards -->
       <div class="metrics-grid">
@@ -538,7 +538,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
         </article>
         <article class="metric-card amber">
           <div class="metric-top"><span class="metric-label">${e("قيد المراجعة الفنية","Under Review")}</span><span style="color:var(--amber);">${d("eye",16)}</span></div>
-          <div class="metric-value">${r.length}</div>
+          <div class="metric-value">${i.length}</div>
           <span class="metric-note alert">${e("بانتظار موافقة المهندس","Awaiting engineer approval")}</span>
         </article>
         <article class="metric-card blue">
@@ -565,8 +565,8 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
           </button>
         </div>
 
-        <div class="table-wrap">
-          <table class="data-table">
+        <div class="table-wrap report-drawings-table-wrap">
+          <table class="data-table report-drawings-table">
             <thead>
               <tr>
                 <th>${e("اسم المخطط / الملف","File / Blueprint Name")}</th>
@@ -574,34 +574,34 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
                 <th>${e("الحالة","Status")}</th>
                 <th>${e("الحجم","Size")}</th>
                 <th>${e("تاريخ الرفع","Date")}</th>
-                <th style="text-align:end;">${e("المعاينة والتحميل","Actions")}</th>
+                <th class="report-drawings-actions-col">${e("المعاينة والتحميل","Actions")}</th>
               </tr>
             </thead>
             <tbody>
-              ${v.length?v.map(l=>{const i=g.find(m=>m.id===l.projectId),h=l.size>1048576?(l.size/1048576).toFixed(1)+" MB":Math.round((l.size||0)/1024)+" KB";return`
+              ${v.length?v.map(l=>{const r=g.find(m=>m.id===l.projectId),h=l.size>1048576?(l.size/1048576).toFixed(1)+" MB":Math.round((l.size||0)/1024)+" KB";return`
                   <tr>
-                    <td>
-                      <div style="display:flex;align-items:center;gap:8px;cursor:pointer;" data-action="preview-doc" data-doc-id="${n(l.id)}">
-                        <span style="color:var(--brand-teal);">${d("document",16)}</span>
-                        <div>
-                          <strong style="display:block;font-size:13px;color:var(--ink);">${n(l.originalName||l.name||"Drawing.pdf")}</strong>
-                          <span style="font-size:10.5px;color:var(--muted);">${n(l.mimeType||"application/pdf")}</span>
+                    <td class="report-drawings-file-cell">
+                      <div class="report-drawings-file-wrap" data-action="preview-doc" data-doc-id="${n(l.id)}">
+                        <span class="report-drawings-file-icon">${d("document",15)}</span>
+                        <div class="report-drawings-file-copy">
+                          <strong title="${n(l.originalName||l.name||"Drawing.pdf")}">${n(l.originalName||l.name||"Drawing.pdf")}</strong>
+                          <span>${n(l.mimeType||"application/pdf")}</span>
                         </div>
                       </div>
                     </td>
-                    <td>
-                      <span class="badge badge-teal" style="font-size:10.5px;">${n(i?i.code:"—")}</span>
-                      <span style="font-size:11px;color:var(--ink);margin-inline-start:4px;">${n(i?e(i.nameAr,i.nameEn):"—")}</span>
+                    <td class="report-drawings-proj-cell">
+                      <span class="badge badge-teal" style="font-size:10.5px;">${n(r?r.code:"—")}</span>
+                      <span class="report-drawings-proj-name" title="${n(r?e(r.nameAr,r.nameEn):"")}">${n(r?e(r.nameAr,r.nameEn):"—")}</span>
                     </td>
-                    <td>
+                    <td style="white-space:nowrap;">
                       <span class="status-badge ${n(l.status||"draft")}">
-                        ${n(I(l.status||"draft"))}
+                        ${n(O(l.status||"draft"))}
                       </span>
                     </td>
-                    <td style="font-size:12px;color:var(--ink-soft);">${h}</td>
-                    <td style="font-size:12px;color:var(--ink-soft);">${R(l.createdAt,!0)}</td>
-                    <td style="text-align:end;">
-                      <div style="display:inline-flex;gap:4px;">
+                    <td style="font-size:12px;color:var(--ink-soft);white-space:nowrap;">${h}</td>
+                    <td style="font-size:12px;color:var(--ink-soft);white-space:nowrap;">${R(l.createdAt,!0)}</td>
+                    <td class="report-drawings-actions-col">
+                      <div class="report-drawings-actions-group">
                         <button class="btn btn-ghost btn-sm" data-action="preview-doc" data-doc-id="${n(l.id)}" title="${e("معاينة","Preview")}">
                           ${d("eye",14)}
                         </button>
@@ -621,7 +621,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
         </div>
       </div>
     </div>
-  `}async function ue(){if(!C("export_reports")&&!_()){y(e("ليس لديك صلاحية لتصدير التقارير.","You do not have permission to export reports."),!0);return}const{projects:v=[],tasks:g=[]}=f.data||{},a=v.filter(p=>!p.deletedAt&&!p.deleted_at),r=g.filter(p=>!p.deletedAt&&!p.deleted_at),s=f.reportProjectFilter||"all",u=f.reportTimeframe||"all",l=M(r,s,u),i=V(l);if(!i.length){y(e("لا توجد بيانات تخصصات لتصديرها.","No discipline data to export."),!0);return}const h=B(),m=s==="all"?null:a.find(p=>p.id===s),t=s==="all"?e("كافة مشاريع المحفظة","All Portfolio Projects"):m?e(m.nameAr,m.nameEn):s,c={title:`${n(b(h.displayName))} - ${e("تقرير تحليل التخصصات الهندسية والمخرجات","Engineering Disciplines & Deliverables Report")}`,subtitle:`${e("نطاق المشروع:","Project Scope:")} ${n(b(t))} | ${e("الفترة:","Timeframe:")} ${n(b(u))}`,meta:`${e("تاريخ التصدير:","Export Date:")} ${n(O(new Date))} ${n(N(new Date))}`,headers:[e("التخصص الهندسي","Engineering Discipline"),e("إجمالي المخرجات","Total Deliverables"),e("المكتمل","Done"),e("نسبة الإنجاز","Completion Rate"),e("الحصة من المهام","Share"),e("المهام المتأخرة","Overdue Tasks")],rows:i.map(p=>{const x=l.length?Math.round(p.total/l.length*100):0;return[{val:n(b(p.name))},{val:p.total,style:"text-align:center;"},{val:p.done,style:"text-align:center;"},{val:`${p.percentage}%`,style:"text-align:center;"},{val:`${x}%`,style:"text-align:center;"},{val:p.overdue,style:`text-align:center;color:${p.overdue>0?"#dc2626":"#16a34a"};`}]})},$=await F(p=>`
+  `}async function ue(){if(!C("export_reports")&&!_()){y(e("ليس لديك صلاحية لتصدير التقارير.","You do not have permission to export reports."),!0);return}const{projects:v=[],tasks:g=[]}=f.data||{},a=v.filter(p=>!p.deletedAt&&!p.deleted_at),i=g.filter(p=>!p.deletedAt&&!p.deleted_at),s=f.reportProjectFilter||"all",u=f.reportTimeframe||"all",l=M(i,s,u),r=V(l);if(!r.length){y(e("لا توجد بيانات تخصصات لتصديرها.","No discipline data to export."),!0);return}const h=B(),m=s==="all"?null:a.find(p=>p.id===s),t=s==="all"?e("كافة مشاريع المحفظة","All Portfolio Projects"):m?e(m.nameAr,m.nameEn):s,c={title:`${n(b(h.displayName))} - ${e("تقرير تحليل التخصصات الهندسية والمخرجات","Engineering Disciplines & Deliverables Report")}`,subtitle:`${e("نطاق المشروع:","Project Scope:")} ${n(b(t))} | ${e("الفترة:","Timeframe:")} ${n(b(u))}`,meta:`${e("تاريخ التصدير:","Export Date:")} ${n(F(new Date))} ${n(S(new Date))}`,headers:[e("التخصص الهندسي","Engineering Discipline"),e("إجمالي المخرجات","Total Deliverables"),e("المكتمل","Done"),e("نسبة الإنجاز","Completion Rate"),e("الحصة من المهام","Share"),e("المهام المتأخرة","Overdue Tasks")],rows:r.map(p=>{const x=l.length?Math.round(p.total/l.length*100):0;return[{val:n(b(p.name))},{val:p.total,style:"text-align:center;"},{val:p.done,style:"text-align:center;"},{val:`${p.percentage}%`,style:"text-align:center;"},{val:`${x}%`,style:"text-align:center;"},{val:p.overdue,style:`text-align:center;color:${p.overdue>0?"#dc2626":"#16a34a"};`}]})},$=await I(p=>`
       <table>
         <tr><th colspan="${p.headers.length}" class="title">${p.title}</th></tr>
         <tr><td colspan="${p.headers.length}" class="subtitle">${p.subtitle}</td></tr>
@@ -635,21 +635,21 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
           </tr>
         `).join("")}
       </table>
-    `,c);S(`DARC_Disciplines_${Date.now()}`,$),y(e("تم تصدير تقرير التخصصات بنجاح.","Disciplines report exported successfully."))}async function ve(){if(!C("export_reports")&&!_()){y(e("ليس لديك صلاحية لتصدير التقارير.","You do not have permission to export reports."),!0);return}const{tasks:v=[],users:g=[]}=f.data||{},a=M(v.filter(i=>!i.deletedAt&&!i.deleted_at),f.reportProjectFilter||"all",f.reportTimeframe||"all"),r=G(a,g);if(!r.length){y(e("لا توجد بيانات فريق لتصديرها.","No team data to export."),!0);return}const s=B(),u={title:`${n(b(s.displayName))} - ${e("تقرير أداء وحمولة فريق العمل الهندسي","Engineering Team Workload & Capacity Report")}`,subtitle:`${e("إجمالي أعضاء الفريق:","Total Members:")} ${r.length} | ${e("المهام الإجمالية:","Total Tasks:")} ${a.length}`,meta:`${e("تاريخ التصدير:","Export Date:")} ${n(O(new Date))} ${n(N(new Date))}`,headers:[e("عضو الفريق","Member Name"),e("المسمى الوظيفي","Job Title"),e("إجمالي المهام","Total Tasks"),e("المهام النشطة","Active"),e("المكتملة","Completed"),e("المتأخرة","Overdue"),e("حالة الحمولة","Capacity")],rows:r.map(i=>[{val:n(b(e(i.user.name,i.user.nameEn||i.user.name)))},{val:n(b(e(i.user.jobTitleAr,i.user.jobTitleEn||i.user.jobTitleAr)||"—"))},{val:i.total,style:"text-align:center;"},{val:i.active,style:"text-align:center;"},{val:i.done,style:"text-align:center;color:#16a34a;"},{val:i.overdue,style:`text-align:center;color:${i.overdue>0?"#dc2626":"#16a34a"};`},{val:n(b(i.capacityLabel)),style:"text-align:center;"}])},l=await F(i=>`
+    `,c);N(`DARC_Disciplines_${Date.now()}`,$),y(e("تم تصدير تقرير التخصصات بنجاح.","Disciplines report exported successfully."))}async function ve(){if(!C("export_reports")&&!_()){y(e("ليس لديك صلاحية لتصدير التقارير.","You do not have permission to export reports."),!0);return}const{tasks:v=[],users:g=[]}=f.data||{},a=M(v.filter(r=>!r.deletedAt&&!r.deleted_at),f.reportProjectFilter||"all",f.reportTimeframe||"all"),i=G(a,g);if(!i.length){y(e("لا توجد بيانات فريق لتصديرها.","No team data to export."),!0);return}const s=B(),u={title:`${n(b(s.displayName))} - ${e("تقرير أداء وحمولة فريق العمل الهندسي","Engineering Team Workload & Capacity Report")}`,subtitle:`${e("إجمالي أعضاء الفريق:","Total Members:")} ${i.length} | ${e("المهام الإجمالية:","Total Tasks:")} ${a.length}`,meta:`${e("تاريخ التصدير:","Export Date:")} ${n(F(new Date))} ${n(S(new Date))}`,headers:[e("عضو الفريق","Member Name"),e("المسمى الوظيفي","Job Title"),e("إجمالي المهام","Total Tasks"),e("المهام النشطة","Active"),e("المكتملة","Completed"),e("المتأخرة","Overdue"),e("حالة الحمولة","Capacity")],rows:i.map(r=>[{val:n(b(e(r.user.name,r.user.nameEn||r.user.name)))},{val:n(b(e(r.user.jobTitleAr,r.user.jobTitleEn||r.user.jobTitleAr)||"—"))},{val:r.total,style:"text-align:center;"},{val:r.active,style:"text-align:center;"},{val:r.done,style:"text-align:center;color:#16a34a;"},{val:r.overdue,style:`text-align:center;color:${r.overdue>0?"#dc2626":"#16a34a"};`},{val:n(b(r.capacityLabel)),style:"text-align:center;"}])},l=await I(r=>`
       <table>
-        <tr><th colspan="${i.headers.length}" class="title">${i.title}</th></tr>
-        <tr><td colspan="${i.headers.length}" class="subtitle">${i.subtitle}</td></tr>
-        <tr><td colspan="${i.headers.length}" class="meta">${i.meta}</td></tr>
+        <tr><th colspan="${r.headers.length}" class="title">${r.title}</th></tr>
+        <tr><td colspan="${r.headers.length}" class="subtitle">${r.subtitle}</td></tr>
+        <tr><td colspan="${r.headers.length}" class="meta">${r.meta}</td></tr>
         <tr>
-          ${i.headers.map(h=>`<th class="header">${h}</th>`).join("")}
+          ${r.headers.map(h=>`<th class="header">${h}</th>`).join("")}
         </tr>
-        ${i.rows.map(h=>`
+        ${r.rows.map(h=>`
           <tr>
             ${h.map(m=>`<td style="${m.style||""}">${m.val}</td>`).join("")}
           </tr>
         `).join("")}
       </table>
-    `,u);S(`DARC_Team_Workload_${Date.now()}`,l),y(e("تم تصدير تقرير حمولة الفريق بنجاح.","Team workload report exported successfully."))}async function he(){if(!C("export_reports")&&!_()){y(e("ليس لديك صلاحية لتصدير التقارير.","You do not have permission to export reports."),!0);return}const{projects:v=[],tasks:g=[]}=f.data||{},a=v.filter(t=>!t.deletedAt&&!t.deleted_at),r=g.filter(t=>!t.deletedAt&&!t.deleted_at),s=f.reportProjectFilter||"all",u=M(r,s,"all").filter(z),l=(s==="all"?a:a.filter(t=>t.id===s)).filter(t=>t.health==="at_risk"||t.health==="off_track");if(!u.length&&!l.length){y(e("لا توجد مهام أو مشاريع متأخرة حالياً لتصديرها.","No overdue tasks or at-risk projects to export."));return}const i=B(),h={title:`${n(b(i.displayName))} - ${e("سجل المخاطر والتأخيرات الهندسية (Risk & Delay Register)","Engineering Risk & Delay Register")}`,exportDate:`${e("تاريخ التصدير:","Export Date:")} ${n(O(new Date))} ${n(N(new Date))}`,section1Title:`${e("المهام والمخرجات المتأخرة عن موعدها","Overdue Deliverables & Tasks")} (${u.length})`,headers1:[e("المهمة / المخرج","Deliverable"),e("رمز المشروع","Project Code"),e("المشروع","Project Name"),e("المسؤول","Assignee"),e("الأولوية","Priority"),e("تاريخ الاستحقاق","Due Date"),e("أيام التأخير","Days Overdue")],rows1:u.map(t=>{const c=a.find(x=>x.id===t.projectId),$=Q(t.dueDate),p=t.assignee?e(t.assignee.name,t.assignee.nameEn||t.assignee.name):"—";return[{val:n(b(e(t.titleAr,t.titleEn)))},{val:n(b(c?.code||"—")),style:"text-align:center;"},{val:n(b(c?e(c.nameAr,c.nameEn):"—"))},{val:n(b(p))},{val:n(b(J(t.priority||"medium"))),style:"text-align:center;"},{val:n(R(t.dueDate,!0)),style:"text-align:center;"},{val:$,style:"text-align:center;color:#dc2626;font-weight:bold;"}]}),section2Title:`${e("المشاريع ذات المخاطر والانحراف","Projects Requiring Management Escalation")} (${l.length})`,headers2:[e("رمز المشروع","Project Code"),e("اسم المشروع","Project Name"),e("العميل","Client"),e("مدير المشروع","Manager"),e("الحالة","Status"),e("الإنجاز","Progress")],rows2:l.map(t=>[{val:n(b(t.code)),style:"text-align:center;font-weight:bold;"},{val:n(b(e(t.nameAr,t.nameEn))),colspan:2},{val:n(b(e(t.clientAr,t.clientEn)||"—"))},{val:n(b(t.manager?e(t.manager.name,t.manager.nameEn||t.manager.name):"—"))},{val:n(b(I(t.health))),style:`text-align:center;color:${t.health==="off_track"?"#dc2626":"#d97706"};`},{val:`${Number(t.progress)||0}%`,style:"text-align:center;"}])},m=await F(t=>`
+    `,u);N(`DARC_Team_Workload_${Date.now()}`,l),y(e("تم تصدير تقرير حمولة الفريق بنجاح.","Team workload report exported successfully."))}async function he(){if(!C("export_reports")&&!_()){y(e("ليس لديك صلاحية لتصدير التقارير.","You do not have permission to export reports."),!0);return}const{projects:v=[],tasks:g=[]}=f.data||{},a=v.filter(t=>!t.deletedAt&&!t.deleted_at),i=g.filter(t=>!t.deletedAt&&!t.deleted_at),s=f.reportProjectFilter||"all",u=M(i,s,"all").filter(z),l=(s==="all"?a:a.filter(t=>t.id===s)).filter(t=>t.health==="at_risk"||t.health==="off_track");if(!u.length&&!l.length){y(e("لا توجد مهام أو مشاريع متأخرة حالياً لتصديرها.","No overdue tasks or at-risk projects to export."));return}const r=B(),h={title:`${n(b(r.displayName))} - ${e("سجل المخاطر والتأخيرات الهندسية (Risk & Delay Register)","Engineering Risk & Delay Register")}`,exportDate:`${e("تاريخ التصدير:","Export Date:")} ${n(F(new Date))} ${n(S(new Date))}`,section1Title:`${e("المهام والمخرجات المتأخرة عن موعدها","Overdue Deliverables & Tasks")} (${u.length})`,headers1:[e("المهمة / المخرج","Deliverable"),e("رمز المشروع","Project Code"),e("المشروع","Project Name"),e("المسؤول","Assignee"),e("الأولوية","Priority"),e("تاريخ الاستحقاق","Due Date"),e("أيام التأخير","Days Overdue")],rows1:u.map(t=>{const c=a.find(x=>x.id===t.projectId),$=Q(t.dueDate),p=t.assignee?e(t.assignee.name,t.assignee.nameEn||t.assignee.name):"—";return[{val:n(b(e(t.titleAr,t.titleEn)))},{val:n(b(c?.code||"—")),style:"text-align:center;"},{val:n(b(c?e(c.nameAr,c.nameEn):"—"))},{val:n(b(p))},{val:n(b(J(t.priority||"medium"))),style:"text-align:center;"},{val:n(R(t.dueDate,!0)),style:"text-align:center;"},{val:$,style:"text-align:center;color:#dc2626;font-weight:bold;"}]}),section2Title:`${e("المشاريع ذات المخاطر والانحراف","Projects Requiring Management Escalation")} (${l.length})`,headers2:[e("رمز المشروع","Project Code"),e("اسم المشروع","Project Name"),e("العميل","Client"),e("مدير المشروع","Manager"),e("الحالة","Status"),e("الإنجاز","Progress")],rows2:l.map(t=>[{val:n(b(t.code)),style:"text-align:center;font-weight:bold;"},{val:n(b(e(t.nameAr,t.nameEn))),colspan:2},{val:n(b(e(t.clientAr,t.clientEn)||"—"))},{val:n(b(t.manager?e(t.manager.name,t.manager.nameEn||t.manager.name):"—"))},{val:n(b(O(t.health))),style:`text-align:center;color:${t.health==="off_track"?"#dc2626":"#d97706"};`},{val:`${Number(t.progress)||0}%`,style:"text-align:center;"}])},m=await I(t=>`
       <table>
         <tr><th colspan="7" class="title">${t.title}</th></tr>
         <tr><td colspan="7" class="meta">${t.exportDate}</td></tr>
@@ -682,7 +682,7 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
           </tr>
         `).join("")}
       </table>
-    `,h);S(`DARC_Risks_Register_${Date.now()}`,m),y(e("تم تصدير سجل المخاطر بنجاح.","Risk register exported successfully."))}async function me(){if(!C("export_reports")&&!_()){y(e("ليس لديك صلاحية لتصدير التقارير.","You do not have permission to export reports."),!0);return}const{projects:v=[],documents:g=[]}=f.data||{},a=v.filter(t=>!t.deletedAt&&!t.deleted_at),r=f.reportProjectFilter||"all",s=r==="all"?(g||[]).filter(t=>!t.deletedAt&&!t.deleted_at):(g||[]).filter(t=>t.projectId===r&&!t.deletedAt&&!t.deleted_at);if(!s.length){y(e("لا توجد مخططات مرفوعة لتصديرها.","No drawings to export."),!0);return}const u=B(),l=r==="all"?null:a.find(t=>t.id===r),i=r==="all"?e("كافة مشاريع المحفظة","All Portfolio Projects"):l?e(l.nameAr,l.nameEn):r,h={title:`${n(b(u.displayName))} - ${e("سجل المخططات والمستندات الهندسية (Drawings Register)","Drawings & Blueprints Submittals Register")}`,subtitle:`${e("نطاق المشروع:","Project Scope:")} ${n(b(i))} | ${e("إجمالي المخططات:","Total Blueprints:")} ${s.length}`,meta:`${e("تاريخ التصدير:","Export Date:")} ${n(O(new Date))} ${n(N(new Date))}`,headers:[e("اسم المخطط / الملف","File / Blueprint Name"),e("رمز المشروع","Project Code"),e("اسم المشروع","Project Name"),e("الحالة","Status"),e("حجم الملف","Size"),e("تاريخ الرفع","Upload Date")],rows:s.map(t=>{const c=a.find(p=>p.id===t.projectId),$=t.size>1048576?(t.size/1048576).toFixed(1)+" MB":Math.round((t.size||0)/1024)+" KB";return[{val:n(b(t.originalName||t.name||"Drawing.pdf"))},{val:n(b(c?.code||"—")),style:"text-align:center;"},{val:n(b(c?e(c.nameAr,c.nameEn):"—"))},{val:n(b(I(t.status||"draft"))),style:"text-align:center;"},{val:n($),style:"text-align:center;"},{val:n(R(t.createdAt,!0)),style:"text-align:center;"}]})},m=await F(t=>`
+    `,h);N(`DARC_Risks_Register_${Date.now()}`,m),y(e("تم تصدير سجل المخاطر بنجاح.","Risk register exported successfully."))}async function me(){if(!C("export_reports")&&!_()){y(e("ليس لديك صلاحية لتصدير التقارير.","You do not have permission to export reports."),!0);return}const{projects:v=[],documents:g=[]}=f.data||{},a=v.filter(t=>!t.deletedAt&&!t.deleted_at),i=f.reportProjectFilter||"all",s=i==="all"?(g||[]).filter(t=>!t.deletedAt&&!t.deleted_at):(g||[]).filter(t=>t.projectId===i&&!t.deletedAt&&!t.deleted_at);if(!s.length){y(e("لا توجد مخططات مرفوعة لتصديرها.","No drawings to export."),!0);return}const u=B(),l=i==="all"?null:a.find(t=>t.id===i),r=i==="all"?e("كافة مشاريع المحفظة","All Portfolio Projects"):l?e(l.nameAr,l.nameEn):i,h={title:`${n(b(u.displayName))} - ${e("سجل المخططات والمستندات الهندسية (Drawings Register)","Drawings & Blueprints Submittals Register")}`,subtitle:`${e("نطاق المشروع:","Project Scope:")} ${n(b(r))} | ${e("إجمالي المخططات:","Total Blueprints:")} ${s.length}`,meta:`${e("تاريخ التصدير:","Export Date:")} ${n(F(new Date))} ${n(S(new Date))}`,headers:[e("اسم المخطط / الملف","File / Blueprint Name"),e("رمز المشروع","Project Code"),e("اسم المشروع","Project Name"),e("الحالة","Status"),e("حجم الملف","Size"),e("تاريخ الرفع","Upload Date")],rows:s.map(t=>{const c=a.find(p=>p.id===t.projectId),$=t.size>1048576?(t.size/1048576).toFixed(1)+" MB":Math.round((t.size||0)/1024)+" KB";return[{val:n(b(t.originalName||t.name||"Drawing.pdf"))},{val:n(b(c?.code||"—")),style:"text-align:center;"},{val:n(b(c?e(c.nameAr,c.nameEn):"—"))},{val:n(b(O(t.status||"draft"))),style:"text-align:center;"},{val:n($),style:"text-align:center;"},{val:n(R(t.createdAt,!0)),style:"text-align:center;"}]})},m=await I(t=>`
       <table>
         <tr><th colspan="${t.headers.length}" class="title">${t.title}</th></tr>
         <tr><td colspan="${t.headers.length}" class="subtitle">${t.subtitle}</td></tr>
@@ -696,4 +696,4 @@ import{t as re}from"./rolldown-runtime-BQ-_32WO.js";import{At as f,H as e,J as S
           </tr>
         `).join("")}
       </table>
-    `,h);S(`DARC_Drawings_Register_${Date.now()}`,m),y(e("تم تصدير سجل المخططات بنجاح.","Drawings register exported successfully."))}export{fe as t};
+    `,h);N(`DARC_Drawings_Register_${Date.now()}`,m),y(e("تم تصدير سجل المخططات بنجاح.","Drawings register exported successfully."))}export{fe as t};

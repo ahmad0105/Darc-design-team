@@ -1,5 +1,5 @@
 import { state } from '../../core/state.js';
-import { api, invalidateBootstrapEtag } from '../../core/api.js';
+import { api, invalidateBootstrapEtag, flushPendingLogout } from '../../core/api.js';
 import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator, isSafeMediaUrl } from '../../core/utils.js';
 import { recordBreadcrumb, sendHeartbeat } from '../../core/telemetry.js';
 import { modalShell, renderLoading, showToast, hideSplashScreen } from '../../shared/ui.js';
@@ -39,11 +39,28 @@ export function getActiveTurnstileSiteKey() {
 
 let _turnstileWidgetId = null;
 let _turnstileLoadPromise = null;
+let _turnstileInitPromise = null;
 let _cachedTurnstileToken = null;
-let _isInitializingTurnstile = false;
 let _turnstileSilentRenewalTimer = null;
 let _loginAbortController = null;
 let _isLoginSubmitting = false;
+let _isForgotSubmitting = false;
+let _isResetSubmitting = false;
+let _pendingActivationToken = null;
+let _pendingResetToken = null;
+
+export function getPendingActivationToken() {
+  return _pendingActivationToken;
+}
+
+export function getPendingResetToken() {
+  return _pendingResetToken;
+}
+
+export function clearPendingAuthTokens() {
+  _pendingActivationToken = null;
+  _pendingResetToken = null;
+}
 
 export function loadTurnstileScript() {
   if (typeof window === 'undefined') return Promise.resolve();
@@ -106,67 +123,71 @@ export async function initTurnstile() {
   const container = document.getElementById('turnstile-container');
   if (!container) return;
 
-  if (_isInitializingTurnstile) return;
-  _isInitializingTurnstile = true;
+  if (_turnstileInitPromise) return _turnstileInitPromise;
 
-  try {
-    if (!window.turnstile) {
-      await loadTurnstileScript();
-    }
-    if (!window.turnstile) {
-      _isInitializingTurnstile = false;
-      return;
-    }
-
-    const freshContainer = document.getElementById('turnstile-container');
-    if (!freshContainer) {
-      _isInitializingTurnstile = false;
-      return;
-    }
-
-    if (_turnstileWidgetId !== null) {
-      try {
-        window.turnstile.remove(_turnstileWidgetId);
-      } catch (e) {}
-      _turnstileWidgetId = null;
-    }
-
-    _cachedTurnstileToken = null;
-
-    _turnstileWidgetId = window.turnstile.render(freshContainer, {
-      sitekey: getActiveTurnstileSiteKey(),
-      theme: state.theme === 'dark' ? 'dark' : 'light',
-      language: state.lang === 'ar' ? 'ar' : 'en',
-      appearance: 'always',
-      callback: (token) => {
-        notifyTurnstileTokenResolved(token);
-        // Schedule proactive silent renewal at 4 minutes (240s) before Cloudflare 300s expiration
-        if (_turnstileSilentRenewalTimer) clearTimeout(_turnstileSilentRenewalTimer);
-        _turnstileSilentRenewalTimer = setTimeout(() => {
-          if (window.turnstile && _turnstileWidgetId !== null && !_isLoginSubmitting) {
-            try {
-              window.turnstile.reset(_turnstileWidgetId);
-            } catch (e) {}
-          }
-        }, 240 * 1000);
-      },
-      'error-callback': (err) => {
-        console.warn('[Turnstile] Handshake notice (shielded):', err);
-        notifyTurnstileTokenResolved('fallback_client');
-      },
-      'expired-callback': () => {
-        _cachedTurnstileToken = null;
-        if (window.turnstile && _turnstileWidgetId !== null) {
-          try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
-        }
+  _turnstileInitPromise = (async () => {
+    try {
+      if (!window.turnstile) {
+        await loadTurnstileScript();
       }
-    });
-  } catch (err) {
-    console.warn('[Turnstile] Init notice:', err);
-    _cachedTurnstileToken = 'fallback_client';
-  } finally {
-    _isInitializingTurnstile = false;
-  }
+      if (!window.turnstile) {
+        return;
+      }
+
+      const freshContainer = document.getElementById('turnstile-container');
+      if (!freshContainer) {
+        return;
+      }
+
+      if (_turnstileWidgetId !== null) {
+        try {
+          window.turnstile.remove(_turnstileWidgetId);
+        } catch (e) {}
+        _turnstileWidgetId = null;
+      }
+
+      _cachedTurnstileToken = null;
+
+      _turnstileWidgetId = window.turnstile.render(freshContainer, {
+        sitekey: getActiveTurnstileSiteKey(),
+        action: 'login',
+        theme: state.theme === 'dark' ? 'dark' : 'light',
+        language: state.lang === 'ar' ? 'ar' : 'en',
+        appearance: 'always',
+        callback: (token) => {
+          notifyTurnstileTokenResolved(token);
+          // Schedule proactive silent renewal at 4 minutes (240s) before Cloudflare 300s expiration
+          if (_turnstileSilentRenewalTimer) clearTimeout(_turnstileSilentRenewalTimer);
+          _turnstileSilentRenewalTimer = setTimeout(() => {
+            if (window.turnstile && _turnstileWidgetId !== null && !_isLoginSubmitting) {
+              try {
+                _cachedTurnstileToken = null;
+                window.turnstile.reset(_turnstileWidgetId);
+              } catch (e) {}
+            }
+          }, 240 * 1000);
+        },
+        'error-callback': (err) => {
+          console.warn('[Turnstile] Handshake notice:', err);
+          _cachedTurnstileToken = null;
+          notifyTurnstileTokenResolved('');
+        },
+        'expired-callback': () => {
+          _cachedTurnstileToken = null;
+          if (window.turnstile && _turnstileWidgetId !== null) {
+            try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
+          }
+        }
+      });
+    } catch (err) {
+      console.warn('[Turnstile] Init notice:', err);
+      _cachedTurnstileToken = null;
+    } finally {
+      _turnstileInitPromise = null;
+    }
+  })();
+
+  return _turnstileInitPromise;
 }
 
 let _turnstileResolverQueue = [];
@@ -186,7 +207,7 @@ if (typeof window !== 'undefined') {
 }
 
 async function getTurnstileToken() {
-  if (typeof window === 'undefined') return 'fallback_client';
+  if (typeof window === 'undefined') return '';
 
   // If Turnstile hasn't been initialized yet, trigger it now
   if (!window.turnstile || _turnstileWidgetId === null) {
@@ -210,7 +231,7 @@ async function getTurnstileToken() {
     } catch (e) {}
   }
 
-  // 2. High-efficiency event-driven resolution with zero-CPU polling fallback
+  // 2. High-efficiency event-driven resolution with bounded polling fallback
   return new Promise((resolve) => {
     let settled = false;
     const onDone = (tok) => {
@@ -218,7 +239,7 @@ async function getTurnstileToken() {
         settled = true;
         clearTimeout(timer);
         clearInterval(checkInterval);
-        resolve(tok || 'fallback_client');
+        resolve(tok || '');
       }
     };
 
@@ -227,7 +248,7 @@ async function getTurnstileToken() {
 
     // Timeout boundary at 3500ms
     const timer = setTimeout(() => {
-      onDone(_cachedTurnstileToken || 'fallback_client');
+      onDone(_cachedTurnstileToken || '');
     }, 3500);
 
     // Lightweight 50ms verification in case Turnstile SDK solved token without triggering callback
@@ -330,31 +351,8 @@ function bindLivePasswordChecks(formId, passName, confirmName, meterPrefix, subm
   confirmInput?.addEventListener('input', update);
 }
 
-// Helper: Universal Password Toggle
+// Helper: CapsLock active indicator (password visibility toggle is handled solely by global delegation in events.js)
 function bindUniversalPasswordToggles() {
-  document.querySelectorAll('[data-action="toggle-password-visibility"]').forEach(btn => {
-    btn.onclick = (e) => {
-      e.preventDefault();
-      const targetId = btn.getAttribute('data-target');
-      const input = targetId ? document.getElementById(targetId) : btn.parentElement.querySelector('input');
-      if (!input) return;
-      const isPass = input.type === 'password';
-      input.type = isPass ? 'text' : 'password';
-      btn.style.color = isPass ? 'var(--teal)' : 'var(--ink-soft)';
-      const label = isPass ? (state.lang === 'ar' ? 'إخفاء كلمة المرور' : 'Hide password') : (state.lang === 'ar' ? 'إظهار كلمة المرور' : 'Show password');
-      btn.setAttribute('aria-label', label);
-      btn.setAttribute('title', label);
-      
-      // Dynamic SVG swap: Eye vs Eye-Off
-      if (isPass) {
-        btn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
-      } else {
-        btn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`;
-      }
-      try { input.focus(); } catch (err) {}
-    };
-  });
-
   // CapsLock active indicator
   document.querySelectorAll('input[type="password"]').forEach(input => {
     const handleCaps = (e) => {
@@ -495,7 +493,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
   } else if (mode === 'forgot') {
     formContent = `
       <form id="forgot-form">
-        <div class="field"><label for="forgot-email">${t('emailAddress')}</label><input id="forgot-email" name="email" type="email" placeholder="name@darc.com" value="${esc(savedEmail)}" required /></div>
+        <div class="field"><label for="forgot-email">${t('emailAddress')}</label><input id="forgot-email" name="email" type="email" autocomplete="email" placeholder="name@darc.com" value="${esc(savedEmail)}" required /></div>
         ${messageHtml}
         <button class="btn btn-primary btn-block" type="submit">${choose('إرسال رابط الاستعادة', 'Send reset link')}</button>
         <div style="text-align:center;margin-top:15px"><button type="button" class="btn-link" data-action="goto-login" style="font-size:13px;color:var(--ink-soft);background:none;border:none;padding:0;cursor:pointer;text-decoration:none;">${choose('العودة لتسجيل الدخول', 'Back to login')}</button></div>
@@ -509,7 +507,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         <section class="login-art">
           <div class="login-geometry"></div>
           <div class="brand-lockup">
-            <span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${esc(getAuthCompanyLogo())}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.onerror=null;this.parentElement.innerHTML='<span style=\\'font-weight:900;font-size:22px;color:#fff;\\'>D</span>';" /></span>
+            <span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${esc(getAuthCompanyLogo())}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" data-img-fallback="brand" /></span>
             <div><div class="brand-name">DARC Design Team</div><div class="brand-subtitle">${choose('مساحة تشغيل المشاريع', 'Project operations workspace')}</div></div>
           </div>
           <div class="login-art-content">
@@ -579,12 +577,13 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
     _loginAbortController = new AbortController();
 
     const isDemo = email.trim().toLowerCase() === 'demo@darc-design.bond' || email.trim().toLowerCase() === 'demo@darc.local';
-    let turnstileToken = 'bypass_dev';
+    let turnstileToken = '';
     if (!isDemo) {
       turnstileToken = await getTurnstileToken();
     }
-    
+
     try {
+      await flushPendingLogout();
       let loginRes = await api('/api/auth/login', {
         method: 'POST',
         signal: _loginAbortController.signal,
@@ -657,6 +656,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
     } catch (error) {
       _isLoginSubmitting = false;
       console.error("Login Error:", error);
+      _cachedTurnstileToken = null;
       if (typeof window !== 'undefined' && window.turnstile && _turnstileWidgetId !== null) {
         try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
       }
@@ -722,8 +722,11 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
   });
 
   document.getElementById('passkey-login-btn')?.addEventListener('click', async () => {
+    if (_isLoginSubmitting) return;
+    _isLoginSubmitting = true;
     const passkeyBtn = document.getElementById('passkey-login-btn');
     const typedEmail = String(document.getElementById('login-email')?.value || '').trim();
+    const rememberMe = document.getElementById('remember-email-check')?.checked;
     const defaultHtml = passkeyBtn?.innerHTML || '';
     showLoginError('');
     if (passkeyBtn) {
@@ -731,8 +734,18 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       passkeyBtn.innerHTML = `<span>${choose('جاري التحقق عبر Apple Passkey...', 'Verifying Apple Passkey...')}</span>`;
     }
     try {
+      await flushPendingLogout();
       const loginRes = await loginWithPasskey(typedEmail);
+      _isLoginSubmitting = false;
       cleanupTurnstile();
+      if (typeof localStorage !== 'undefined') {
+        const effectiveEmail = typedEmail || loginRes?.user?.email || '';
+        if (rememberMe && effectiveEmail) {
+          localStorage.setItem('darc_last_email', effectiveEmail);
+        } else {
+          localStorage.removeItem('darc_last_email');
+        }
+      }
       setSessionIndicator(true);
       savePreferencesCookies({ theme: state.theme, lang: state.lang });
       state.view = 'dashboard';
@@ -775,6 +788,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       if (typeof window.startLiveSync === 'function') window.startLiveSync();
       if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
     } catch (err) {
+      _isLoginSubmitting = false;
       if (passkeyBtn) {
         passkeyBtn.disabled = false;
         passkeyBtn.innerHTML = defaultHtml;
@@ -785,6 +799,8 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
 
   document.getElementById('forgot-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (_isForgotSubmitting) return;
+    _isForgotSubmitting = true;
     const form = new FormData(event.currentTarget);
     const email = String(form.get('email') || '').trim();
     const button = event.currentTarget.querySelector('button[type="submit"]');
@@ -806,6 +822,8 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         button.innerHTML = originalText;
       }
       showLoginError(error.message);
+    } finally {
+      _isForgotSubmitting = false;
     }
   });
 
@@ -818,6 +836,11 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
 }
 
 export function renderActivation(token, errorMessage = '') {
+  const effectiveToken = (typeof token === 'string' && token.trim()) ? token.trim() : (_pendingActivationToken || '');
+  if (effectiveToken) _pendingActivationToken = effectiveToken;
+  if (typeof window !== 'undefined' && window.history?.replaceState && window.location.hash !== '#activate') {
+    window.history.replaceState(null, '', '#activate');
+  }
   hideSplashScreen();
   document.body.classList.remove('in-app');
   document.body.classList.toggle('is-ltr', state.lang === 'en');
@@ -830,7 +853,7 @@ export function renderActivation(token, errorMessage = '') {
       <div class="login-wrap">
         <section class="login-art">
           <div class="login-geometry"></div>
-          <div class="brand-lockup"><span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${esc(getAuthCompanyLogo())}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.onerror=null;this.parentElement.innerHTML='<span style=\\'font-weight:900;font-size:22px;color:#fff;\\'>D</span>';" /></span><div><div class="brand-name">DARC Design Team</div><div class="brand-subtitle">${choose('تفعيل حساب الفريق', 'Team account activation')}</div></div></div>
+          <div class="brand-lockup"><span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${esc(getAuthCompanyLogo())}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" data-img-fallback="brand" /></span><div><div class="brand-name">DARC Design Team</div><div class="brand-subtitle">${choose('تفعيل حساب الفريق', 'Team account activation')}</div></div></div>
           <div class="login-art-content"><p class="eyebrow">${choose('خطوة واحدة للبدء', 'ONE STEP TO START')}</p><h1>${choose('أكمل حسابك وانضم إلى مساحة العمل.', 'Finish your account and join the workspace.')}</h1><p>${choose('اختر كلمة مرور آمنة للوصول إلى المشاريع والمهام المسندة إليك.', 'Choose a secure password to access your projects and assigned work.')}</p></div>
           <div class="login-note">© 2026 DARC Design Team</div>
         </section>
@@ -844,7 +867,7 @@ export function renderActivation(token, errorMessage = '') {
               </div>
             </div>
             <form id="activation-form">
-              <input type="hidden" name="token" value="${esc(token)}" />
+              <input type="hidden" name="token" value="${esc(effectiveToken)}" />
               <div class="field">
                 <label for="act-pass">${t('password')}</label>
                 <div style="position:relative;display:flex;align-items:center;">
@@ -879,6 +902,12 @@ export function renderActivation(token, errorMessage = '') {
 }
 
 export function renderResetPassword(token, errorMessage = '') {
+  const rawToken = (typeof token === 'string' && token.trim()) ? token.trim() : (_pendingResetToken || '');
+  const cleanToken = (rawToken && /^[a-zA-Z0-9_-]{24,128}$/.test(rawToken)) ? rawToken : null;
+  if (cleanToken) _pendingResetToken = cleanToken;
+  if (typeof window !== 'undefined' && window.history?.replaceState && window.location.hash !== '#reset-password') {
+    window.history.replaceState(null, '', '#reset-password');
+  }
   hideSplashScreen();
   document.body.classList.remove('in-app');
   document.body.classList.toggle('is-ltr', state.lang === 'en');
@@ -886,7 +915,6 @@ export function renderResetPassword(token, errorMessage = '') {
   document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
   document.documentElement.dataset.theme = state.theme || 'light';
 
-  const cleanToken = (typeof token === 'string' && /^[a-zA-Z0-9_-]{24,128}$/.test(token.trim())) ? token.trim() : null;
   const tokenError = (!cleanToken && !errorMessage) ? choose('رابط إعادة تعيين كلمة المرور غير صالح أو مفقود. يرجى طلب رابط جديد.', 'Invalid or missing password reset link. Please request a new link.') : '';
 
   document.getElementById('app').innerHTML = `
@@ -894,7 +922,7 @@ export function renderResetPassword(token, errorMessage = '') {
       <div class="login-wrap">
         <section class="login-art">
           <div class="login-geometry"></div>
-          <div class="brand-lockup"><span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${esc(getAuthCompanyLogo())}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" onerror="this.onerror=null;this.parentElement.innerHTML='<span style=\\'font-weight:900;font-size:22px;color:#fff;\\'>D</span>';" /></span><div><div class="brand-name">DARC Design Team</div><div class="brand-subtitle">${choose('استعادة كلمة المرور', 'Password Recovery')}</div></div></div>
+          <div class="brand-lockup"><span class="brand-mark" style="padding:0;overflow:hidden;background:#0d6269;border:1px solid rgba(255,255,255,0.22);"><img src="${esc(getAuthCompanyLogo())}" alt="DARC Design Team" style="width:100%;height:100%;object-fit:cover;display:block;" data-img-fallback="brand" /></span><div><div class="brand-name">DARC Design Team</div><div class="brand-subtitle">${choose('استعادة كلمة المرور', 'Password Recovery')}</div></div></div>
           <div class="login-art-content"><p class="eyebrow">${choose('استعادة الحساب', 'ACCOUNT RECOVERY')}</p><h1>${choose('اختر كلمة مرور جديدة لحسابك.', 'Choose a new password for your account.')}</h1><p>${choose('كلمة المرور يجب أن تكون قوية وغير مستخدمة من قبل.', 'Password should be strong and unique.')}</p></div>
           <div class="login-note">© 2026 DARC Design Team</div>
         </section>
@@ -912,7 +940,7 @@ export function renderResetPassword(token, errorMessage = '') {
               <div class="field">
                 <label for="rst-pass">${choose('كلمة المرور الجديدة', 'New Password')}</label>
                 <div style="position:relative;display:flex;align-items:center;">
-                  <input id="rst-pass" name="newPassword" type="password" minlength="10" placeholder="••••••••••" style="width:100%;padding-inline-end:40px;" required ${!cleanToken ? 'disabled' : ''} />
+                  <input id="rst-pass" name="newPassword" type="password" minlength="10" autocomplete="new-password" placeholder="••••••••••" style="width:100%;padding-inline-end:40px;" required ${!cleanToken ? 'disabled' : ''} />
                   <button type="button" data-action="toggle-password-visibility" data-target="rst-pass" style="position:absolute;inset-inline-end:10px;background:none;border:none;color:var(--ink-soft);cursor:pointer;padding:4px;display:flex;align-items:center;justify-content:center;" title="${choose('إظهار/إخفاء كلمة المرور', 'Show/Hide password')}" aria-label="${choose('إظهار/إخفاء كلمة المرور', 'Show/Hide password')}">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                   </button>
@@ -922,7 +950,7 @@ export function renderResetPassword(token, errorMessage = '') {
               <div class="field">
                 <label for="rst-pass-confirm">${choose('تأكيد كلمة المرور الجديدة', 'Confirm New Password')}</label>
                 <div style="position:relative;display:flex;align-items:center;">
-                  <input id="rst-pass-confirm" name="newPasswordConfirm" type="password" minlength="10" placeholder="••••••••••" style="width:100%;padding-inline-end:40px;" required ${!cleanToken ? 'disabled' : ''} />
+                  <input id="rst-pass-confirm" name="newPasswordConfirm" type="password" minlength="10" autocomplete="new-password" placeholder="••••••••••" style="width:100%;padding-inline-end:40px;" required ${!cleanToken ? 'disabled' : ''} />
                   <button type="button" data-action="toggle-password-visibility" data-target="rst-pass-confirm" style="position:absolute;inset-inline-end:10px;background:none;border:none;color:var(--ink-soft);cursor:pointer;padding:4px;display:flex;align-items:center;justify-content:center;" title="${choose('إظهار/إخفاء كلمة المرور', 'Show/Hide password')}" aria-label="${choose('إظهار/إخفاء كلمة المرور', 'Show/Hide password')}">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                   </button>
@@ -942,17 +970,21 @@ export function renderResetPassword(token, errorMessage = '') {
 
   document.getElementById('reset-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (_isResetSubmitting) return;
     const form = new FormData(event.currentTarget);
     const p1 = form.get('newPassword');
     const p2 = form.get('newPasswordConfirm');
     if (p1 !== p2) {
-      renderResetPassword(token, choose('كلمتا المرور غير متطابقتين.', 'Passwords do not match.'));
+      renderResetPassword(cleanToken || token, choose('كلمتا المرور غير متطابقتين.', 'Passwords do not match.'));
       return;
     }
+    _isResetSubmitting = true;
     const button = event.currentTarget.querySelector('button[type="submit"]');
-    button.disabled = true;
+    if (button) button.disabled = true;
     try {
+      await flushPendingLogout();
       const resetRes = await api('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ token: cleanToken || token, newPassword: p1 }) });
+      _pendingResetToken = null;
       if (resetRes?.requiresPasskey2fa) {
         try {
           if (button) {
@@ -974,14 +1006,24 @@ export function renderResetPassword(token, errorMessage = '') {
       try { await clearOfflineBootstrap(); } catch (e) {}
       invalidateBootstrapEtag();
       setSessionIndicator(true);
-      window.history.replaceState({}, '', window.location.pathname);
+      window.history.replaceState({}, '', '#dashboard');
       renderLoading();
-      await loadData();
-      renderApp();
-      ensureRealtimeConnected();
-      if (typeof window.startLiveSync === 'function') window.startLiveSync();
+      try {
+        await loadData();
+        renderApp();
+        ensureRealtimeConnected();
+        if (typeof window.startLiveSync === 'function') window.startLiveSync();
+      } catch (_) {
+        renderLogin(
+          choose('تم تحديث كلمة المرور بنجاح. يرجى تسجيل الدخول للمتابعة.', 'Password updated successfully. Please sign in to continue.'),
+          'login',
+          true
+        );
+      }
     } catch (error) {
-      renderResetPassword(token, error.message);
+      renderResetPassword(cleanToken || token, error.message);
+    } finally {
+      _isResetSubmitting = false;
     }
   });
 }
@@ -993,7 +1035,7 @@ export function openForcePasswordModal(user) {
       <div class="field">
         <label for="force-pass-input">${isPending ? choose('كلمة المرور للبدء', 'Initial password') : choose('كلمة المرور الجديدة', 'New password')}</label>
         <div style="position:relative;display:flex;align-items:center;">
-          <input id="force-pass-input" name="newPassword" type="password" required minlength="10" placeholder="••••••••••" style="width:100%;padding-inline-end:40px;" />
+          <input id="force-pass-input" name="newPassword" type="password" autocomplete="new-password" required minlength="10" placeholder="••••••••••" style="width:100%;padding-inline-end:40px;" />
           <button type="button" data-action="toggle-password-visibility" data-target="force-pass-input" style="position:absolute;inset-inline-end:10px;background:none;border:none;color:var(--ink-soft);cursor:pointer;padding:4px;display:flex;align-items:center;justify-content:center;" title="${choose('إظهار/إخفاء كلمة المرور', 'Show/Hide password')}" aria-label="${choose('إظهار/إخفاء كلمة المرور', 'Show/Hide password')}">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>

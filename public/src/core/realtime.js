@@ -1337,7 +1337,19 @@ export function initRealtimeConnection() {
   // 5. BroadcastChannel between local browser tabs (Zero-Network fast path with Demo Sandboxing)
   if (typeof BroadcastChannel !== 'undefined') {
     const channel = new BroadcastChannel('darc_state_sync');
-    channel.onmessage = (event) => {
+    channel.onmessage = async (event) => {
+      // Cross-tab AUTH_LOGOUT always applies immediately regardless of demo/production mode
+      if (event.data?.type === 'AUTH_LOGOUT') {
+        if (typeof window.clearAllClientSessionData === 'function') {
+          await window.clearAllClientSessionData({ broadcast: false, reason: 'cross_tab_logout' });
+        }
+        if (window.location.hash !== '#login') {
+          if (window.history?.replaceState) window.history.replaceState(null, '', '#login');
+          else window.location.hash = '#login';
+        }
+        if (typeof window.renderLogin === 'function') window.renderLogin();
+        return;
+      }
       const isDemoMsg = Boolean(event.data?.isDemo);
       if (isDemoMsg !== isDemoSession()) {
         // Cross-mode isolation: ignore messages across demo and production tabs
@@ -1352,6 +1364,22 @@ export function initRealtimeConnection() {
     };
     window._darcBroadcastChannel = channel;
   }
+
+  // 5b. Cross-tab logout fallback via localStorage storage event (Safari/Firefox/WebKit support)
+  window.addEventListener('storage', async (event) => {
+    if (event.key === 'darc_logout_ts' && event.newValue) {
+      if (state.data?.user || state.view !== 'login') {
+        if (typeof window.clearAllClientSessionData === 'function') {
+          await window.clearAllClientSessionData({ broadcast: false, reason: 'storage_cross_tab_logout' });
+        }
+        if (window.location.hash !== '#login') {
+          if (window.history?.replaceState) window.history.replaceState(null, '', '#login');
+          else window.location.hash = '#login';
+        }
+        if (typeof window.renderLogin === 'function') window.renderLogin();
+      }
+    }
+  });
 
   // 6. Network online/offline monitoring
   window.addEventListener('online', async () => {

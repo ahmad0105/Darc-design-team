@@ -221,10 +221,16 @@
 .doc-blueprint-card:hover .doc-card-hover-overlay {
   opacity: 1 !important;
 }
+@keyframes docBannerShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
 .doc-card-banner {
   height: 148px;
   position: relative;
-  background: var(--surface-soft);
+  background: linear-gradient(110deg, var(--surface-soft) 25%, var(--line) 37%, var(--surface-soft) 63%);
+  background-size: 200% 100%;
+  animation: docBannerShimmer 1.6s ease-in-out infinite;
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -296,9 +302,9 @@
 .report-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   margin-bottom: 20px;
-  padding: 4px;
+  padding: 3px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
@@ -311,9 +317,18 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
+  padding: 8px 10px;
+  font-size: 11.5px;
   white-space: nowrap;
   flex-shrink: 0;
+}
+@media (min-width: 1440px) {
+  .report-tabs .detail-tab {
+    padding: 9px 13px;
+    font-size: 12px;
+    gap: 6px;
+  }
 }
 .discipline-icon-badge { width: 32px; height: 32px; border-radius: 8px; background: var(--mint); color: var(--teal); display: grid; place-items: center; flex-shrink: 0; }
 .report-status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }

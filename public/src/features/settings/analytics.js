@@ -12,6 +12,15 @@ let _lastFetchedAt = 0;
 let _inFlightPromise = null;
 let _lastRenderedSig = '';
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('darc:session-cleared', () => {
+    _cachedAnalytics = null;
+    _lastFetchedAt = 0;
+    _inFlightPromise = null;
+    _lastRenderedSig = '';
+  });
+}
+
 try {
   if (typeof sessionStorage !== 'undefined') {
     const saved = sessionStorage.getItem(ANALYTICS_CACHE_KEY);
@@ -344,7 +353,7 @@ function renderAnalyticsInnerHtml(data, isDemo, isColdLoading) {
             <span class="analytics-kpi-icon teal">${icon('user', 14)}</span>
           </div>
           <div class="obs-kpi-value-row">
-            <div class="obs-kpi-value">${isColdLoading ? '—' : (Number(stats.totalVisits) || 0).toLocaleString()}</div>
+            <div class="obs-kpi-value">${isColdLoading ? '—' : Math.max(Number(stats.totalVisits) || 0, Number(stats.uniqueVisitors) || 0, Number(timeframes.today?.visits) || 0).toLocaleString()}</div>
             <span class="obs-kpi-delta teal">${isColdLoading ? '' : `${(Number(stats.uniqueVisitors) || 0).toLocaleString()} ${choose('زائر فريد', 'uniques')}`}</span>
           </div>
           <div class="obs-kpi-foot live">
