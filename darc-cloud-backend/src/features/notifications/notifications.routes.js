@@ -4,11 +4,12 @@ import { toCamelCase } from '../../utils/transformers.js';
 import { sanitizeString } from '../../core/validator.js';
 import { createNotification, NOTIFICATION_CATALOG } from './notifications.service.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
+import { checkWhatsAppHealth } from '../whatsapp/whatsapp.service.js';
 
 const app = new Hono();
 
 app.use('*', async (c, next) => {
-  if (c.env?.SUPABASE_URL && !c.get('isDemo')) {
+  if ((c.env?.SUPABASE_URL || c.env?._db) && !c.get('isDemo')) {
     try {
       c.set('supabase', getDB(c.env));
     } catch (e) {
@@ -16,6 +17,115 @@ app.use('*', async (c, next) => {
     }
   }
   await next();
+});
+
+app.get('/channels-status', async (c) => {
+  const checkedAt = new Date().toISOString();
+  const isDemo = Boolean(c.get('isDemo') || c.get('userId') === 'usr_demo');
+
+  if (isDemo) {
+    return c.json({
+      ok: true,
+      isDemo: true,
+      checkedAt,
+      channels: {
+        inApp: {
+          id: 'inApp',
+          active: true,
+          connected: true,
+          status: 'connected',
+          provider: 'demo_sandbox',
+          reasonAr: 'متصل ونشط في بيئة العرض التجريبية',
+          reasonEn: 'Connected and active in Demo sandbox'
+        },
+        whatsapp: {
+          id: 'whatsapp',
+          active: false,
+          connected: false,
+          status: 'disabled',
+          provider: 'evolution',
+          enabled: false,
+          configured: false,
+          reasonAr: 'معطل في بيئة العرض التجريبية',
+          reasonEn: 'Disabled in Demo sandbox'
+        },
+        email: {
+          id: 'email',
+          active: false,
+          connected: false,
+          status: 'unconfigured',
+          provider: 'resend',
+          configured: false,
+          reasonAr: 'معزول في بيئة العرض التجريبية',
+          reasonEn: 'Isolated in Demo sandbox'
+        }
+      }
+    });
+  }
+
+  const supabase = c.get('supabase');
+  let inAppConnected = Boolean(supabase);
+  if (supabase && typeof supabase.from === 'function') {
+    try {
+      const ping = await supabase.from('company').select('id').limit(1);
+      if (ping?.error) inAppConnected = false;
+    } catch (_) {
+      inAppConnected = false;
+    }
+  }
+
+  const inApp = inAppConnected
+    ? {
+        id: 'inApp',
+        active: true,
+        connected: true,
+        status: 'connected',
+        provider: 'supabase_realtime',
+        reasonAr: 'متصل ونشط عبر المزامنة اللحظية',
+        reasonEn: 'Connected and active via Realtime'
+      }
+    : {
+        id: 'inApp',
+        active: false,
+        connected: false,
+        status: 'disconnected',
+        provider: 'supabase_realtime',
+        reasonAr: 'تعذر الاتصال بقاعدة البيانات',
+        reasonEn: 'Database connection unavailable'
+      };
+
+  const forceRefresh = c.req.query('refresh') === '1';
+  const whatsapp = await checkWhatsAppHealth(supabase, { force: forceRefresh });
+
+  const hasResendKey = Boolean(c.env?.RESEND_API_KEY && String(c.env.RESEND_API_KEY).trim().length >= 8);
+  const email = hasResendKey
+    ? {
+        id: 'email',
+        active: true,
+        connected: true,
+        status: 'connected',
+        provider: 'resend',
+        configured: true,
+        reasonAr: 'متصل ونشط عبر Resend',
+        reasonEn: 'Connected and active via Resend'
+      }
+    : {
+        id: 'email',
+        active: false,
+        connected: false,
+        status: 'unconfigured',
+        provider: 'resend',
+        configured: false,
+        reasonAr: 'بوابة البريد الإلكتروني غير مهيأة (RESEND_API_KEY)',
+        reasonEn: 'Email gateway is not configured (RESEND_API_KEY)'
+      };
+
+  return c.json({
+    ok: true,
+    isDemo: false,
+    checkedAt,
+    channels: { inApp, whatsapp, email }
+  });
 });
 
 app.get('/', async (c) => {

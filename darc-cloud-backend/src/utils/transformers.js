@@ -72,6 +72,7 @@ const SECRET_CUSTOM_FIELDS = new Set([
   'resetExpiresAt',
   'tokenVersion',
   'revokedJtis',
+  'loginDevices',
   'passkeys',
   'webauthnChallenge',
   'webauthnLoginChallenge',

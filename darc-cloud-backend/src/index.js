@@ -27,6 +27,9 @@ import whatsappApp      from './features/whatsapp/whatsapp.routes.js';
 import vaultApp         from './features/vault/vault.routes.js';
 import { processWhatsAppQueue } from './features/whatsapp/whatsapp.service.js';
 import { processDueReminders } from './features/reminders/reminders.service.js';
+import { recordLoginDevice } from './features/auth/devices.service.js';
+import { recordRequestLatency, recordErrorIncident } from './features/telemetry/telemetry.service.js';
+import { inferServiceFromPath } from './core/errors.js';
 
 // Core Security, Error Resilience & Performance
 import { createErrorHandler } from './core/errors.js';
@@ -69,6 +72,51 @@ const _lastActiveThrottles = new Map();
 
 // 1. Correlation ID Tracing (Assigned to all requests & responses)
 app.use('*', correlationIdMiddleware());
+
+// 1b. Real Edge Latency & Automatic 5xx Server Error Capture across all backend services
+app.use('/api/*', async (c, next) => {
+  const startMs = Date.now();
+  await next();
+  const durationMs = Date.now() - startMs;
+  if (!c.get('isDemo')) {
+    recordRequestLatency(durationMs);
+  }
+  const status = c.res?.status || 200;
+  if (status >= 500 && !c.get('incidentCaptured') && c.env) {
+    const pathname = c.req.path;
+    const method = c.req.method;
+    const service = inferServiceFromPath(pathname);
+    const requestId = c.get('requestId') || c.req.header('x-request-id') || null;
+    const userId = c.get('userId') || 'system_backend';
+    const isDemo = Boolean(c.get('isDemo') || (userId && String(userId).startsWith('usr_demo')));
+    const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || '';
+    const country = c.req.header('cf-ipcountry') || c.req.raw?.cf?.country || null;
+    const city = c.req.header('cf-ipcity') || c.req.raw?.cf?.city || null;
+    runInBackground(c, recordErrorIncident(c.env, {
+      userId,
+      isDemo,
+      origin: 'backend_worker',
+      service,
+      route: pathname,
+      method,
+      httpStatus: status,
+      endpoint: `${method} ${pathname}`,
+      requestId,
+      country,
+      city,
+      ip,
+      severity: status >= 503 ? 'critical' : 'high',
+      errorType: `Http${status}ServerError`,
+      errorMessage: `[Server ${status}] ${method} ${pathname} failed in ${durationMs}ms`,
+      currentView: pathname,
+      titleAr: `خطأ خادم (${status}) في خدمة ${service}`,
+      titleEn: `Server ${status} in ${service} (${method} ${pathname})`,
+      breadcrumbs: [
+        { time: new Date().toTimeString().split(' ')[0], category: 'http.request', message: `${method} ${pathname} -> HTTP ${status} (${durationMs}ms)` }
+      ]
+    }).catch(() => {}));
+  }
+});
 
 // 2. Edge Intrusion Detection System (IDS) & Auto-Jail (Blocks scanners, probes & SQLi)
 app.use('*', edgeSentryMiddleware());
@@ -130,7 +178,7 @@ async function verifyPassword(password, stored) {
 }
 
 // Public routes
-app.get('/', (c) => c.json({ status: 'success', message: '🚀 DARC Edge API v2' }));
+app.get('/', (c) => c.json({ status: 'success', message: 'DARC Edge API v2' }));
 
 // Protect sensitive public auth routes against brute-force and credential stuffing
 app.use('/api/auth/login', authRateLimiter());
@@ -325,6 +373,11 @@ app.post('/api/auth/login', async (c) => {
       await supabase.from('audit_logs').insert([{
         user_id: user.id, action: 'login', entity_type: 'user', entity_id: user.id
       }]);
+      await recordLoginDevice(c, supabase, user, {
+        jti: payload.jti,
+        authMethod: 'password',
+        nowIso
+      });
     } catch (e) {
       /* non-blocking background error */
     }
@@ -471,14 +524,17 @@ app.use('/api/*', async (c, next) => {
     c.set('userId', payload.userId);
     // Enforce authoritative database role (prevents stale admin token retention after demotion - CWE-270)
     c.set('roleId', userRec.roleId || payload.roleId);
+    c.set('sessionJti', payload.jti || null);
+    const isImpersonatedSession = Boolean(payload.isImpersonated || payload.impBy);
+    c.set('isImpersonated', isImpersonatedSession);
     if (payload.impBy) {
       c.set('impersonatedBy', payload.impBy);
     }
 
     // Sliding Session Window: Extend up to 7 days inside a strict 30-day absolute cap.
-    // Never auto-extend temporary impersonation (noExtend / impBy) or demo sessions.
+    // Never auto-extend temporary impersonation (noExtend / impBy / isImpersonated) or demo sessions.
     const remainingSeconds = (payload.exp || 0) - nowSec;
-    const isExtendable = !payload.noExtend && !payload.impBy && payload.userId !== 'usr_demo';
+    const isExtendable = !payload.noExtend && !isImpersonatedSession && payload.userId !== 'usr_demo' && !c.req.path.includes('/impersonate');
     if (isExtendable && remainingSeconds > 0 && remainingSeconds < 2 * 24 * 3600) {
       try {
         const absExp = Number(payload.absExp) || (nowSec + MAX_ABSOLUTE_SESSION_SECONDS);
@@ -507,24 +563,26 @@ app.use('/api/*', async (c, next) => {
     return c.json({ error: 'الجلسة منتهية أو غير صالحة' }, 401);
   }
 
-  // Track active timestamp (throttled to once every 3 minutes per user)
-  try {
-    const now = Date.now();
-    const lastRecorded = _lastActiveThrottles.get(payload.userId) || 0;
-    if (now - lastRecorded > 3 * 60 * 1000) {
-      if (_lastActiveThrottles.size > 2000) _lastActiveThrottles.clear();
-      _lastActiveThrottles.set(payload.userId, now);
-      const updateActiveTask = async () => {
-        try {
-          const supabase = getDB(c.env);
-          if (!supabase) return;
-          // Update ONLY dedicated last_active_at column to prevent JSONB custom_fields lost-update races on tokenVersion/passkeys
-          await supabase.from('users').update({ last_active_at: new Date().toISOString() }).eq('id', payload.userId);
-        } catch (err) { /* silent */ }
-      };
-      runInBackground(c, updateActiveTask());
-    }
-  } catch (e) { /* non-blocking */ }
+  // Track active timestamp (throttled to once every 3 minutes per user; skip admin impersonation sessions)
+  if (!payload.isImpersonated && !payload.impBy) {
+    try {
+      const now = Date.now();
+      const lastRecorded = _lastActiveThrottles.get(payload.userId) || 0;
+      if (now - lastRecorded > 3 * 60 * 1000) {
+        if (_lastActiveThrottles.size > 2000) _lastActiveThrottles.clear();
+        _lastActiveThrottles.set(payload.userId, now);
+        const updateActiveTask = async () => {
+          try {
+            const supabase = getDB(c.env);
+            if (!supabase) return;
+            // Update ONLY dedicated last_active_at column to prevent JSONB custom_fields lost-update races on tokenVersion/passkeys
+            await supabase.from('users').update({ last_active_at: new Date().toISOString() }).eq('id', payload.userId);
+          } catch (err) { /* silent */ }
+        };
+        runInBackground(c, updateActiveTask());
+      }
+    } catch (e) { /* non-blocking */ }
+  }
 
   await next();
 });
@@ -552,8 +610,8 @@ app.use('/api/*', async (c, next) => {
   const path = c.req.path;
   const method = c.req.method;
 
-  // 1. Allow routes specifically wired for demo: /api/bootstrap, /api/demo/reset, /api/tasks, /api/telemetry, /api/audit, /api/notifications, /api/vault, and document uploads
-  if (path.startsWith('/api/bootstrap') || path.startsWith('/api/demo') || path.startsWith('/api/tasks') || path.startsWith('/api/notifications') || (path.startsWith('/api/documents') && method !== 'GET') || path.startsWith('/api/telemetry') || path.startsWith('/api/audit') || path.startsWith('/api/vault')) {
+  // 1. Allow routes specifically wired for demo: /api/bootstrap, /api/demo/reset, /api/tasks, /api/telemetry, /api/audit, /api/notifications, /api/auth/devices, /api/vault, and document uploads
+  if (path.startsWith('/api/bootstrap') || path.startsWith('/api/demo') || path.startsWith('/api/tasks') || path.startsWith('/api/notifications') || path.startsWith('/api/auth/devices') || (path.startsWith('/api/documents') && method !== 'GET') || path.startsWith('/api/telemetry') || path.startsWith('/api/audit') || path.startsWith('/api/vault')) {
     return next();
   }
 

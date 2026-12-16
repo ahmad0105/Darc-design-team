@@ -609,7 +609,7 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
   const activateUrl = `https://panel.darc-design.bond/#activate?token=${token}`;
   const userName = user.name || user.name_en || 'المهندس الكريم';
   const safeUserName = escapeHtml(userName);
-  const subject = '🎉 دعوة للانضمام إلى منصة DARC Design Team';
+  const subject = 'دعوة للانضمام إلى منصة DARC Design Team';
   const html = `
     <div style="font-family:sans-serif;direction:rtl;text-align:right;padding:24px;background:#0f172a;color:#f8fafc;border-radius:12px;max-width:560px;margin:auto;">
       <h2 style="color:#38bdf8;margin:0 0 14px;">دعوة للانضمام إلى فريق DARC</h2>
@@ -677,6 +677,7 @@ app.post('/:id/impersonate', requireAdmin, async (c) => {
     fpt: clientFpt,
     dfpt: clientDeviceFpt,
     impBy: currentUserId,
+    isImpersonated: true,
     noExtend: true,
     exp,
     absExp: exp

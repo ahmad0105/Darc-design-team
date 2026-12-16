@@ -623,7 +623,7 @@ export function renderProjectDetail() {
             <div style="display:flex;align-items:center;gap:6px;">
               <span style="font-size:12px;color:var(--ink-soft);">${choose('المهمة:', 'Task:')}</span>
               <select data-action="filter-project-docs-task" class="filter-select select-compact" style="max-width:100%;min-width:140px;">
-                <option value="all" ${docTaskFilter === 'all' ? 'selected' : ''}>${choose('— جميع المهام —', '— All Tasks —')}</option>
+                <option value="all" ${docTaskFilter === 'all' ? 'selected' : ''}>${choose('جميع المهام', 'All Tasks')}</option>
                 ${allTasks.map(t => `<option value="${esc(t.id)}" ${docTaskFilter === t.id ? 'selected' : ''}>${esc(choose(t.titleAr, t.titleEn))}</option>`).join('')}
               </select>
             </div>
@@ -907,7 +907,7 @@ export function openProjectModal(project = null) {
         <div class="field full">
           <label>${t('manager')}</label>
           <select name="managerId" id="project-manager-select">
-            <option value="">${choose('— بدون تحديد —', '— Unassigned —')}</option>
+            <option value="">${choose('بدون تحديد', 'Unassigned')}</option>
             ${(state.data?.users || []).map((user) => `<option value="${esc(user.id)}" ${(project ? project.managerId === user.id : state.data?.user?.id === user.id) ? 'selected' : ''}>${esc(choose(user.name, user.nameEn || user.name))}</option>`).join('')}
           </select>
         </div>

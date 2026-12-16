@@ -54,23 +54,36 @@ export class RenderCacheEngine {
   }
 
   /**
-   * Captures scroll offsets from the container and nested board / settings-nav elements.
+   * Captures scroll offsets from the container and nested board / navigation elements.
    *
    * @param {HTMLElement|null} container - The container element
    * @param {boolean} isSameView - Whether navigating within the same view
-   * @returns {{scrollTop: number, scrollLeft: number, boardScrollLeft: number|null, settingsNavScrollLeft: number|null}}
+   * @returns {{scrollTop: number, scrollLeft: number, boardScrollLeft: number|null, settingsNavScrollLeft: number|null, reportTabsScrollLeft: number|null, templateSidebarScrollLeft: number|null, templateSidebarScrollTop: number|null}}
    */
   captureScrollState(container, isSameView) {
     if (!container || !isSameView) {
-      return { scrollTop: 0, scrollLeft: 0, boardScrollLeft: null, settingsNavScrollLeft: null };
+      return {
+        scrollTop: 0,
+        scrollLeft: 0,
+        boardScrollLeft: null,
+        settingsNavScrollLeft: null,
+        reportTabsScrollLeft: null,
+        templateSidebarScrollLeft: null,
+        templateSidebarScrollTop: null
+      };
     }
     const board = container.querySelector('.board, .tasks-board, .board-columns');
     const settingsNav = container.querySelector('.settings-nav');
+    const reportTabs = container.querySelector('.report-tabs');
+    const templateSidebar = container.querySelector('.template-sidebar');
     return {
       scrollTop: container.scrollTop || 0,
       scrollLeft: container.scrollLeft || 0,
       boardScrollLeft: board ? board.scrollLeft : null,
-      settingsNavScrollLeft: settingsNav ? settingsNav.scrollLeft : null
+      settingsNavScrollLeft: settingsNav ? settingsNav.scrollLeft : null,
+      reportTabsScrollLeft: reportTabs ? reportTabs.scrollLeft : null,
+      templateSidebarScrollLeft: templateSidebar ? templateSidebar.scrollLeft : null,
+      templateSidebarScrollTop: templateSidebar ? templateSidebar.scrollTop : null
     };
   }
 
@@ -78,7 +91,7 @@ export class RenderCacheEngine {
    * Restores captured scroll coordinates after the DOM has been updated.
    *
    * @param {HTMLElement|null} container - The container element
-   * @param {{scrollTop: number, scrollLeft: number, boardScrollLeft: number|null, settingsNavScrollLeft: number|null}} scrollState
+   * @param {{scrollTop: number, scrollLeft: number, boardScrollLeft: number|null, settingsNavScrollLeft: number|null, reportTabsScrollLeft: number|null, templateSidebarScrollLeft: number|null, templateSidebarScrollTop: number|null}} scrollState
    */
   restoreScrollState(container, scrollState) {
     if (!container || !scrollState) return;
@@ -90,7 +103,7 @@ export class RenderCacheEngine {
       container.scrollLeft = scrollState.scrollLeft;
     }
 
-    if (scrollState.boardScrollLeft !== null) {
+    if (scrollState.boardScrollLeft !== null && scrollState.boardScrollLeft !== undefined) {
       const newBoard = container.querySelector('.board, .tasks-board, .board-columns');
       if (newBoard) {
         newBoard.style.scrollSnapType = 'none';
@@ -114,6 +127,48 @@ export class RenderCacheEngine {
             const nav = container.querySelector('.settings-nav');
             if (nav && nav.scrollLeft !== scrollState.settingsNavScrollLeft) {
               nav.scrollLeft = scrollState.settingsNavScrollLeft;
+            }
+          });
+        }
+      }
+    }
+
+    if (scrollState.reportTabsScrollLeft !== null && scrollState.reportTabsScrollLeft !== undefined) {
+      const newReportTabs = container.querySelector('.report-tabs');
+      if (newReportTabs) {
+        newReportTabs.scrollLeft = scrollState.reportTabsScrollLeft;
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            const tabs = container.querySelector('.report-tabs');
+            if (tabs && tabs.scrollLeft !== scrollState.reportTabsScrollLeft) {
+              tabs.scrollLeft = scrollState.reportTabsScrollLeft;
+            }
+          });
+        }
+      }
+    }
+
+    if (
+      (scrollState.templateSidebarScrollLeft !== null && scrollState.templateSidebarScrollLeft !== undefined) ||
+      (scrollState.templateSidebarScrollTop !== null && scrollState.templateSidebarScrollTop !== undefined)
+    ) {
+      const newSidebar = container.querySelector('.template-sidebar');
+      if (newSidebar) {
+        if (scrollState.templateSidebarScrollLeft !== null && scrollState.templateSidebarScrollLeft !== undefined) {
+          newSidebar.scrollLeft = scrollState.templateSidebarScrollLeft;
+        }
+        if (scrollState.templateSidebarScrollTop !== null && scrollState.templateSidebarScrollTop !== undefined) {
+          newSidebar.scrollTop = scrollState.templateSidebarScrollTop;
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            const sidebar = container.querySelector('.template-sidebar');
+            if (!sidebar) return;
+            if (scrollState.templateSidebarScrollLeft !== null && scrollState.templateSidebarScrollLeft !== undefined && sidebar.scrollLeft !== scrollState.templateSidebarScrollLeft) {
+              sidebar.scrollLeft = scrollState.templateSidebarScrollLeft;
+            }
+            if (scrollState.templateSidebarScrollTop !== null && scrollState.templateSidebarScrollTop !== undefined && sidebar.scrollTop !== scrollState.templateSidebarScrollTop) {
+              sidebar.scrollTop = scrollState.templateSidebarScrollTop;
             }
           });
         }

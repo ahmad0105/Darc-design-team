@@ -215,7 +215,7 @@ app.post('/test', async (c) => {
       enabled: true
     },
     'custom',
-    { text: '✨ *تم التحقق من اتصال منصة DARC بنجاح!*\nأنت الآن جاهز لاستلام تنبيهات المشاريع والمهام الهندسية مباشرة.' },
+    { text: '*تم التحقق من اتصال منصة DARC بنجاح!*\nأنت الآن جاهز لاستلام تنبيهات المشاريع والمهام الهندسية مباشرة.' },
     supabase,
     { isTest: true }
   );
@@ -224,7 +224,7 @@ app.post('/test', async (c) => {
     return c.json({ error: res.error || res.reason || 'فشل إرسال رسالة الاختبار، تحقق من صحة الرابط ومفتاح الـ API.' }, 400);
   }
 
-  return c.json({ ok: true, message: 'تم إرسال رسالة الاختبار بنجاح إلى الواتساب! 🚀' });
+  return c.json({ ok: true, message: 'تم إرسال رسالة الاختبار بنجاح إلى الواتساب.' });
 });
 
 export default app;

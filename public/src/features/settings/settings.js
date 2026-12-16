@@ -9,6 +9,283 @@ import { renderVaultSection, fetchVaultData, attachVaultEvents } from './vault.j
 import { teamMetrics } from '../../core/utils.js';
 import { getNotificationPermission, isIOSDevice, isStandalonePWA } from '../notifications/notification-manager.js';
 
+const BROWSER_NOTIF_PREF_KEY = 'darc_browser_notifications_enabled';
+const CHANNELS_CACHE_KEY = 'darc_notif_channels_cache';
+
+export function isBrowserNotificationsPrefEnabled() {
+  try {
+    if (typeof localStorage === 'undefined') return true;
+    return localStorage.getItem(BROWSER_NOTIF_PREF_KEY) !== 'false';
+  } catch (e) {
+    return true;
+  }
+}
+
+export function setBrowserNotificationsPref(enabled) {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(BROWSER_NOTIF_PREF_KEY, enabled ? 'true' : 'false');
+    }
+  } catch (e) {}
+}
+
+let _channelsStatusCache = null;
+try {
+  if (typeof sessionStorage !== 'undefined') {
+    const saved = sessionStorage.getItem(CHANNELS_CACHE_KEY);
+    if (saved) _channelsStatusCache = JSON.parse(saved);
+  }
+} catch (e) {}
+let _channelsStatusFetchedAt = 0;
+let _channelsStatusInFlight = null;
+
+function renderConnectedChannelsMatrixInnerHtml(statusData, isLoading = false) {
+  const channels = statusData?.channels || null;
+  const defs = [
+    {
+      key: 'inApp',
+      titleAr: 'التنبيهات داخل المنصة',
+      titleEn: 'In-App Alerts',
+      fallbackConnected: true,
+      defaultProviderAr: 'المزامنة اللحظية (Realtime)',
+      defaultProviderEn: 'Realtime Engine'
+    },
+    {
+      key: 'whatsapp',
+      titleAr: 'تنبيهات واتساب المباشرة',
+      titleEn: 'WhatsApp Direct Alerts',
+      fallbackConnected: false,
+      defaultProviderAr: 'Baileys / Webhook',
+      defaultProviderEn: 'Baileys / Webhook'
+    },
+    {
+      key: 'email',
+      titleAr: 'بريد الإشعارات السحابي',
+      titleEn: 'Email Gateway',
+      fallbackConnected: false,
+      defaultProviderAr: 'Resend Cloud API',
+      defaultProviderEn: 'Resend Cloud API'
+    }
+  ];
+
+  return defs.map((def) => {
+    const ch = channels?.[def.key] || null;
+    if (!ch && isLoading) {
+      return `
+        <div class="channel-status-card is-loading">
+          <div class="channel-status-top">
+            <span class="channel-status-label">${choose(def.titleAr, def.titleEn)}</span>
+            <span class="channel-status-pill is-checking">${choose('جاري الفحص...', 'Checking...')}</span>
+          </div>
+          <div class="channel-status-reason">${choose(def.defaultProviderAr, def.defaultProviderEn)}</div>
+        </div>
+      `;
+    }
+    const isConnected = ch ? Boolean(ch.connected && ch.active) : def.fallbackConnected;
+    const statusText = isConnected
+      ? choose('متصل ونشط', 'Connected')
+      : (ch?.status === 'disabled'
+          ? choose('معطّل', 'Disabled')
+          : ch?.status === 'unconfigured'
+            ? choose('غير مهيّأ', 'Unconfigured')
+            : choose('غير متصل', 'Disconnected'));
+    const reason = ch
+      ? choose(ch.reasonAr || def.defaultProviderAr, ch.reasonEn || def.defaultProviderEn)
+      : choose('تعذر التحقق من حالة القناة', 'Unable to verify channel status');
+
+    return `
+      <div class="channel-status-card ${isConnected ? 'is-connected' : 'is-disconnected'}">
+        <div class="channel-status-top">
+          <span class="channel-status-label">${choose(def.titleAr, def.titleEn)}</span>
+          <span class="channel-status-pill ${isConnected ? 'is-connected' : 'is-disconnected'}">
+            ${isConnected ? icon('check', 12) : icon('close', 12)}
+            <span>${esc(statusText)}</span>
+          </span>
+        </div>
+        <div class="channel-status-reason">${esc(reason)}</div>
+      </div>
+    `;
+  }).join('');
+}
+
+export async function fetchNotificationChannelsStatus(force = false) {
+  const now = Date.now();
+  if (!force && _channelsStatusCache && (now - _channelsStatusFetchedAt) < 25000) {
+    return _channelsStatusCache;
+  }
+  if (_channelsStatusInFlight && !force) return _channelsStatusInFlight;
+  _channelsStatusInFlight = api('/api/notifications/channels-status', { silent: true })
+    .then((res) => {
+      if (res && res.channels) {
+        const prevSig = _channelsStatusCache ? JSON.stringify(_channelsStatusCache.channels) : '';
+        const nextSig = JSON.stringify(res.channels);
+        _channelsStatusCache = res;
+        _channelsStatusFetchedAt = Date.now();
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            sessionStorage.setItem(CHANNELS_CACHE_KEY, JSON.stringify(res));
+          }
+        } catch (e) {}
+        if (prevSig !== nextSig && typeof document !== 'undefined' && state.view === 'settings' && state.settingsSection === 'notifications') {
+          const grid = document.getElementById('settings-channels-matrix');
+          if (grid) {
+            grid.innerHTML = renderConnectedChannelsMatrixInnerHtml(_channelsStatusCache, false);
+          }
+        }
+      }
+      return _channelsStatusCache;
+    })
+    .catch(() => {
+      if (typeof document !== 'undefined' && state.view === 'settings' && state.settingsSection === 'notifications') {
+        const grid = document.getElementById('settings-channels-matrix');
+        if (grid && !_channelsStatusCache) {
+          grid.innerHTML = renderConnectedChannelsMatrixInnerHtml(null, false);
+        }
+      }
+      return _channelsStatusCache;
+    })
+    .finally(() => {
+      _channelsStatusInFlight = null;
+    });
+  return _channelsStatusInFlight;
+}
+
+let _authDevicesCache = null;
+let _authDevicesFetchedAt = 0;
+let _authDevicesInFlight = null;
+
+function formatAuthMethodLabel(method = '') {
+  const m = String(method || '').toLowerCase();
+  if (m === 'passkey') return choose('مفتاح مرور (Passkey)', 'Passkey');
+  if (m === 'passkey_2fa') return choose('كلمة مرور + Passkey 2FA', 'Password + Passkey 2FA');
+  if (m === 'password_reset') return choose('استعادة كلمة المرور', 'Password Reset');
+  if (m === 'invite_activate') return choose('تفعيل الدعوة', 'Account Activation');
+  return choose('كلمة المرور', 'Password');
+}
+
+function renderRecentDevicesListInnerHtml(devicesData, isLoading = false) {
+  if (!devicesData && isLoading) {
+    return `
+      <div class="security-devices-loading">
+        <div class="security-device-skeleton"></div>
+        <div class="security-device-skeleton"></div>
+      </div>
+    `;
+  }
+  const devices = Array.isArray(devicesData?.devices) ? devicesData.devices : [];
+  if (!devices.length) {
+    return `
+      <div class="security-devices-empty">
+        ${icon('shield', 22)}
+        <div>
+          <strong>${choose('لا توجد جلسات أجهزة مسجلة بعد', 'No Recent Login Devices Recorded')}</strong>
+          <p>${choose('ستظهر هنا الأجهزة التي تم تسجيل الدخول منها إلى حسابك فور توثيق الجلسة.', 'Verified devices signed into your account will appear here automatically.')}</p>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="security-devices-list">
+      ${devices.map((d) => {
+        const type = String(d.deviceType || 'desktop').toLowerCase();
+        const devIcon = type === 'mobile' ? 'phone' : (type === 'tablet' ? 'layers' : 'grid');
+        const label = d.deviceLabel || `${d.browser || 'Browser'} on ${d.os || 'OS'}`;
+        const locationText = d.location || [d.city, d.country].filter(Boolean).join(', ') || choose('موقع غير محدد', 'Unknown location');
+        const lastSeen = d.lastSeenAt ? formatDateTime(d.lastSeenAt) : choose('الآن', 'Just now');
+        return `
+          <div class="security-device-row ${d.isCurrent ? 'is-current' : ''}">
+            <div class="security-device-main">
+              <div class="security-device-icon ${d.isCurrent ? 'is-current' : ''}">
+                ${icon(devIcon, 18)}
+              </div>
+              <div class="security-device-info">
+                <div class="security-device-title-row">
+                  <strong class="security-device-name">${esc(label)}</strong>
+                  ${d.isCurrent ? `
+                    <span class="security-current-badge">
+                      ${icon('check', 11)} ${choose('هذا الجهاز الحالي', 'Current Device')}
+                    </span>
+                  ` : ''}
+                  <span class="security-method-badge">${esc(formatAuthMethodLabel(d.authMethod))}</span>
+                </div>
+                <div class="security-device-meta">
+                  <span class="security-device-ip" dir="ltr">${esc(d.maskedIp || '***.***.***.***')}</span>
+                  <span class="security-meta-sep">·</span>
+                  <span class="security-device-loc">${icon('pin', 11)} ${esc(locationText)}</span>
+                  <span class="security-meta-sep">·</span>
+                  <span class="security-device-time">${icon('clock', 11)} ${choose('آخر نشاط:', 'Last active:')} ${esc(lastSeen)}</span>
+                </div>
+              </div>
+            </div>
+            <div class="security-device-actions">
+              ${d.isCurrent ? `
+                <span class="security-active-dot">${statusDot('active')} ${choose('نشط الآن', 'Active now')}</span>
+              ` : `
+                <button type="button" class="btn btn-ghost btn-sm security-revoke-btn" data-action="revoke-auth-device" data-device-id="${esc(d.id)}" title="${choose('إنهاء جلسة هذا الجهاز', 'Revoke this device session')}">
+                  ${icon('logout', 13)} ${choose('إنهاء الجلسة', 'Revoke')}
+                </button>
+              `}
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+export async function fetchAuthDevices(force = false) {
+  const now = Date.now();
+  if (!force && _authDevicesCache && (now - _authDevicesFetchedAt) < 25000) {
+    return _authDevicesCache;
+  }
+  if (_authDevicesInFlight && !force) return _authDevicesInFlight;
+  _authDevicesInFlight = api('/api/auth/devices', { silent: true })
+    .then((res) => {
+      if (res && Array.isArray(res.devices)) {
+        const prevSig = _authDevicesCache ? JSON.stringify(_authDevicesCache.devices) : '';
+        const nextSig = JSON.stringify(res.devices);
+        _authDevicesCache = res;
+        _authDevicesFetchedAt = Date.now();
+        if (prevSig !== nextSig && typeof document !== 'undefined' && state.view === 'settings' && state.settingsSection === 'security') {
+          const box = document.getElementById('security-recent-devices-container');
+          if (box) box.innerHTML = renderRecentDevicesListInnerHtml(_authDevicesCache, false);
+          const countEl = document.getElementById('security-devices-count');
+          if (countEl) countEl.textContent = String(res.devices.length);
+        }
+      }
+      return _authDevicesCache;
+    })
+    .catch(() => {
+      if (typeof document !== 'undefined' && state.view === 'settings' && state.settingsSection === 'security') {
+        const box = document.getElementById('security-recent-devices-container');
+        if (box && !_authDevicesCache) box.innerHTML = renderRecentDevicesListInnerHtml({ devices: [] }, false);
+      }
+      return _authDevicesCache;
+    })
+    .finally(() => {
+      _authDevicesInFlight = null;
+    });
+  return _authDevicesInFlight;
+}
+
+export async function revokeAuthDevice(deviceId) {
+  if (!deviceId) return;
+  await api(`/api/auth/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
+  if (_authDevicesCache && Array.isArray(_authDevicesCache.devices)) {
+    _authDevicesCache = {
+      ..._authDevicesCache,
+      devices: _authDevicesCache.devices.filter((d) => d.id !== deviceId)
+    };
+  }
+  if (typeof document !== 'undefined') {
+    const box = document.getElementById('security-recent-devices-container');
+    if (box) box.innerHTML = renderRecentDevicesListInnerHtml(_authDevicesCache, false);
+    const countEl = document.getElementById('security-devices-count');
+    if (countEl && _authDevicesCache?.devices) countEl.textContent = String(_authDevicesCache.devices.length);
+  }
+}
+
 export function ensureAdminPasskeysLoaded(force = false) {
   if (!isAdmin() || isDemoSession()) return;
   if (!force && (Array.isArray(state._adminPasskeys) || state._adminPasskeysLoading)) return;
@@ -59,8 +336,9 @@ export function renderTeam() {
       ${users.map((user) => {
     const metrics = teamMetrics(user.id, state.data?.tasks || []);
     const isAhmadUser = user.id === 'usr_ahmad';
+    const isCurrentUser = user.id === currentUserId;
     return `
-          <article class="member-card ${isAhmadUser ? 'system-developer-card' : ''}" style="${isAhmadUser ? 'border:2px solid var(--brand-teal);box-shadow:0 6px 20px rgba(13,148,136,0.12);' : ''}">
+          <article class="member-card ${isCurrentUser ? 'is-current' : ''} ${isAhmadUser ? 'system-developer-card' : ''}">
             <div class="member-card-head">
               <div class="member-card-person">
                 ${avatar(user, 'avatar-lg')}
@@ -836,7 +1114,7 @@ export function renderSettings() {
             <p>${choose('تغيير كلمة المرور أو تسجيل الخروج من كافة الأجهزة.', 'Change your password or sign out from all devices.')}</p>
           </div>
         </div>
-        ${(() => { ensureAdminPasskeysLoaded(); return ''; })()}
+        ${(() => { ensureAdminPasskeysLoaded(); fetchAuthDevices(false); return ''; })()}
         <form data-action="change-password">
           <div class="form-grid" style="margin-top:18px">
             <div class="field"><label>${choose('كلمة المرور الحالية', 'Current password')}</label><input type="password" name="oldPassword" autocomplete="current-password" required /></div>
@@ -844,6 +1122,27 @@ export function renderSettings() {
           </div>
           <div class="form-actions" style="margin-top:20px"><button type="submit" class="btn btn-primary">${t('save')}</button></div>
         </form>
+        <hr style="margin:28px 0;border:0;border-top:1px solid var(--line)">
+        <div class="security-devices-panel">
+          <div class="security-devices-head">
+            <div>
+              <h3 class="security-devices-title">
+                ${icon('shield', 16)}
+                <span>${choose('الأجهزة النشطة وتسجيلات الدخول الأخيرة', 'Recent Devices & Active Sessions')}</span>
+                <span class="security-devices-count" id="security-devices-count">${Array.isArray(_authDevicesCache?.devices) ? _authDevicesCache.devices.length : 0}</span>
+              </h3>
+              <p class="security-devices-sub">
+                ${choose('الأجهزة التي سجّلت الدخول فعلياً إلى حسابك، مع المتصفح ونظام التشغيل والموقع التقريبي.', 'Verified devices that signed into your account, with OS, browser, masked IP, and last activity.')}
+              </p>
+            </div>
+            <button type="button" class="btn btn-soft btn-sm" data-action="refresh-auth-devices">
+              ${icon('refresh', 13)} ${choose('تحديث الأجهزة', 'Refresh')}
+            </button>
+          </div>
+          <div id="security-recent-devices-container">
+            ${renderRecentDevicesListInnerHtml(_authDevicesCache, !_authDevicesCache)}
+          </div>
+        </div>
         <hr style="margin:28px 0;border:0;border-top:1px solid var(--line)">
         ${isAdmin() && !isDemoSession() ? `
         <div style="margin-bottom:28px;">
@@ -900,23 +1199,23 @@ export function renderSettings() {
 
   // NOTIFICATIONS SECTION (All users)
   if (state.settingsSection === 'notifications') {
+    fetchNotificationChannelsStatus(false);
     const perm = getNotificationPermission();
     const isIOSNonPwa = isIOSDevice() && !isStandalonePWA();
     const isGranted = perm === 'granted';
     const isDenied = perm === 'denied';
+    const localPrefOn = isBrowserNotificationsPrefEnabled();
+    const isToggleChecked = !isIOSNonPwa && isGranted && localPrefOn;
 
-    const statusBadgeHtml = isIOSNonPwa
-      ? `<span class="mini-badge" style="background:var(--mint);color:var(--teal);font-weight:700;">${choose('مدعومة عبر تطبيق الويب (PWA)', 'Supported via Web App (PWA)')}</span>`
-      : `<span class="mini-badge" style="background:${isGranted ? 'var(--mint)' : isDenied ? 'var(--red-soft)' : 'var(--surface-soft)'};color:${isGranted ? 'var(--teal)' : isDenied ? 'var(--red)' : 'var(--muted)'};font-weight:700;">
-          ${isGranted ? choose('مفعلة على هذا المتصفح', 'Enabled on this browser') : isDenied ? choose('محظورة من إعدادات المتصفح', 'Blocked in browser settings') : choose('بانتظار الموافقة', 'Permission pending')}
-        </span>`;
-
-    const actionButtonHtml = isIOSNonPwa
-      ? `<button type="button" class="btn btn-primary btn-sm" data-action="show-ios-notification-guide">${icon('bell', 14)} ${choose('طريقة التفعيل على iPhone', 'iPhone Setup Guide')}</button>`
-      : (isGranted
-          ? `<button type="button" class="btn btn-ghost btn-sm" data-action="test-browser-notification" style="color:var(--teal);">${icon('check', 14)} ${choose('فحص إشعار المتصفح', 'Test Browser Alert')}</button>`
-          : `<button type="button" class="btn btn-primary btn-sm" data-action="enable-browser-notifications">${icon('check', 14)} ${choose('تفعيل الإشعارات الآن', 'Enable Notifications')}</button>`
-        );
+    const browserStatusSubtitle = isIOSNonPwa
+      ? choose('مدعومة عبر إضافة التطبيق للشاشة الرئيسية (PWA)', 'Supported via Add to Home Screen (PWA)')
+      : isDenied
+        ? choose('محظورة من إعدادات المتصفح — اسمح بها من أيقونة القفل بشريط العنوان', 'Blocked in browser settings — allow via the lock icon in your address bar')
+        : isToggleChecked
+          ? choose('مفعّلة وتستقبل التنبيهات الفورية على هذا المتصفح', 'Active and receiving alerts on this browser')
+          : isGranted
+            ? choose('متوقفة مؤقتاً على هذا الجهاز — فعّل المفتاح لاستئناف التنبيهات', 'Paused on this device — turn on the switch to resume alerts')
+            : choose('متوقفة — فعّل المفتاح لطلب صلاحية إشعارات المتصفح', 'Off — toggle on to enable browser notifications');
 
     content = `
       <section class="setting-section">
@@ -930,68 +1229,88 @@ export function renderSettings() {
           </button>
         </div>
 
-        <div style="display:grid;gap:16px;margin-top:16px;">
-          <!-- 1. Browser Web Notifications Card -->
-          <div style="padding:16px;border-radius:14px;border:1px solid var(--line);background:var(--surface);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
-            <div style="display:flex;align-items:flex-start;gap:12px;">
-              <span class="attention-icon ${isGranted ? 'teal' : isDenied ? 'red' : 'blue'}" style="margin-top:2px;">
+        <div class="settings-notif-stack">
+          <!-- 1. Browser Web Notifications Card with Interactive Toggle Switch -->
+          <div class="settings-notif-card">
+            <div class="settings-notif-info">
+              <span class="attention-icon ${isToggleChecked ? 'teal' : isDenied ? 'red' : 'blue'}">
                 ${icon('bell', 16)}
               </span>
-              <div>
-                <strong style="display:block;font-size:13px;color:var(--ink);margin-bottom:3px;">
+              <div class="settings-notif-copy">
+                <strong class="settings-notif-title">
                   ${choose('إشعارات سطح المكتب والمتصفح والجوال (Web Alerts)', 'Desktop & Mobile Web Notifications')}
                 </strong>
-                <p style="margin:0;font-size:11px;color:var(--muted);max-width:480px;line-height:1.5;">
+                <p class="settings-notif-desc">
                   ${choose('تسمح للموقع بإرسال تنبيهات فورية للنظام حتى عندما يكون المتصفح في الخلفية أو شاشة الهاتف مغلقة.', 'Allows the platform to deliver native system notifications even when the browser is in the background or screen locked.')}
                 </p>
-                <div style="margin-top:6px;">
-                  ${statusBadgeHtml}
+                <div class="settings-notif-state ${isToggleChecked ? 'is-on' : isDenied ? 'is-blocked' : 'is-off'}">
+                  ${isToggleChecked ? icon('check', 12) : isDenied ? icon('close', 12) : icon('info', 12)}
+                  <span>${esc(browserStatusSubtitle)}</span>
                 </div>
               </div>
             </div>
-            <div>
-              ${actionButtonHtml}
+            <div class="settings-notif-controls">
+              ${isToggleChecked ? `
+                <button type="button" class="btn btn-ghost btn-sm" data-action="test-browser-notification" style="color:var(--teal);">
+                  ${icon('bell', 13)} ${choose('تجربة', 'Test')}
+                </button>
+              ` : (isIOSNonPwa ? `
+                <button type="button" class="btn btn-soft btn-sm" data-action="show-ios-notification-guide">
+                  ${icon('info', 13)} ${choose('دليل iPhone', 'iPhone Guide')}
+                </button>
+              ` : '')}
+              <label class="darc-toggle-switch ${isDenied ? 'is-disabled' : ''}" title="${choose('تفعيل أو إيقاف إشعارات هذا المتصفح', 'Toggle browser notifications on or off')}">
+                <input
+                  type="checkbox"
+                  id="browser-notifications-toggle"
+                  data-action="toggle-browser-notifications"
+                  ${isToggleChecked ? 'checked' : ''}
+                  aria-label="${choose('تفعيل إشعارات المتصفح', 'Enable browser notifications')}"
+                />
+                <span class="darc-toggle-slider"></span>
+              </label>
             </div>
           </div>
 
           <!-- 2. Audio Chimes Card -->
-          <div style="padding:16px;border-radius:14px;border:1px solid var(--line);background:var(--surface);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
-            <div style="display:flex;align-items:flex-start;gap:12px;">
-              <span class="attention-icon teal" style="margin-top:2px;">
-                ${icon('check', 16)}
+          <div class="settings-notif-card">
+            <div class="settings-notif-info">
+              <span class="attention-icon teal">
+                ${icon('volume', 16)}
               </span>
-              <div>
-                <strong style="display:block;font-size:13px;color:var(--ink);margin-bottom:3px;">
+              <div class="settings-notif-copy">
+                <strong class="settings-notif-title">
                   ${choose('النغمة التنبيهية الفاخرة (Audio Chime)', 'Acoustic Alert Chime')}
                 </strong>
-                <p style="margin:0;font-size:11px;color:var(--muted);max-width:480px;line-height:1.5;">
+                <p class="settings-notif-desc">
                   ${choose('نغمة صوتية هادئة مدمجة باستخدام Web Audio API تعزف فورياً عند وصول أي تنبيه في الوقت الفعلي.', 'Subtle built-in harmonic chime generated via Web Audio API playing whenever a live alert arrives.')}
                 </p>
               </div>
             </div>
-            <button type="button" class="btn btn-soft btn-sm" data-action="play-test-chime" style="display:inline-flex;align-items:center;gap:6px;">
-              ${icon('volume', 14)} ${choose('استمع للنغمة', 'Play Chime')}
-            </button>
+            <div class="settings-notif-controls">
+              <button type="button" class="btn btn-soft btn-sm" data-action="play-test-chime" style="display:inline-flex;align-items:center;gap:6px;">
+                ${icon('volume', 14)} ${choose('استمع للنغمة', 'Play Chime')}
+              </button>
+            </div>
           </div>
 
-          <!-- 3. Channel Status Matrix -->
-          <div style="padding:16px;border-radius:14px;border:1px solid var(--line);background:var(--surface);">
-            <strong style="display:block;font-size:13px;color:var(--ink);margin-bottom:8px;">
-              ${choose('جاهزية قنوات الإرسال المربوطة', 'Connected Notification Channels')}
-            </strong>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:10px;margin-top:10px;">
-              <div style="padding:10px;border-radius:10px;background:var(--surface-soft);border:1px solid var(--line);">
-                <span style="font-size:10px;color:var(--muted);display:block;">${choose('التنبيهات داخل المنصة', 'In-App Alerts')}</span>
-                <strong style="color:var(--teal);font-size:12px;display:inline-flex;align-items:center;gap:4px;">${icon('check', 12)} ${choose('نشطة وفورية (WebSocket)', 'Active Real-Time')}</strong>
+          <!-- 3. Real Connected Notification Channels Health Matrix -->
+          <div class="settings-channels-panel">
+            <div class="settings-channels-head">
+              <div>
+                <strong class="settings-notif-title">
+                  ${choose('جاهزية قنوات الإرسال المربوطة', 'Connected Notification Channels')}
+                </strong>
+                <p class="settings-notif-desc">
+                  ${choose('فحص حي ومباشر لحالة اتصال كل قناة إرسال على الخادم.', 'Live health status verified directly from backend service gateways.')}
+                </p>
               </div>
-              <div style="padding:10px;border-radius:10px;background:var(--surface-soft);border:1px solid var(--line);">
-                <span style="font-size:10px;color:var(--muted);display:block;">${choose('تنبيهات واتساب المباشرة', 'WhatsApp Direct Alerts')}</span>
-                <strong style="color:var(--teal);font-size:12px;display:inline-flex;align-items:center;gap:4px;">${icon('check', 12)} ${choose('مربوطة (Baileys Engine)', 'Connected Baileys')}</strong>
-              </div>
-              <div style="padding:10px;border-radius:10px;background:var(--surface-soft);border:1px solid var(--line);">
-                <span style="font-size:10px;color:var(--muted);display:block;">${choose('بريد الإشعارات السحابي', 'Cloud Email Gateway')}</span>
-                <strong style="color:var(--teal);font-size:12px;display:inline-flex;align-items:center;gap:4px;">${icon('check', 12)} ${choose('جاهز (Resend API)', 'Ready Resend')}</strong>
-              </div>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="refresh-notification-channels">
+                ${icon('refresh', 13)} ${choose('فحص الاتصال', 'Recheck')}
+              </button>
+            </div>
+            <div class="settings-channels-grid" id="settings-channels-matrix">
+              ${renderConnectedChannelsMatrixInnerHtml(_channelsStatusCache, !_channelsStatusCache)}
             </div>
           </div>
         </div>
@@ -1020,13 +1339,14 @@ export function renderSettings() {
           </div>
           ${canManageUsers ? `<button class="btn btn-primary btn-sm" data-action="new-user">${icon('plus', 14)} ${t('addMember')}</button>` : ''}
         </div>
-        <div class="table-wrap">
-          <table class="data-table">
+        <div class="table-wrap team-accounts-table-wrap">
+          <table class="data-table team-accounts-table">
             <thead>
               <tr>
                 <th>${t('team')}</th>
                 <th>${t('role')}</th>
                 <th>${t('email')}</th>
+                <th>${choose('رقم الجوال / واتساب', 'Phone / WhatsApp')}</th>
                 <th>${t('accountStatus')}</th>
                 ${canSeeActivity ? `<th>${choose('آخر ظهور ونشاط', 'Last Seen & Activity')}</th>` : ''}
                 ${canManageExisting ? '<th></th>' : ''}
@@ -1035,6 +1355,7 @@ export function renderSettings() {
             <tbody>
               ${accountsList.map((user) => {
       const isAhmad = user.id === 'usr_ahmad';
+      const userPhone = user.phone || user.customFields?.phone || '';
       return `
                   <tr>
                     <td>
@@ -1049,9 +1370,13 @@ export function renderSettings() {
                     <td>
                       ${isAhmad ? `<span class="stealth-dev-badge">${icon('shield', 12)} ${choose('مدير ومطور النظام', 'Super Admin & Dev')}</span>` : esc(roleName(user))}
                     </td>
-                    <td>
-                      ${user.email ? esc(user.email) : `<span style="color:var(--muted)">${t('noEmail')}</span>`}
-                      ${(user.phone || user.customFields?.phone) ? `<div style="font-size:11px;color:var(--primary);direction:ltr;text-align:right;margin-top:3px;font-family:monospace;font-weight:600;display:inline-flex;align-items:center;gap:4px;">${icon('phone', 11)} ${esc(user.phone || user.customFields?.phone)}</div>` : ''}
+                    <td class="team-email-cell">
+                      ${user.email ? `<span dir="ltr">${esc(user.email)}</span>` : `<span style="color:var(--muted)">${t('noEmail')}</span>`}
+                    </td>
+                    <td class="team-phone-cell">
+                      ${userPhone
+                        ? `<span class="team-phone-pill" dir="ltr">${icon('phone', 12)}<span>${esc(userPhone)}</span></span>`
+                        : `<span class="team-phone-empty">${choose('غير مسجل', 'Not set')}</span>`}
                     </td>
                     <td>
                       <span class="status-badge ${user.status === 'active' ? 'done' : 'not_started'}">${user.status === 'active' ? t('activeAccount') : t('pendingAccount')}</span>

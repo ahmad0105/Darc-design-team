@@ -13,6 +13,7 @@ import { setSessionCookie, isSecureRequest, WEBAUTHN_CHALLENGE_COOKIE_NAME, WEBA
 import { computeClientFingerprint, computeDeviceFingerprint, isAllowedOrigin, runInBackground } from '../../core/security.js';
 import { recordAuthFailure, clearAuthFailure, getClientIp } from '../../core/rate-limit.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
+import { recordLoginDevice } from './devices.service.js';
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const MAX_PASSKEYS_PER_ADMIN = 10;
@@ -677,6 +678,11 @@ passkeyLoginApp.post('/login/verify', async (c) => {
         entity_type: 'user',
         entity_id: matchedUser.id
       }]);
+      await recordLoginDevice(c, supabase, matchedUser, {
+        jti: jwtPayload.jti,
+        authMethod: is2faStep ? 'passkey_2fa' : 'passkey',
+        nowIso
+      });
     } catch (_) {}
   })());
 

@@ -10,6 +10,7 @@ import { computeClientFingerprint, computeDeviceFingerprint, runInBackground } f
 import { recordAuthFailure, clearAuthFailure, getClientIp } from '../../core/rate-limit.js';
 import { setPasskey2faPreauthCookie } from './passkeys.routes.js';
 import { sendEmail } from '../email/email.service.js';
+import { recordLoginDevice, listUserDevices, revokeUserDevice, getDemoDevices } from './devices.service.js';
 
 const app = new Hono();
 
@@ -99,7 +100,7 @@ app.post('/forgot-password', async (c) => {
       const userName = user.name || user.name_en || 'عضو فريق دارك';
       const safeUserName = escapeHtml(userName);
       const resetUrl = `https://panel.darc-design.bond/#reset-password?token=${resetToken}`;
-      const subject = '🔐 إعادة تعيين كلمة المرور — DARC Design Team';
+      const subject = 'إعادة تعيين كلمة المرور — DARC Design Team';
       const html = `
         <div style="font-family:sans-serif;direction:rtl;text-align:right;padding:24px;background:#0f172a;color:#f8fafc;border-radius:12px;max-width:560px;margin:auto;">
           <h2 style="color:#38bdf8;margin:0 0 14px;">طلب إعادة تعيين كلمة المرور</h2>
@@ -202,6 +203,11 @@ app.post('/reset-password', async (c) => {
   const sessionToken = await sign(payload, c.env.JWT_SECRET);
   setSessionCookie(c, sessionToken, 604800);
 
+  runInBackground(c, recordLoginDevice(c, supabase, user, {
+    jti: payload.jti,
+    authMethod: 'password_reset'
+  }).catch(() => {}));
+
   return c.json({ ok: true });
 });
 
@@ -296,6 +302,13 @@ app.post('/change-password', async (c) => {
   const sessionToken = await sign(payload, c.env.JWT_SECRET);
   setSessionCookie(c, sessionToken, 604800);
 
+  if (!c.get('isImpersonated') && !c.get('impersonatedBy')) {
+    runInBackground(c, recordLoginDevice(c, supabase, user, {
+      jti: payload.jti,
+      authMethod: 'password_change'
+    }).catch(() => {}));
+  }
+
   return c.json({ ok: true });
 });
 
@@ -386,7 +399,61 @@ app.post('/activate', async (c) => {
   const sessionToken = await sign(payload, c.env.JWT_SECRET);
   setSessionCookie(c, sessionToken, 604800);
 
+  runInBackground(c, recordLoginDevice(c, supabase, updatedUser, {
+    jti: payload.jti,
+    authMethod: 'invite_activate'
+  }).catch(() => {}));
+
   return c.json({ ok: true, user: toCamelCase(updatedUser) });
+});
+
+// GET /api/auth/devices — Strictly scoped to the authenticated user (no IDOR).
+// Admin impersonation sessions are never logged into the target user's device history.
+app.get('/devices', async (c) => {
+  if (c.get('isDemo')) {
+    return c.json({
+      ok: true,
+      isDemo: true,
+      isImpersonated: false,
+      devices: getDemoDevices()
+    });
+  }
+  const userId = c.get('userId');
+  if (!userId) return c.json({ error: 'غير مصرح.' }, 401);
+  const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+
+  const isImpersonated = Boolean(c.get('isImpersonated') || c.get('impersonatedBy'));
+  const currentJti = isImpersonated ? null : (c.get('sessionJti') || null);
+  const devices = await listUserDevices(supabase, userId, { currentJti, isImpersonated });
+
+  return c.json({
+    ok: true,
+    isDemo: false,
+    isImpersonated,
+    devices
+  });
+});
+
+// DELETE /api/auth/devices/:deviceId — Revoke a single recent device session for the authenticated user
+app.delete('/devices/:deviceId', async (c) => {
+  if (c.get('isDemo')) {
+    return c.json({ ok: true, isDemo: true, revoked: true, deviceId: c.req.param('deviceId') });
+  }
+  const userId = c.get('userId');
+  if (!userId) return c.json({ error: 'غير مصرح.' }, 401);
+  if (c.get('isImpersonated') || c.get('impersonatedBy')) {
+    return c.json({ error: 'لا يمكن إنهاء جلسات أجهزة المستخدم أثناء وضع المعاينة الإدارية.' }, 403);
+  }
+  const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+
+  const deviceId = c.req.param('deviceId');
+  const res = await revokeUserDevice(supabase, userId, deviceId);
+  if (!res.ok) {
+    return c.json({ error: res.error }, res.status || 400);
+  }
+  return c.json(res);
 });
 
 export default app;

@@ -492,3 +492,153 @@ export async function dispatchDirectNotificationAlert(supabase, userId, notifica
     return { ok: false, error: err.message };
   }
 }
+
+let _waHealthCache = { ts: 0, key: '', value: null };
+const WA_HEALTH_CACHE_TTL_MS = 30 * 1000;
+
+export function resetWhatsAppHealthCache() {
+  _waHealthCache = { ts: 0, key: '', value: null };
+}
+
+/**
+ * Live health probe for WhatsApp Direct Alerts (Baileys Cloud / Evolution API or Webhook).
+ * Uses a 30-second cache to keep Settings page checks fast and polite to the gateway.
+ */
+export async function checkWhatsAppHealth(supabase, { force = false } = {}) {
+  const config = await getWhatsAppConfig(supabase);
+  const provider = config?.provider === 'webhook' ? 'webhook' : 'evolution';
+
+  if (!config || !config.serverUrl) {
+    return {
+      id: 'whatsapp',
+      active: false,
+      connected: false,
+      status: 'unconfigured',
+      provider,
+      enabled: Boolean(config?.enabled),
+      configured: false,
+      reasonAr: 'بوابة الواتساب غير مهيأة بعد',
+      reasonEn: 'WhatsApp gateway is not configured yet'
+    };
+  }
+
+  if (!config.enabled) {
+    return {
+      id: 'whatsapp',
+      active: false,
+      connected: false,
+      status: 'disabled',
+      provider,
+      enabled: false,
+      configured: true,
+      reasonAr: 'تنبيهات الواتساب معطلة في الإعدادات',
+      reasonEn: 'WhatsApp alerts are disabled in settings'
+    };
+  }
+
+  const urlCheck = validateSafeExternalUrl(config.serverUrl);
+  if (!urlCheck.ok) {
+    return {
+      id: 'whatsapp',
+      active: false,
+      connected: false,
+      status: 'disconnected',
+      provider,
+      enabled: true,
+      configured: true,
+      reasonAr: 'رابط بوابة الواتساب غير صالح',
+      reasonEn: 'WhatsApp gateway URL is invalid'
+    };
+  }
+
+  const cleanUrl = (urlCheck.cleanUrl || config.serverUrl).replace(/\/+$/, '');
+  if (provider === 'webhook') {
+    return {
+      id: 'whatsapp',
+      active: true,
+      connected: true,
+      status: 'connected',
+      provider: 'webhook',
+      enabled: true,
+      configured: true,
+      reasonAr: 'متصل ونشط عبر Webhook',
+      reasonEn: 'Connected and active via Webhook'
+    };
+  }
+
+  const instanceName = config.instanceName || 'darc-workspace';
+  const cacheKey = `${cleanUrl}::${instanceName}::${Boolean(config.apiKey)}`;
+  if (!force && _waHealthCache.value && _waHealthCache.key === cacheKey && (Date.now() - _waHealthCache.ts) < WA_HEALTH_CACHE_TTL_MS) {
+    return _waHealthCache.value;
+  }
+
+  let result;
+  try {
+    const probeUrl = `${cleanUrl}/instance/connectionState/${encodeURIComponent(instanceName)}`;
+    const headers = { 'Accept': 'application/json' };
+    if (config.apiKey) headers['apikey'] = config.apiKey;
+    const res = await fetch(probeUrl, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(2500)
+    });
+    if (!res.ok) {
+      result = {
+        id: 'whatsapp',
+        active: false,
+        connected: false,
+        status: 'disconnected',
+        provider: 'evolution',
+        enabled: true,
+        configured: true,
+        httpStatus: res.status,
+        reasonAr: `تعذر الاتصال ببوابة الواتساب (HTTP ${res.status})`,
+        reasonEn: `WhatsApp gateway unreachable (HTTP ${res.status})`
+      };
+    } else {
+      const data = await res.json().catch(() => ({}));
+      const rawState = String(data?.instance?.state || data?.state || data?.status || '').toLowerCase();
+      const isOpen = rawState === 'open' || rawState === 'connected' || rawState === 'online';
+      result = isOpen
+        ? {
+            id: 'whatsapp',
+            active: true,
+            connected: true,
+            status: 'connected',
+            provider: 'evolution',
+            enabled: true,
+            configured: true,
+            instanceState: rawState,
+            reasonAr: 'متصل ونشط عبر Baileys Cloud',
+            reasonEn: 'Connected and active via Baileys Cloud'
+          }
+        : {
+            id: 'whatsapp',
+            active: false,
+            connected: false,
+            status: 'disconnected',
+            provider: 'evolution',
+            enabled: true,
+            configured: true,
+            instanceState: rawState || 'closed',
+            reasonAr: 'جلسة الواتساب غير متصلة حالياً',
+            reasonEn: 'WhatsApp session is currently disconnected'
+          };
+    }
+  } catch (err) {
+    result = {
+      id: 'whatsapp',
+      active: false,
+      connected: false,
+      status: 'disconnected',
+      provider: 'evolution',
+      enabled: true,
+      configured: true,
+      reasonAr: 'تعذر الوصول إلى خادم بوابة الواتساب',
+      reasonEn: 'Unable to reach WhatsApp gateway server'
+    };
+  }
+
+  _waHealthCache = { ts: Date.now(), key: cacheKey, value: result };
+  return result;
+}

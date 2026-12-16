@@ -214,7 +214,7 @@ export function renderReports() {
             ${icon('building', 13)} ${choose('المشروع:', 'Project:')}
           </span>
           <select class="select-compact report-select" data-action="filter-report-project">
-            <option value="all" ${projectFilter === 'all' ? 'selected' : ''}>${choose('— كافة مشاريع المحفظة —', '— All Portfolio Projects —')}</option>
+            <option value="all" ${projectFilter === 'all' ? 'selected' : ''}>${choose('كافة مشاريع المحفظة', 'All Portfolio Projects')}</option>
             ${projects.map(p => `
               <option value="${esc(p.id)}" ${projectFilter === p.id ? 'selected' : ''}>
                 ${esc(p.code)} · ${esc(choose(p.nameAr, p.nameEn))}

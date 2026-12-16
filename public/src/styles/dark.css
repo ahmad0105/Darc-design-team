@@ -104,6 +104,30 @@
   border-color: var(--line) !important;
 }
 
+[data-theme="dark"] .member-card.is-current,
+[data-theme="dark"] .team-card.is-current,
+[data-theme="dark"] .member-card.system-developer-card {
+  border: 1.5px solid rgba(45, 212, 191, 0.5) !important;
+  box-shadow: 0 12px 32px -4px rgba(20, 184, 166, 0.24), 0 4px 14px -2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(45, 212, 191, 0.16) !important;
+}
+[data-theme="dark"] .member-card.is-current:hover,
+[data-theme="dark"] .team-card.is-current:hover,
+[data-theme="dark"] .member-card.system-developer-card:hover {
+  box-shadow: 0 16px 38px -4px rgba(20, 184, 166, 0.32), 0 6px 18px -2px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(45, 212, 191, 0.24) !important;
+}
+
+[data-theme="dark"] .topbar-search-trigger {
+  background: var(--surface-soft);
+  border-color: var(--line);
+  color: var(--muted);
+}
+[data-theme="dark"] .topbar-search-trigger:hover {
+  border-color: var(--teal);
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
 [data-theme="dark"] .board-column {
   background: var(--surface-soft) !important;
   border-color: var(--line) !important;

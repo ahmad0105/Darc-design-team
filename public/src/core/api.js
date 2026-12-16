@@ -2,7 +2,7 @@ import { state } from './state.js';
 import { generatePrefixedId, enqueueOfflineMutation, simulateOfflineMutation, clearOfflineBootstrap } from './offline.js';
 import { choose, hasSessionIndicator, setSessionIndicator, docBlobManager } from './utils.js';
 import { showToast } from '../shared/ui.js';
-import { recordBreadcrumb } from './telemetry.js';
+import { recordBreadcrumb, recordApiLatency, reportClientError, inferServiceTag } from './telemetry.js';
 
 // Dynamically match current hostname/port or use proxy
 export const API_BASE = (typeof window !== 'undefined' && (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost'))
@@ -182,6 +182,7 @@ export async function api(path, options = {}) {
     response = await fetch(API_BASE + path, fetchOptions);
     const latency = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - reqStart);
     if (!path.startsWith('/api/telemetry')) {
+      recordApiLatency(latency, path, response.status);
       recordBreadcrumb('http.request', `${options.method || 'GET'} ${path} (${response.status} - ${latency}ms)`);
     }
   } catch (networkError) {
@@ -250,9 +251,21 @@ export async function api(path, options = {}) {
     const errorMessage = payload.error || (text && text.length < 200 && !text.includes('<!DOCTYPE') ? text : null) || choose(`فشل الطلب على المسار ${path} (رمز الحالة ${response.status})`, `Request failed for ${path} (Status ${response.status})`);
     const err = new Error(errorMessage);
     err.status = response.status;
+    err.endpoint = path;
     err.code = payload.code || `HTTP_${response.status}`;
     err.retryAfter = payload.retryAfter || (response.headers.get('Retry-After') ? parseInt(response.headers.get('Retry-After'), 10) : null);
     err.rawResponse = text;
+    if (response.status >= 500 && !path.startsWith('/api/telemetry')) {
+      reportClientError(err, {
+        errorType: `API_${response.status}`,
+        service: inferServiceTag(path),
+        endpoint: `${options.method || 'GET'} ${path}`,
+        httpStatus: response.status,
+        severity: response.status >= 503 ? 'critical' : 'high',
+        titleAr: `خطأ خادم (${response.status}) في ${path}`,
+        titleEn: `Server Error (${response.status}) on ${path}`
+      }).catch(() => {});
+    }
     throw err;
   }
 

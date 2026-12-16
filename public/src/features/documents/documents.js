@@ -121,32 +121,32 @@ export function renderDocuments() {
 
   return `
     <!-- Header -->
-    <div class="page-head">
-      <div>
+    <div class="page-head documents-page-head">
+      <div class="documents-page-copy">
         <p class="eyebrow">${choose('مركز المخرجات والمخططات الهندسية', 'DELIVERABLES & BLUEPRINTS CENTER')}</p>
         <h1>${t('documents')}</h1>
         <p>${choose('إدارة وتحميل ومعاينة المخططات المعمارية والإنشائية، ومتابعة إصدارات المخرجات (V1, V2, V3) واعتماداتها.', 'Manage, upload, and preview architectural drawings, track revisions (V1, V2, V3), and engineering approvals.')}</p>
       </div>
       <div class="page-actions documents-page-actions">
         ${canUpload ? `
-          <button class="btn btn-primary btn-sm" data-action="open-upload-drawing-modal" style="height:38px;display:inline-flex;align-items:center;gap:7px;">
+          <button class="btn btn-primary btn-sm doc-header-btn doc-header-primary" data-action="open-upload-drawing-modal">
             ${icon('upload', 15)}
             <span>${choose('رفع مخطط / ملف جديد', 'Upload Drawing / File')}</span>
           </button>
         ` : ''}
         ${(userIsAdmin || can('manage_trash')) ? `
-          <button class="btn btn-soft btn-sm" data-action="sync-drive-documents" style="height:38px;display:inline-flex;align-items:center;gap:6px;" title="${choose('فحص ومزامنة المستندات مع Google Drive لإزالة أي ملفات محذوفة خارجياً', 'Check and sync documents with Google Drive to reconcile externally deleted files')}">
+          <button class="btn btn-soft btn-sm doc-header-btn" data-action="sync-drive-documents" title="${choose('فحص ومزامنة المستندات مع Google Drive لإزالة أي ملفات محذوفة خارجياً', 'Check and sync documents with Google Drive to reconcile externally deleted files')}">
             ${icon('refresh', 14)}
             <span>${choose('مزامنة Drive', 'Sync Drive')}</span>
           </button>
         ` : ''}
-        <button class="btn btn-soft btn-sm" data-action="go-to-trash" style="height:38px;display:inline-flex;align-items:center;gap:6px;" title="${choose('الانتقال لسلة المحذوفات لاستعراض واستعادة الملفات والمشاريع المحذوفة', 'Go to trash bin to review and restore deleted files and projects')}">
+        <button class="btn btn-soft btn-sm doc-header-btn" data-action="go-to-trash" title="${choose('الانتقال لسلة المحذوفات لاستعراض واستعادة الملفات والمشاريع المحذوفة', 'Go to trash bin to review and restore deleted files and projects')}">
           ${icon('trash', 15)}
           <span>${choose('سلة المهملات', 'Trash')}</span>
         </button>
-        <span class="mini-badge badge-pulse documents-count-pill" style="height:38px;padding:0 12px;font-weight:700;font-size:12px;display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;">
+        <span class="mini-badge badge-pulse documents-count-pill">
           <span>${filteredDocs.length} ${choose('مخرج', 'files')}</span>
-          <span style="opacity:0.6;">•</span>
+          <span class="documents-count-sep">•</span>
           <span>${totalSizeFormatted}</span>
         </span>
       </div>
@@ -217,7 +217,7 @@ export function renderDocuments() {
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('building', 13)} ${choose('المشروع:', 'Project:')}</span>
           <select data-action="doc-project-filter" class="filter-select select-compact documents-select">
-            <option value="all" ${projectFilter === 'all' ? 'selected' : ''}>${choose('— جميع المشاريع —', '— All Projects —')}</option>
+            <option value="all" ${projectFilter === 'all' ? 'selected' : ''}>${choose('جميع المشاريع', 'All Projects')}</option>
             ${projects.filter(p => !p.deletedAt && !p.deleted_at).map(p => `<option value="${esc(p.id)}" ${projectFilter === p.id ? 'selected' : ''}>${esc(p.code)} - ${esc(choose(p.nameAr, p.nameEn))}</option>`).join('')}
           </select>
         </div>
@@ -226,7 +226,7 @@ export function renderDocuments() {
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('layers', 13)} ${choose('التخصص:', 'Discipline:')}</span>
           <select data-action="doc-discipline-filter" class="filter-select select-compact documents-select">
-            <option value="all" ${disciplineFilter === 'all' ? 'selected' : ''}>${choose('— كل التخصصات —', '— All Disciplines —')}</option>
+            <option value="all" ${disciplineFilter === 'all' ? 'selected' : ''}>${choose('كل التخصصات', 'All Disciplines')}</option>
             <option value="architectural" ${disciplineFilter === 'architectural' ? 'selected' : ''}>${choose('معماري (Architectural)', 'Architectural')}</option>
             <option value="structural" ${disciplineFilter === 'structural' ? 'selected' : ''}>${choose('إنشائي (Structural)', 'Structural')}</option>
             <option value="mep" ${disciplineFilter === 'mep' ? 'selected' : ''}>${choose('كهروميكانيكي (MEP)', 'MEP Systems')}</option>
@@ -239,7 +239,7 @@ export function renderDocuments() {
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('shield', 13)} ${choose('الحالة:', 'Status:')}</span>
           <select data-action="doc-status-filter" class="filter-select select-compact documents-select">
-            <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>${choose('— كل الحالات —', '— All Statuses —')}</option>
+            <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>${choose('كل الحالات', 'All Statuses')}</option>
             <option value="approved" ${statusFilter === 'approved' ? 'selected' : ''}>${choose('معتمد للتنفيذ', 'Approved')}</option>
             <option value="review" ${statusFilter === 'review' ? 'selected' : ''}>${choose('قيد المراجعة', 'Under Review')}</option>
             <option value="draft" ${statusFilter === 'draft' ? 'selected' : ''}>${choose('مسودة عمل', 'Draft')}</option>
@@ -614,14 +614,14 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
           <select id="drawing-upload-project" required ${!projects.length ? 'disabled' : ''}>
             ${projects.length
               ? projects.map(p => `<option value="${esc(p.id)}" ${p.id === selectedProjId ? 'selected' : ''}>${esc(p.code)} - ${esc(choose(p.nameAr, p.nameEn))}</option>`).join('')
-              : `<option value="">${choose('— لا توجد مشاريع نشطة —', '— No active projects —')}</option>`}
+              : `<option value="">${choose('لا توجد مشاريع نشطة', 'No active projects')}</option>`}
           </select>
         </div>
 
         <div class="field">
           <label style="font-size:12px;font-weight:700;">${choose('المهمة الهندسية (اختياري)', 'Engineering Task (Optional)')}</label>
           <select id="drawing-upload-task" ${!projects.length ? 'disabled' : ''}>
-            <option value="">${choose('— مخطط عام لكامل المشروع —', '— General Project Drawing —')}</option>
+            <option value="">${choose('مخطط عام لكامل المشروع', 'General Project Drawing')}</option>
             ${filteredTasks.map(t => `<option value="${esc(t.id)}">${esc(choose(t.titleAr, t.titleEn))}</option>`).join('')}
           </select>
         </div>
@@ -689,7 +689,7 @@ export function openUploadDrawingModal(preselectedProjectId = null) {
       projSelect.addEventListener('change', () => {
         const pId = projSelect.value;
         const pTasks = state.data?.tasks?.filter(t => t.projectId === pId && !t.deletedAt && !t.deleted_at) || [];
-        taskSelect.innerHTML = `<option value="">${choose('— مخطط عام لكامل المشروع —', '— General Project Drawing —')}</option>` +
+        taskSelect.innerHTML = `<option value="">${choose('مخطط عام لكامل المشروع', 'General Project Drawing')}</option>` +
           pTasks.map(t => `<option value="${esc(t.id)}">${esc(choose(t.titleAr, t.titleEn))}</option>`).join('');
       });
     }

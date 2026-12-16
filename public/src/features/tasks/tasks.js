@@ -19,7 +19,7 @@ export function renderTaskAssignees(task) {
   const externalNames = Array.isArray(rawExternal) ? rawExternal : [];
   const primaryName = primaryUser ? choose(primaryUser.name, primaryUser.nameEn || primaryUser.name) : '';
 
-  let html = `<div class="task-assignees-wrap task-assignee" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;flex:1;"${primaryName ? ` title="${esc(primaryName)}"` : ''}>`;
+  let html = `<div class="task-assignees-wrap task-assignee" style="display:flex;align-items:center;gap:6px;flex-wrap:${externalNames.length ? 'wrap' : 'nowrap'};min-width:0;flex:1;overflow:hidden;"${primaryName ? ` title="${esc(primaryName)}"` : ''}>`;
 
   if (primaryUser || additionalUsers.length) {
     html += '<div class="avatar-stack" style="display:flex;align-items:center;flex-shrink:0;">';
@@ -790,11 +790,11 @@ export function renderTasks() {
       </div>
       <div class="tasks-toolbar-row tasks-toolbar-row-bottom">
         <div class="tasks-toolbar-filters">
-          <select class="filter-select select-compact" data-action="task-project-filter" style="min-width:180px;">
+          <select class="filter-select select-compact tasks-project-select" data-action="task-project-filter">
             <option value="all">${choose('كل المشاريع', 'All Projects')}</option>
             ${(state.data?.projects || []).filter(p => !p.deletedAt && !p.deleted_at).map((project) => `<option value="${esc(project.id)}" ${state.taskProjectFilter === project.id ? 'selected' : ''}>${esc(choose(project.nameAr, project.nameEn))}</option>`).join('')}
           </select>
-          <select class="filter-select select-compact" data-action="task-priority-filter" style="min-width:140px;">
+          <select class="filter-select select-compact tasks-priority-select" data-action="task-priority-filter">
             <option value="all">${choose('كل الأولويات', 'All Priorities')}</option>
             <option value="urgent" ${state.taskPriorityFilter === 'urgent' ? 'selected' : ''}>${choose('عاجلة', 'Urgent')}</option>
             <option value="high" ${state.taskPriorityFilter === 'high' ? 'selected' : ''}>${choose('عالية', 'High')}</option>
@@ -1138,7 +1138,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
       <div class="field" style="position:relative;margin-bottom:10px;">
         <label>${choose('المسؤول الأساسي', 'Primary Assignee')}</label>
         <select name="assigneeId" id="task-primary-assignee" class="task-sr-select" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
-          <option value="">${choose('— بدون تحديد —', '— Unassigned —')}</option>
+          <option value="">${choose('بدون تحديد', 'Unassigned')}</option>
           ${activeUsers.map((user) => `<option value="${esc(user.id)}" ${selectedAssigneeId === user.id ? 'selected' : ''}>${esc(choose(user.name, user.nameEn || user.name))}${user.status === 'inactive' ? ` (${t('inactiveAccount')})` : ''}</option>`).join('')}
         </select>
         <div id="primary-assignee-combobox" class="primary-assignee-input-wrap">
@@ -1219,14 +1219,14 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
           <div class="field">
             <label>${choose('المراجع الفني', 'Technical Reviewer')}</label>
             <select name="reviewerId" id="task-reviewer-select" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
-              <option value="">${choose('— بدون مراجع محدد —', '— No specific reviewer —')}</option>
+              <option value="">${choose('بدون مراجع محدد', 'No specific reviewer')}</option>
               ${activeUsers.map((u) => `<option value="${esc(u.id)}" ${(task?.reviewerId || '') === u.id ? 'selected' : ''}>${esc(choose(u.name, u.nameEn || u.name))}</option>`).join('')}
             </select>
           </div>
           <div class="field">
             <label>${choose('المعتمد النهائي', 'Final Approver')}</label>
             <select name="approverId" id="task-approver-select" ${(!canEditTask || !canManageAssignees) ? 'disabled' : ''}>
-              <option value="">${choose('— مدير المشروع / الافتراضي —', '— Project Manager / Default —')}</option>
+              <option value="">${choose('مدير المشروع / الافتراضي', 'Project Manager / Default')}</option>
               ${activeUsers.map((u) => `<option value="${esc(u.id)}" ${suggestedApproverId === u.id ? 'selected' : ''}>${esc(choose(u.name, u.nameEn || u.name))}${activeProject?.managerId === u.id ? ` (${choose('مدير المشروع', 'PM')})` : ''}</option>`).join('')}
             </select>
           </div>

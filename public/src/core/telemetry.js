@@ -19,6 +19,93 @@ let _heartbeatTimer = null;
 let _lastSyncTime = Date.now();
 const _breadcrumbs = [];
 const _clientErrorThrottle = new Map(); // key -> lastDispatchedMs
+const _apiLatencySamples = []; // last 15 real HTTP RTT samples (ms)
+let _lastMeasuredPingMs = null;
+let _lastMeasuredPingAt = 0;
+
+/**
+ * Maps an API path or SPA view hash to a canonical service tag.
+ */
+export function inferServiceTag(pathOrView = '') {
+  const s = String(pathOrView || '').toLowerCase();
+  if (s.includes('/api/auth') || s.includes('login') || s.includes('passkey') || s.includes('security')) return 'auth';
+  if (s.includes('/api/tasks') || s.includes('#tasks')) return 'tasks';
+  if (s.includes('/api/projects') || s.includes('#project')) return 'projects';
+  if (s.includes('/api/documents') || s.includes('/api/drive') || s.includes('#documents')) return 'documents';
+  if (s.includes('/api/reports') || s.includes('#reports')) return 'reports';
+  if (s.includes('/api/notifications') || s.includes('/api/whatsapp') || s.includes('notification')) return 'notifications';
+  if (s.includes('/api/templates') || s.includes('#templates')) return 'templates';
+  if (s.includes('/api/telemetry') || s.includes('analytics') || s.includes('diagnostics')) return 'observability';
+  if (s.includes('/api/settings') || s.includes('/api/users') || s.includes('/api/roles') || s.includes('/api/audit') || s.includes('/api/trash') || s.includes('#settings')) return 'settings';
+  if (s.includes('/api/team') || s.includes('#team')) return 'team';
+  return 'workspace';
+}
+
+/**
+ * Records a real HTTP round-trip latency sample (ms) from api().
+ */
+export function recordApiLatency(latencyMs, path = '', status = 200) {
+  const ms = Number(latencyMs);
+  if (!Number.isFinite(ms) || ms < 1 || ms > 30000) return;
+  _apiLatencySamples.push({ ms: Math.round(ms), path: String(path || ''), status: Number(status) || 200, ts: Date.now() });
+  if (_apiLatencySamples.length > 15) _apiLatencySamples.shift();
+}
+
+/**
+ * Measures true live API round-trip ping (ms) against /api/health.
+ */
+export async function measureApiPing() {
+  if (typeof fetch !== 'function') return null;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 4000) : null;
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  try {
+    const res = await fetch((API_BASE || '') + '/api/health', {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'include',
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    const rtt = Math.max(1, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0));
+    if (res.ok || res.status === 204 || res.status === 401) {
+      _lastMeasuredPingMs = rtt;
+      _lastMeasuredPingAt = Date.now();
+      recordApiLatency(rtt, '/api/health', res.status);
+      return rtt;
+    }
+  } catch (e) {
+    // Ignore abort/offline errors
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return _lastMeasuredPingMs;
+}
+
+/**
+ * Returns realistic, sanitized API latency diagnostics (never stale time-since-sync).
+ */
+export function getNetworkLatencyDiagnostics() {
+  const samples = _apiLatencySamples.map(s => s.ms).filter(ms => ms > 0 && ms <= 15000);
+  const avgRttMs = samples.length
+    ? Math.round(samples.reduce((acc, v) => acc + v, 0) / samples.length)
+    : null;
+  const sorted = [...samples].sort((a, b) => a - b);
+  const p95RttMs = sorted.length
+    ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]
+    : null;
+  const latestSampleMs = samples.length ? samples[samples.length - 1] : null;
+  const rttMs = (_lastMeasuredPingMs && (Date.now() - _lastMeasuredPingAt) < 120000)
+    ? _lastMeasuredPingMs
+    : (latestSampleMs ?? _lastMeasuredPingMs ?? null);
+  return {
+    rttMs,
+    avgRttMs,
+    p95RttMs,
+    sampleCount: samples.length,
+    lastMeasuredAt: _lastMeasuredPingAt || (_apiLatencySamples.length ? _apiLatencySamples[_apiLatencySamples.length - 1].ts : 0)
+  };
+}
 
 const SENSITIVE_KEY_REGEX = /(password|token|secret|authorization|cookie|creditCard|apiKey|turnstile|sessionToken)/i;
 
@@ -166,6 +253,51 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
     sendHeartbeat(false, true);
   });
+
+  // Global uncaught runtime error & promise rejection capture across all SPA views/services
+  if (!window.__DARC_GLOBAL_ERR_HOOKED__) {
+    window.__DARC_GLOBAL_ERR_HOOKED__ = true;
+    window.addEventListener('error', (event) => {
+      try {
+        const msg = String(event?.message || event?.error?.message || '');
+        if (!msg || msg === 'Script error.' || msg.includes('ResizeObserver loop')) return;
+        const errObj = event.error instanceof Error
+          ? event.error
+          : Object.assign(new Error(msg), {
+              stack: event?.filename ? `at ${event.filename}:${event.lineno || 0}:${event.colno || 0}` : ''
+            });
+        const currentHash = window.location.hash || `#${state.view || 'dashboard'}`;
+        reportClientError(errObj, {
+          errorType: errObj.name || 'UncaughtError',
+          service: inferServiceTag(currentHash),
+          route: currentHash,
+          severity: 'high'
+        });
+      } catch (e) {}
+    });
+
+    window.addEventListener('unhandledrejection', (event) => {
+      try {
+        const reason = event?.reason;
+        if (!reason) return;
+        if (reason?.name === 'AbortError') return;
+        // Skip expected auth/validation 4xx errors already handled in UI flows
+        if (reason?.status && reason.status >= 400 && reason.status < 500) return;
+        const msg = String(reason?.message || reason || '');
+        if (!msg || msg.includes('ResizeObserver loop')) return;
+        const errObj = reason instanceof Error ? reason : new Error(msg);
+        const currentHash = window.location.hash || `#${state.view || 'dashboard'}`;
+        reportClientError(errObj, {
+          errorType: errObj.name || 'UnhandledPromiseRejection',
+          service: inferServiceTag(reason?.endpoint || currentHash),
+          route: currentHash,
+          httpStatus: reason?.status || null,
+          endpoint: reason?.endpoint || null,
+          severity: reason?.status >= 500 ? 'high' : 'medium'
+        });
+      } catch (e) {}
+    });
+  }
 }
 
 function getMemoryUsageMb() {
@@ -240,6 +372,9 @@ export async function reportClientError(error, context = {}) {
 
   const user = state.data?.user || {};
   const isDemo = isDemoSession();
+  const currentView = context.route || (state.view ? `#${state.view}` : (typeof window !== 'undefined' ? window.location.hash || '#dashboard' : '#dashboard'));
+  const serviceTag = context.service || inferServiceTag(context.endpoint || currentView);
+  const viewport = typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'Unknown';
   const payload = {
     userId: user.id || (isDemo ? 'usr_demo' : 'anonymous'),
     isDemo,
@@ -250,16 +385,21 @@ export async function reportClientError(error, context = {}) {
     errorType,
     errorMessage,
     stackTrace,
+    service: serviceTag,
+    route: currentView,
+    endpoint: context.endpoint || null,
+    httpStatus: context.httpStatus || null,
+    viewport,
     deviceType,
     browser,
     os,
     screenResolution,
     memoryMb: getMemoryUsageMb(),
-    currentView: state.view ? `#${state.view}` : (typeof window !== 'undefined' ? window.location.hash || '#dashboard' : '#dashboard'),
+    currentView,
     breadcrumbs: getRecentBreadcrumbs(),
     severity: context.severity || 'high',
-    titleAr: context.titleAr || `خطأ تشغيلي في مساحة العمل (${errorType})`,
-    titleEn: context.titleEn || `Workspace Runtime Error (${errorType})`
+    titleAr: context.titleAr || `خطأ تشغيلي في ${serviceTag} (${errorType})`,
+    titleEn: context.titleEn || `Runtime Error in ${serviceTag} (${errorType})`
   };
 
   try {

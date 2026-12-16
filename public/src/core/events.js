@@ -1607,6 +1607,41 @@ export async function handleClick(event) {
     showToast(choose('تم تشغيل النغمة التنبيهية', 'Notification chime played'));
     return;
   }
+  if (action === 'refresh-notification-channels') {
+    event.stopPropagation();
+    try {
+      const { fetchNotificationChannelsStatus } = await getSettings();
+      await fetchNotificationChannelsStatus(true);
+      showToast(choose('تم تحديث حالة قنوات الإرسال بنجاح.', 'Notification channel status refreshed.'));
+    } catch (e) {
+      showToast(e?.message || choose('تعذر فحص حالة القنوات.', 'Failed to check channel status.'), true);
+    }
+    return;
+  }
+  if (action === 'refresh-auth-devices') {
+    event.stopPropagation();
+    try {
+      const { fetchAuthDevices } = await getSettings();
+      await fetchAuthDevices(true);
+      showToast(choose('تم تحديث قائمة الأجهزة النشطة.', 'Recent login devices refreshed.'));
+    } catch (e) {
+      showToast(e?.message || choose('تعذر تحديث قائمة الأجهزة.', 'Failed to refresh devices.'), true);
+    }
+    return;
+  }
+  if (action === 'revoke-auth-device') {
+    event.stopPropagation();
+    const deviceId = target.dataset.deviceId;
+    if (!deviceId) return;
+    try {
+      const { revokeAuthDevice } = await getSettings();
+      await revokeAuthDevice(deviceId);
+      showToast(choose('تم إنهاء جلسة الجهاز بنجاح.', 'Device session revoked successfully.'));
+    } catch (e) {
+      showToast(e?.message || choose('تعذر إنهاء جلسة الجهاز.', 'Failed to revoke device session.'), true);
+    }
+    return;
+  }
   if (action === 'test-browser-notification') {
     event.stopPropagation();
     dispatchUniversalNotification({
@@ -2447,17 +2482,26 @@ export async function handleClick(event) {
 
     resetScroll();
 
-    if (state.settingsSection === 'security' && isAdmin() && !isDemoSession()) {
-      getSettings().then(({ ensureAdminPasskeysLoaded }) => {
-        ensureAdminPasskeysLoaded(true);
+    if (state.settingsSection === 'security') {
+      getSettings().then(({ ensureAdminPasskeysLoaded, fetchAuthDevices }) => {
+        if (isAdmin() && !isDemoSession()) ensureAdminPasskeysLoaded(false);
+        fetchAuthDevices(false);
+      }).catch(() => {});
+    }
+    if (state.settingsSection === 'notifications') {
+      getSettings().then(({ fetchNotificationChannelsStatus }) => {
+        fetchNotificationChannelsStatus(false);
       }).catch(() => {});
     }
     if (state.settingsSection === 'analytics') {
+      // Stale-while-revalidate: patches #analytics-dashboard-root in-place without tearing down DOM or resetting scroll
       getAnalytics().then(({ fetchAnalyticsData }) => {
-        fetchAnalyticsData(true).then(() => {
-          renderView();
-          resetScroll();
-        }).catch(() => {});
+        fetchAnalyticsData(false).catch(() => {});
+      }).catch(() => {});
+    }
+    if (state.settingsSection === 'diagnostics') {
+      getDiagnostics().then(({ fetchDiagnosticsData }) => {
+        fetchDiagnosticsData(false).catch(() => {});
       }).catch(() => {});
     }
     if (state.settingsSection === 'vault') {
@@ -2496,7 +2540,6 @@ export async function handleClick(event) {
     try {
       const { fetchAnalyticsData } = await getAnalytics();
       await fetchAnalyticsData(true);
-      renderView();
       showToast(choose('تم تحديث مؤشرات التحليلات والمراقبة الحية بنجاح.', 'Live observability and analytics refreshed successfully.'));
     } catch (e) {
       showToast(e.message, true);
@@ -2540,7 +2583,6 @@ export async function handleClick(event) {
     try {
       const { fetchDiagnosticsData } = await getDiagnostics();
       await fetchDiagnosticsData(true);
-      renderView();
       showToast(choose('تم تحديث سجل الأخطاء وتشخيصات المستخدمين بنجاح.', 'Diagnostics and incidents refreshed successfully.'));
     } catch (e) {
       showToast(e.message, true);
@@ -3153,6 +3195,62 @@ export function handleInput(event) {
 }
 
 export async function handleChange(event) {
+  if (event.target.dataset.action === 'toggle-browser-notifications') {
+    const wantsEnable = Boolean(event.target.checked);
+    const { setBrowserNotificationsPref } = await getSettings();
+    const isIOSNonPwa = (typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)))
+      && !(typeof window !== 'undefined' && ((typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) || window.navigator?.standalone === true));
+
+    if (!wantsEnable) {
+      setBrowserNotificationsPref(false);
+      showToast(choose('تم إيقاف إشعارات المتصفح على هذا الجهاز.', 'Browser notifications paused on this device.'));
+      if (state.view === 'settings' && state.settingsSection === 'notifications') renderView();
+      return;
+    }
+
+    if (isIOSNonPwa) {
+      event.target.checked = false;
+      showIOSNotificationGuide();
+      return;
+    }
+
+    const currentPerm = (typeof window !== 'undefined' && 'Notification' in window && window.Notification)
+      ? window.Notification.permission
+      : 'default';
+
+    if (currentPerm === 'denied') {
+      event.target.checked = false;
+      setBrowserNotificationsPref(false);
+      showToast(choose('الإشعارات محظورة من إعدادات المتصفح. اسمح بها من أيقونة القفل بجانب شريط العنوان.', 'Notifications are blocked in browser settings. Allow them via the lock icon beside the address bar.'), true);
+      return;
+    }
+
+    if (currentPerm === 'granted') {
+      setBrowserNotificationsPref(true);
+      showToast(choose('تم تفعيل إشعارات المتصفح بنجاح.', 'Browser notifications enabled on this device.'));
+      if (state.view === 'settings' && state.settingsSection === 'notifications') renderView();
+      return;
+    }
+
+    const res = await requestUniversalNotificationPermission();
+    if (res?.status === 'granted') {
+      setBrowserNotificationsPref(true);
+      showToast(choose('تم تفعيل إشعارات المتصفح بنجاح!', 'Browser notifications enabled successfully!'));
+      dispatchUniversalNotification({
+        title: choose('فريق دارك للتصميم', 'DARC Design Team'),
+        body: choose('إشعارات المتصفح والنظام تعمل بنجاح الآن على هذا الجهاز.', 'Browser & system notifications are now active on this device.'),
+        icon: '/favicon.ico'
+      });
+    } else {
+      event.target.checked = false;
+      setBrowserNotificationsPref(false);
+      if (res?.status === 'denied') {
+        showToast(choose('تم رفض صلاحية الإشعارات من المتصفح.', 'Notification permission was denied by the browser.'), true);
+      }
+    }
+    if (state.view === 'settings' && state.settingsSection === 'notifications') renderView();
+    return;
+  }
   if (event.target.dataset.action === 'filter-diagnostics-severity') {
     const { setDiagnosticsSeverityFilter } = await getDiagnostics();
     setDiagnosticsSeverityFilter(event.target.value);
@@ -3162,6 +3260,12 @@ export async function handleChange(event) {
   if (event.target.dataset.action === 'filter-diagnostics-status') {
     const { setDiagnosticsStatusFilter } = await getDiagnostics();
     setDiagnosticsStatusFilter(event.target.value);
+    renderView();
+    return;
+  }
+  if (event.target.dataset.action === 'filter-diagnostics-service') {
+    const { setDiagnosticsServiceFilter } = await getDiagnostics();
+    setDiagnosticsServiceFilter(event.target.value);
     renderView();
     return;
   }

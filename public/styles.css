@@ -21,5 +21,6 @@
 @import './src/styles/reports.css';
 @import './src/styles/documents.css';
 @import './src/styles/settings.css';
+@import './src/styles/settings-enterprise.css';
 @import './src/styles/dark.css';
 @import './src/styles/responsive.css';

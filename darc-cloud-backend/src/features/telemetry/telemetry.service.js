@@ -65,175 +65,194 @@ const USER_PROFILES = {
   }
 };
 
-// Rolling In-Memory Telemetry & Rich Incident Aggregator
-const _telemetryStore = {
-  initializedAt: Date.now(),
-  baseVisits: 384,
-  baseUniqueVisitors: 162,
-  baseDurationMinutes: 3260,
-  liveVisits: 0,
-  liveDurationSeconds: 0,
-  countriesMap: new Map([
-    ['AE', 165],
-    ['SA', 112],
-    ['EG', 48],
-    ['QA', 24],
-    ['KW', 18],
-    ['OM', 9],
-    ['BH', 8]
-  ]),
-  citiesMap: new Map([
-    ['Dubai', 110],
-    ['Riyadh', 78],
-    ['Abu Dhabi', 55],
-    ['Cairo', 48],
-    ['Jeddah', 34],
-    ['Doha', 24],
-    ['Kuwait City', 18]
-  ]),
-  devicesMap: { desktop: 242, mobile: 124, tablet: 18 },
-  browsersMap: { Chrome: 265, Safari: 78, Edge: 26, Firefox: 15 },
-  osMap: { macOS: 158, Windows: 122, iOS: 68, Android: 36 },
-  durationsMap: { under1m: 42, from1to5m: 98, from5to15m: 164, over15m: 80 },
-  recentSessions: [],
-  recentAnomalies: [],
-  
-  // High-fidelity User Error & Incident Store with rich debugging context
-  recentIncidents: [
-    {
-      id: 'inc_darc_01',
-      timestamp: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
-      userId: 'usr_demo_arch',
-      userName: 'م. فهد القحطاني',
-      userEmail: 'fahad.q@darc.demo',
-      userRole: 'رئيس قسم التصميم المعماري',
-      avatarColor: '#2563eb',
-      titleAr: 'فقدان سياق العرض الرسومي (WebGL Context Lost) أثناء استعراض مخطط DWG ثلاثي الأبعاد',
-      titleEn: 'WebGL Context Lost Rendering 3D DWG Section',
-      severity: 'high',
-      status: 'resolved',
-      resolvedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
-      resolvedBy: 'LOD Mesh Decimator & WebGL Guard',
-      errorType: 'WebGLContextLostError',
-      errorMessage: 'THREE.WebGLRenderer: Context Lost while drawing 140,000 vertices in Palm Signature Villa section A-A.',
-      stackTrace: `Error: WebGL context lost
+// Demo-only fixture incidents (STRICTLY isolated to isDemo === true sessions)
+const DEMO_SEED_INCIDENTS = [
+  {
+    id: 'inc_darc_01',
+    isDemo: true,
+    service: 'documents',
+    route: '#documents',
+    method: 'GET',
+    httpStatus: 200,
+    endpoint: 'GET /api/documents/doc_01',
+    origin: 'frontend_client',
+    timestamp: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+    userId: 'usr_demo_arch',
+    userName: 'م. فهد القحطاني',
+    userEmail: 'fahad.q@darc.demo',
+    userRole: 'رئيس قسم التصميم المعماري',
+    avatarColor: '#2563eb',
+    titleAr: 'فقدان سياق العرض الرسومي (WebGL Context Lost) أثناء استعراض مخطط DWG ثلاثي الأبعاد',
+    titleEn: 'WebGL Context Lost Rendering 3D DWG Section',
+    severity: 'high',
+    status: 'resolved',
+    resolvedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+    resolvedBy: 'LOD Mesh Decimator & WebGL Guard',
+    errorType: 'WebGLContextLostError',
+    errorMessage: 'THREE.WebGLRenderer: Context Lost while drawing 140,000 vertices in Palm Signature Villa section A-A.',
+    stackTrace: `Error: WebGL context lost
     at WebGLViewer.renderMesh (https://darc-design-team.ahmad-hashmi-c.workers.dev/assets/cad-viewer.js:412:19)
     at parseDxfEntities (https://darc-design-team.ahmad-hashmi-c.workers.dev/assets/dxf-parser.js:184:11)
     at HTMLCanvasElement.<anonymous> (https://darc-design-team.ahmad-hashmi-c.workers.dev/assets/main.js:1042:15)`,
-      deviceType: 'desktop',
-      browser: 'Chrome 129.0',
-      os: 'macOS Sonoma (14.6)',
-      screenResolution: '2560 x 1440',
-      memoryMb: 148.6,
-      ip: '94.200.45.xxx',
-      country: 'SA',
-      city: 'Riyadh',
-      currentView: '#documents',
-      breadcrumbs: [
-        { time: '14:22:15', category: 'navigation', message: 'الانتقال إلى تبويب المستندات (#documents)' },
-        { time: '14:22:20', category: 'ui.click', message: 'النقر على ملف "مخطط_الواجهات_التنفيذية_V3.dwg"' },
-        { time: '14:22:21', category: 'api.call', message: 'GET /api/documents/doc_01 (200 OK - 8.4MB)' },
-        { time: '14:22:23', category: 'canvas.zoom', message: 'تكبير وتدوير المجسم ثلاثي الأبعاد (OrbitControls)' },
-        { time: '14:22:24', category: 'error', message: 'انقطاع الذاكرة الرسومية وحدوث WebGL Context Lost' }
-      ],
-      suggestedSolution: 'تم حل المشكلة وتفعيل نظام التحسين التلقائي (Mesh Level-of-Detail / LOD) لملفات DWG و 3D مع معالج الاستعادة التلقائي لسياق WebGL وتقليص حجم الـ Buffer بنسبة 60% لمنع تجاوز ذاكرة الـ GPU.',
-      emailAlert: {
-        sent: false,
-        deliveredTo: 'demo-alerts@darc.demo',
-        provider: 'sandbox',
-        status: 'simulated_sandbox',
-        deliveredAt: new Date(Date.now() - 25 * 60 * 1000).toISOString()
-      }
-    },
-    {
-      id: 'inc_darc_02',
-      timestamp: new Date(Date.now() - 75 * 60 * 1000).toISOString(),
-      userId: 'usr_demo_int',
-      userName: 'نورة المنصور',
-      userEmail: 'noura.m@darc.demo',
-      userRole: 'كبيرة مهندسي الديكور والتأثيث',
-      avatarColor: '#d97706',
-      titleAr: 'خطأ معالجة وتصدير تقرير المحفظة بصيغة PDF (Memory Limit Exceeded)',
-      titleEn: 'PDF Export Out of Memory on High-Resolution Swatches',
-      severity: 'medium',
-      status: 'resolved',
-      resolvedAt: new Date(Date.now() - 40 * 60 * 1000).toISOString(),
-      resolvedBy: 'System Auto-Recovery',
-      errorType: 'RangeError',
-      errorMessage: 'RangeError: Array buffer allocation failed during jspdf image rasterization',
-      stackTrace: `RangeError: Array buffer allocation failed
+    deviceType: 'desktop',
+    browser: 'Chrome 129.0',
+    os: 'macOS Sonoma (14.6)',
+    screenResolution: '2560 x 1440',
+    memoryMb: 148.6,
+    ip: '94.200.***.***',
+    country: 'SA',
+    city: 'Riyadh',
+    currentView: '#documents',
+    breadcrumbs: [
+      { time: '14:22:15', category: 'navigation', message: 'الانتقال إلى تبويب المستندات (#documents)' },
+      { time: '14:22:20', category: 'ui.click', message: 'النقر على ملف "مخطط_الواجهات_التنفيذية_V3.dwg"' },
+      { time: '14:22:21', category: 'api.call', message: 'GET /api/documents/doc_01 (200 OK - 8.4MB)' },
+      { time: '14:22:23', category: 'canvas.zoom', message: 'تكبير وتدوير المجسم ثلاثي الأبعاد (OrbitControls)' },
+      { time: '14:22:24', category: 'error', message: 'انقطاع الذاكرة الرسومية وحدوث WebGL Context Lost' }
+    ],
+    suggestedSolution: 'تم حل المشكلة وتفعيل نظام التحسين التلقائي (Mesh Level-of-Detail / LOD) لملفات DWG و 3D مع معالج الاستعادة التلقائي لسياق WebGL وتقليص حجم الـ Buffer بنسبة 60% لمنع تجاوز ذاكرة الـ GPU.',
+    emailAlert: {
+      sent: false,
+      deliveredTo: 'demo-alerts@darc.demo',
+      provider: 'sandbox',
+      status: 'simulated_sandbox',
+      deliveredAt: new Date(Date.now() - 25 * 60 * 1000).toISOString()
+    }
+  },
+  {
+    id: 'inc_darc_02',
+    isDemo: true,
+    service: 'reports',
+    route: '#reports',
+    method: 'POST',
+    httpStatus: null,
+    endpoint: 'CLIENT exportProjectPDF',
+    origin: 'frontend_client',
+    timestamp: new Date(Date.now() - 75 * 60 * 1000).toISOString(),
+    userId: 'usr_demo_int',
+    userName: 'نورة المنصور',
+    userEmail: 'noura.m@darc.demo',
+    userRole: 'كبيرة مهندسي الديكور والتأثيث',
+    avatarColor: '#d97706',
+    titleAr: 'خطأ معالجة وتصدير تقرير المحفظة بصيغة PDF (Memory Limit Exceeded)',
+    titleEn: 'PDF Export Out of Memory on High-Resolution Swatches',
+    severity: 'medium',
+    status: 'resolved',
+    resolvedAt: new Date(Date.now() - 40 * 60 * 1000).toISOString(),
+    resolvedBy: 'System Auto-Recovery',
+    errorType: 'RangeError',
+    errorMessage: 'RangeError: Array buffer allocation failed during jspdf image rasterization',
+    stackTrace: `RangeError: Array buffer allocation failed
     at new ArrayBuffer (<anonymous>)
     at encodePNG (https://darc-design-team.ahmad-hashmi-c.workers.dev/assets/pdf-export.js:84:18)
     at exportProjectPDF (https://darc-design-team.ahmad-hashmi-c.workers.dev/assets/projects.js:312:9)`,
-      deviceType: 'tablet',
-      browser: 'Safari 18.0 (iPadOS)',
-      os: 'iPadOS 18.0',
-      screenResolution: '2048 x 1536',
-      memoryMb: 112.4,
-      ip: '185.191.171.xxx',
-      country: 'AE',
-      city: 'Dubai',
-      currentView: '#reports',
-      breadcrumbs: [
-        { time: '13:30:02', category: 'navigation', message: 'الانتقال إلى صفحة التقارير (#reports)' },
-        { time: '13:30:14', category: 'ui.click', message: 'النقر على زر "تصدير التقرير الهندسي الشامل PDF"' },
-        { time: '13:30:18', category: 'image.load', message: 'تضمين 24 عينة خامات وتشطيبات بدقة 4K' },
-        { time: '13:30:20', category: 'error', message: 'فشل تخصيص الذاكرة لمكتبة jsPDF في المتصفح' }
-      ],
-      suggestedSolution: 'تم ضغط الصور تلقائياً (Auto Downscale to 1080p) قبل تضمينها داخل مستند الـ PDF لحماية أجهزة الآيباد من نفاد الذاكرة.',
-      emailAlert: {
-        sent: false,
-        deliveredTo: 'demo-alerts@darc.demo',
-        provider: 'sandbox',
-        status: 'simulated_sandbox',
-        deliveredAt: new Date(Date.now() - 75 * 60 * 1000).toISOString()
-      }
-    },
-    {
-      id: 'inc_darc_03',
-      timestamp: new Date(Date.now() - 4 * 3600 * 1000).toISOString(),
-      userId: 'usr_demo_3d',
-      userName: 'كريم البغدادي',
-      userEmail: 'kareem.b@darc.demo',
-      userRole: 'فنان إظهار معماري ثلاثي الأبعاد (CGI/VR)',
-      avatarColor: '#db2777',
-      titleAr: 'انقطاع استجابة السيرفر أثناء رفع نموذج ثلاثي الأبعاد 3DS Max كبير الحجم (Payload Too Large)',
-      titleEn: 'File Upload HTTP 413 Payload Exceeded on 3DS Max Model',
-      severity: 'low',
-      status: 'resolved',
-      resolvedAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
-      resolvedBy: 'usr_demo',
-      errorType: 'HttpUploadError',
-      errorMessage: 'Failed to upload "Villa_Landscape_CGI_v2.max" (Size: 184MB). Server returned HTTP 413 Request Entity Too Large.',
-      stackTrace: `HttpUploadError: 413 Payload Too Large
+    deviceType: 'tablet',
+    browser: 'Safari 18.0 (iPadOS)',
+    os: 'iPadOS 18.0',
+    screenResolution: '2048 x 1536',
+    memoryMb: 112.4,
+    ip: '185.191.***.***',
+    country: 'AE',
+    city: 'Dubai',
+    currentView: '#reports',
+    breadcrumbs: [
+      { time: '13:30:02', category: 'navigation', message: 'الانتقال إلى صفحة التقارير (#reports)' },
+      { time: '13:30:14', category: 'ui.click', message: 'النقر على زر "تصدير التقرير الهندسي الشامل PDF"' },
+      { time: '13:30:18', category: 'image.load', message: 'تضمين 24 عينة خامات وتشطيبات بدقة 4K' },
+      { time: '13:30:20', category: 'error', message: 'فشل تخصيص الذاكرة لمكتبة jsPDF في المتصفح' }
+    ],
+    suggestedSolution: 'تم ضغط الصور تلقائياً (Auto Downscale to 1080p) قبل تضمينها داخل مستند الـ PDF لحماية أجهزة الآيباد من نفاد الذاكرة.',
+    emailAlert: {
+      sent: false,
+      deliveredTo: 'demo-alerts@darc.demo',
+      provider: 'sandbox',
+      status: 'simulated_sandbox',
+      deliveredAt: new Date(Date.now() - 75 * 60 * 1000).toISOString()
+    }
+  },
+  {
+    id: 'inc_darc_03',
+    isDemo: true,
+    service: 'tasks',
+    route: '#tasks',
+    method: 'POST',
+    httpStatus: 413,
+    endpoint: 'POST /api/documents/upload',
+    origin: 'frontend_client',
+    timestamp: new Date(Date.now() - 4 * 3600 * 1000).toISOString(),
+    userId: 'usr_demo_3d',
+    userName: 'كريم البغدادي',
+    userEmail: 'kareem.b@darc.demo',
+    userRole: 'فنان إظهار معماري ثلاثي الأبعاد (CGI/VR)',
+    avatarColor: '#db2777',
+    titleAr: 'انقطاع استجابة السيرفر أثناء رفع نموذج ثلاثي الأبعاد 3DS Max كبير الحجم (Payload Too Large)',
+    titleEn: 'File Upload HTTP 413 Payload Exceeded on 3DS Max Model',
+    severity: 'low',
+    status: 'resolved',
+    resolvedAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+    resolvedBy: 'usr_demo',
+    errorType: 'HttpUploadError',
+    errorMessage: 'Failed to upload "Villa_Landscape_CGI_v2.max" (Size: 184MB). Server returned HTTP 413 Request Entity Too Large.',
+    stackTrace: `HttpUploadError: 413 Payload Too Large
     at uploadTaskAttachment (https://darc-design-team.ahmad-hashmi-c.workers.dev/assets/tasks.js:521:13)
     at XMLHttpRequest.xhr.onerror (https://darc-design-team.ahmad-hashmi-c.workers.dev/assets/uploader.js:89:12)`,
-      deviceType: 'desktop',
-      browser: 'Chrome 129.0',
-      os: 'Windows 11 Pro',
-      screenResolution: '3840 x 2160',
-      memoryMb: 88.0,
-      ip: '212.100.80.xxx',
-      country: 'EG',
-      city: 'Cairo',
-      currentView: '#tasks',
-      breadcrumbs: [
-        { time: '10:15:30', category: 'navigation', message: 'فتح نافذة تفاصيل المهمة tsk_01' },
-        { time: '10:15:42', category: 'ui.drop', message: 'إفلات ملف Villa_Landscape_CGI_v2.max (184MB)' },
-        { time: '10:15:45', category: 'upload.start', message: 'بدء نقل الملف عبر multipart/form-data' },
-        { time: '10:15:48', category: 'error', message: 'تجاوز حد الرفع المباشر (100MB) ورفض الطلب بـ 413' }
-      ],
-      suggestedSolution: 'تم تفعيل الرفع التجزئي السحابي (Cloudflare R2 Chunked Multipart) للملفات التي تتجاوز 100MB مع استئناف التحميل التلقائي.',
-      emailAlert: {
-        sent: false,
-        deliveredTo: 'demo-alerts@darc.demo',
-        provider: 'sandbox',
-        status: 'simulated_sandbox',
-        deliveredAt: new Date(Date.now() - 4 * 3600 * 1000).toISOString()
-      }
+    deviceType: 'desktop',
+    browser: 'Chrome 129.0',
+    os: 'Windows 11 Pro',
+    screenResolution: '3840 x 2160',
+    memoryMb: 88.0,
+    ip: '212.100.***.***',
+    country: 'EG',
+    city: 'Cairo',
+    currentView: '#tasks',
+    breadcrumbs: [
+      { time: '10:15:30', category: 'navigation', message: 'فتح نافذة تفاصيل المهمة tsk_01' },
+      { time: '10:15:42', category: 'ui.drop', message: 'إفلات ملف Villa_Landscape_CGI_v2.max (184MB)' },
+      { time: '10:15:45', category: 'upload.start', message: 'بدء نقل الملف عبر multipart/form-data' },
+      { time: '10:15:48', category: 'error', message: 'تجاوز حد الرفع المباشر (100MB) ورفض الطلب بـ 413' }
+    ],
+    suggestedSolution: 'تم تفعيل الرفع التجزئي السحابي (Cloudflare R2 Chunked Multipart) للملفات التي تتجاوز 100MB مع استئناف التحميل التلقائي.',
+    emailAlert: {
+      sent: false,
+      deliveredTo: 'demo-alerts@darc.demo',
+      provider: 'sandbox',
+      status: 'simulated_sandbox',
+      deliveredAt: new Date(Date.now() - 4 * 3600 * 1000).toISOString()
     }
-  ]
+  }
+];
+
+const DEMO_SEED_IDS = new Set(DEMO_SEED_INCIDENTS.map(i => i.id));
+
+// Rolling In-Memory Production Telemetry & Real Incident Aggregator (Zero fake baselines)
+const _telemetryStore = {
+  initializedAt: Date.now(),
+  baseVisits: 0,
+  baseUniqueVisitors: 0,
+  baseDurationMinutes: 0,
+  liveVisits: 0,
+  liveDurationSeconds: 0,
+  countriesMap: new Map(),
+  citiesMap: new Map(),
+  devicesMap: { desktop: 0, mobile: 0, tablet: 0 },
+  browsersMap: {},
+  osMap: {},
+  durationsMap: { under1m: 0, from1to5m: 0, from5to15m: 0, over15m: 0 },
+  recentSessions: [],
+  recentAnomalies: [],
+  recentIncidents: [],
+  demoIncidents: [],
+  latencySamples: []
 };
+
+export function recordRequestLatency(durationMs) {
+  const val = Number(durationMs);
+  if (!Number.isFinite(val) || val < 0 || val > 60000) return;
+  _telemetryStore.latencySamples.push(Math.round(val));
+  if (_telemetryStore.latencySamples.length > 100) {
+    _telemetryStore.latencySamples.shift();
+  }
+}
 
 /**
  * Cryptographic Normalized Fingerprint Engine
@@ -343,22 +362,58 @@ export function diagnoseAutomatedSolution(report = {}) {
  * and dispatches alert emails to the admin.
  */
 export async function recordErrorIncident(env, report = {}) {
-  const userId = report.userId || 'usr_demo';
-  const profile = USER_PROFILES[userId] || {
-    name: report.userName || 'مستخدم مسجل',
-    nameEn: report.userNameEn || 'Registered User',
-    email: report.userEmail || (userId + '@darc-design.bond'),
-    role: report.userRole || 'مهندس مساحة العمل',
+  const userId = report.userId || 'anonymous';
+  const isDemoUser = Boolean(
+    userId === 'usr_demo' ||
+    (userId && String(userId).startsWith('usr_demo')) ||
+    report.isDemo
+  );
+
+  let profile = (isDemoUser && USER_PROFILES[userId]) ? USER_PROFILES[userId] : {
+    name: report.userName || (userId === 'system_backend' ? 'النظام الخلفي (Backend)' : 'مستخدم مسجل'),
+    nameEn: report.userNameEn || (userId === 'system_backend' ? 'Backend Worker' : 'Registered User'),
+    email: report.userEmail || (userId === 'system_backend' ? 'system@darc-design.bond' : ''),
+    role: report.userRole || (userId === 'system_backend' ? 'Edge Worker' : 'مهندس مساحة العمل'),
     avatarColor: report.avatarColor || '#0d6269'
   };
 
-  const normCountry = (report.country && report.country.toUpperCase()) || 'AE';
-  const normCity = report.city || (normCountry === 'AE' ? 'Dubai' : normCountry === 'SA' ? 'Riyadh' : 'Cairo');
-  const safeIp = (report.ip || '185.191.171.120').replace(/\.\d+$/, '.xxx');
+  // Enrich real user identity from Supabase when not supplied in the report
+  if (!isDemoUser && env && !report.userName && typeof userId === 'string' && userId.startsWith('usr_')) {
+    try {
+      const supabase = getDB(env);
+      if (supabase) {
+        const { data: uRow } = await supabase
+          .from('users')
+          .select('name, name_en, email, role_id, job_title_ar, avatar_color')
+          .eq('id', userId)
+          .maybeSingle();
+        if (uRow) {
+          profile = {
+            name: uRow.name || profile.name,
+            nameEn: uRow.name_en || uRow.name || profile.nameEn,
+            email: uRow.email || profile.email,
+            role: uRow.job_title_ar || uRow.role_id || profile.role,
+            avatarColor: uRow.avatar_color || profile.avatarColor
+          };
+        }
+      }
+    } catch (_) {}
+  }
+
+  const normCountry = (report.country && String(report.country).trim().toUpperCase()) || null;
+  const normCity = (report.city && String(report.city).trim()) || null;
+  const safeIp = report.ip ? maskIp(report.ip) : '***';
 
   const cleanErrorType = String(report.errorType || report.errorName || 'ClientRuntimeError').replace(/[^\w.-]/g, '').slice(0, 80) || 'ClientRuntimeError';
   const cleanErrorMessage = String(report.errorMessage || report.message || 'Unknown runtime error occurred in user session.').slice(0, 1000);
-  const cleanStackTrace = String(report.stackTrace || 'No stack trace provided by browser.').slice(0, 4000);
+  const cleanStackTrace = String(report.stackTrace || 'No stack trace provided.').slice(0, 4000);
+
+  const cleanService = String(report.service || (report.origin === 'backend_worker' ? 'api' : 'frontend')).replace(/[^\w.-]/g, '').slice(0, 40) || 'api';
+  const cleanRoute = report.route ? String(report.route).slice(0, 160) : (report.currentView ? String(report.currentView).slice(0, 80) : null);
+  const cleanMethod = report.method ? String(report.method).toUpperCase().slice(0, 12) : null;
+  const cleanHttpStatus = Number.isFinite(Number(report.httpStatus)) ? Number(report.httpStatus) : null;
+  const cleanEndpoint = report.endpoint ? String(report.endpoint).slice(0, 180) : (cleanMethod && cleanRoute ? `${cleanMethod} ${cleanRoute}` : null);
+  const cleanRequestId = report.requestId ? String(report.requestId).slice(0, 80) : null;
 
   const fingerprint = report.fingerprint || generateErrorFingerprint(cleanErrorType, cleanErrorMessage, cleanStackTrace);
   const suggestedSolution = report.suggestedSolution || diagnoseAutomatedSolution({
@@ -373,10 +428,10 @@ export async function recordErrorIncident(env, report = {}) {
     ? String(report.severity).toLowerCase()
     : 'high';
   const cleanDeviceType = String(report.deviceType || 'desktop').slice(0, 30);
-  const cleanBrowser = String(report.browser || 'Chrome').slice(0, 50);
-  const cleanOs = String(report.os || 'macOS').slice(0, 50);
-  const cleanScreenResolution = String(report.screenResolution || '1920 x 1080').slice(0, 40);
-  const cleanCurrentView = String(report.currentView || '#dashboard').slice(0, 80);
+  const cleanBrowser = String(report.browser || 'Unknown').slice(0, 50);
+  const cleanOs = String(report.os || 'Unknown').slice(0, 50);
+  const cleanScreenResolution = String(report.screenResolution || '').slice(0, 40);
+  const cleanCurrentView = String(report.currentView || cleanRoute || '#dashboard').slice(0, 80);
   const cleanBreadcrumbs = Array.isArray(report.breadcrumbs)
     ? report.breadcrumbs.slice(-25).map(b => ({
         time: String(b?.time || '').slice(0, 30),
@@ -385,20 +440,13 @@ export async function recordErrorIncident(env, report = {}) {
       }))
     : [];
 
-  const isDemoUser = Boolean(
-    userId === 'usr_demo' ||
-    (userId && String(userId).startsWith('usr_demo')) ||
-    profile.isDemo ||
-    report.isDemo
-  );
-
   const nowIso = new Date().toISOString();
+  const targetStore = isDemoUser ? _telemetryStore.demoIncidents : _telemetryStore.recentIncidents;
 
-  // Deduplication & Aggregation: Check if an active incident with matching fingerprint exists within the same sandbox (demo vs real)
-  const existing = _telemetryStore.recentIncidents.find(i =>
+  // Deduplication & Aggregation within the matching bucket (demo vs real)
+  const existing = targetStore.find(i =>
     i.fingerprint === fingerprint &&
-    i.status === 'active' &&
-    Boolean(i.isDemo || String(i.userId || '').startsWith('usr_demo')) === isDemoUser
+    i.status === 'active'
   );
   if (existing) {
     existing.occurrences = (existing.occurrences || 1) + 1;
@@ -451,6 +499,12 @@ export async function recordErrorIncident(env, report = {}) {
     userEmail: profile.email,
     userRole: profile.role,
     avatarColor: profile.avatarColor,
+    service: cleanService,
+    route: cleanRoute,
+    method: cleanMethod,
+    httpStatus: cleanHttpStatus,
+    endpoint: cleanEndpoint,
+    requestId: cleanRequestId,
     titleAr: cleanTitleAr,
     titleEn: cleanTitleEn,
     severity: cleanSeverity,
@@ -462,7 +516,7 @@ export async function recordErrorIncident(env, report = {}) {
     browser: cleanBrowser,
     os: cleanOs,
     screenResolution: cleanScreenResolution,
-    memoryMb: Math.round(Math.min(Number(report.memoryMb) || 48, 4096)),
+    memoryMb: Math.round(Math.min(Math.max(Number(report.memoryMb) || 0, 0), 4096)),
     ip: safeIp,
     country: normCountry,
     city: normCity,
@@ -508,9 +562,9 @@ export async function recordErrorIncident(env, report = {}) {
   }
 
   // Add to rolling incidents memory (capped at 50)
-  _telemetryStore.recentIncidents.unshift(incident);
-  if (_telemetryStore.recentIncidents.length > 50) {
-    _telemetryStore.recentIncidents.pop();
+  targetStore.unshift(incident);
+  if (targetStore.length > 50) {
+    targetStore.pop();
   }
 
   // Persist into Supabase audit_logs for durable multi-worker retention (real production accounts only)
@@ -533,10 +587,10 @@ export async function recordErrorIncident(env, report = {}) {
           await createNotification(supabase, {
             userId,
             type: 'escalation',
-            titleAr: `🚨 ${incident.titleAr}`,
-            titleEn: `🚨 ${incident.titleEn}`,
-            messageAr: `المستخدم: ${profile.name} (${profile.email})\n${incident.errorMessage}\nتم إرسال بريد تنبيه للإدارة.`,
-            messageEn: `User: ${profile.name} (${profile.email})\n${incident.errorMessage}\nAlert email sent to admin.`,
+            titleAr: incident.titleAr,
+            titleEn: incident.titleEn,
+            messageAr: `المستخدم: ${profile.name} (${profile.email})\n${incident.errorMessage}`,
+            messageEn: `User: ${profile.name} (${profile.email})\n${incident.errorMessage}`,
             content: incident.errorMessage
           }).catch(() => {});
         }
@@ -560,37 +614,49 @@ export async function recordErrorIncident(env, report = {}) {
  * Returns incidents grouped per user and system-wide incident statistics,
  * integrating real active accounts from the database alongside active incidents.
  */
-export async function getIncidentsPerUser(supabase = null, filterUserId = null, isDemo = false) {
-  // Ensure seed timestamps are adjusted to real runtime (avoids Cloudflare Worker module-eval epoch 0 / 1969 bug)
+export async function getIncidentsPerUser(supabase = null, filterUserId = null, isDemo = false, env = null) {
   const now = Date.now();
-  for (const inc of _telemetryStore.recentIncidents) {
-    if (!inc.timestamp || new Date(inc.timestamp).getFullYear() < 2025) {
-      if (inc.id === 'inc_darc_01') {
-        inc.timestamp = new Date(now - 25 * 60 * 1000).toISOString();
-        inc.resolvedAt = new Date(now - 10 * 60 * 1000).toISOString();
-        if (inc.emailAlert) inc.emailAlert.deliveredAt = inc.timestamp;
-      } else if (inc.id === 'inc_darc_02') {
-        inc.timestamp = new Date(now - 75 * 60 * 1000).toISOString();
-        inc.resolvedAt = new Date(now - 40 * 60 * 1000).toISOString();
-        if (inc.emailAlert) inc.emailAlert.deliveredAt = inc.timestamp;
-      } else if (inc.id === 'inc_darc_03') {
-        inc.timestamp = new Date(now - 4 * 3600 * 1000).toISOString();
-        inc.resolvedAt = new Date(now - 3.5 * 3600 * 1000).toISOString();
-      }
-    }
-    if (!inc.occurrences) inc.occurrences = 1;
-    if (!inc.firstSeenAt) inc.firstSeenAt = inc.timestamp;
-    if (!inc.lastSeenAt) inc.lastSeenAt = inc.timestamp;
-    if (!inc.affectedUsers) inc.affectedUsers = inc.userId ? [inc.userId] : ['usr_demo'];
-  }
-
   let incidents = [];
 
   if (isDemo) {
     // Demo sandbox shield: strictly isolate demo incidents only and sanitize alert emails
-    incidents = _telemetryStore.recentIncidents
-      .filter(inc => inc.userId && String(inc.userId).startsWith('usr_demo'))
-      .map(inc => ({
+    const seedClone = DEMO_SEED_INCIDENTS.map((inc) => {
+      const copy = { ...inc };
+      if (!copy.timestamp || new Date(copy.timestamp).getFullYear() < 2025) {
+        if (copy.id === 'inc_darc_01') {
+          copy.timestamp = new Date(now - 25 * 60 * 1000).toISOString();
+          copy.resolvedAt = new Date(now - 10 * 60 * 1000).toISOString();
+        } else if (copy.id === 'inc_darc_02') {
+          copy.timestamp = new Date(now - 75 * 60 * 1000).toISOString();
+          copy.resolvedAt = new Date(now - 40 * 60 * 1000).toISOString();
+        } else if (copy.id === 'inc_darc_03') {
+          copy.timestamp = new Date(now - 4 * 3600 * 1000).toISOString();
+          copy.resolvedAt = new Date(now - 3.5 * 3600 * 1000).toISOString();
+        }
+      }
+      if (!copy.occurrences) copy.occurrences = 1;
+      if (!copy.firstSeenAt) copy.firstSeenAt = copy.timestamp;
+      if (!copy.lastSeenAt) copy.lastSeenAt = copy.timestamp;
+      if (!copy.affectedUsers) copy.affectedUsers = copy.userId ? [copy.userId] : ['usr_demo'];
+      copy.emailAlert = {
+        sent: false,
+        deliveredTo: 'demo-alerts@darc.demo',
+        provider: 'sandbox',
+        status: 'simulated_sandbox',
+        deliveredAt: copy.emailAlert?.deliveredAt || copy.timestamp
+      };
+      return copy;
+    });
+
+    const combinedDemo = [..._telemetryStore.demoIncidents, ...seedClone];
+    const seenDemoIds = new Set();
+    incidents = combinedDemo
+      .filter((inc) => {
+        if (!inc || !inc.id || seenDemoIds.has(inc.id)) return false;
+        seenDemoIds.add(inc.id);
+        return Boolean(inc.isDemo || (inc.userId && String(inc.userId).startsWith('usr_demo')));
+      })
+      .map((inc) => ({
         ...inc,
         emailAlert: {
           sent: false,
@@ -601,15 +667,24 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
         }
       }));
   } else {
-    // Real admin view: all recent incidents (real + demo activity for monitoring) + audit_logs
+    // Real production admin view: strictly ONLY real production incidents (ZERO demo fixtures)
+    const isRealIncident = (inc) => {
+      if (!inc || !inc.id) return false;
+      if (inc.isDemo === true) return false;
+      if (DEMO_SEED_IDS.has(inc.id)) return false;
+      if (inc.userId && String(inc.userId).startsWith('usr_demo')) return false;
+      if (inc.userEmail && String(inc.userEmail).toLowerCase().endsWith('.demo')) return false;
+      return true;
+    };
+
     const incidentMap = new Map();
     for (const inc of _telemetryStore.recentIncidents) {
-      if (inc.id) {
+      if (isRealIncident(inc)) {
         incidentMap.set(inc.id, inc);
       }
     }
 
-    // 2. Query Supabase audit_logs for durable incidents
+    // 2. Query Supabase audit_logs for durable production incidents
     if (supabase) {
       try {
         const { data: dbLogs, error } = await supabase
@@ -624,22 +699,20 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
           for (const log of dbLogs) {
             if (log.details && log.entity_id) {
               const incObj = typeof log.details === 'string' ? JSON.parse(log.details) : log.details;
+              const candidate = { ...incObj, id: log.entity_id, timestamp: incObj.timestamp || log.created_at };
+              if (!isRealIncident(candidate)) continue;
               const existing = incidentMap.get(log.entity_id);
               if (existing) {
-                if ((incObj.occurrences || 1) > (existing.occurrences || 1)) {
-                  existing.occurrences = incObj.occurrences;
+                if ((candidate.occurrences || 1) > (existing.occurrences || 1)) {
+                  existing.occurrences = candidate.occurrences;
                 }
-                if (incObj.status === 'resolved' && existing.status !== 'resolved') {
+                if (candidate.status === 'resolved' && existing.status !== 'resolved') {
                   existing.status = 'resolved';
-                  existing.resolvedAt = incObj.resolvedAt;
-                  existing.resolvedBy = incObj.resolvedBy;
+                  existing.resolvedAt = candidate.resolvedAt;
+                  existing.resolvedBy = candidate.resolvedBy;
                 }
               } else {
-                incidentMap.set(log.entity_id, {
-                  ...incObj,
-                  id: log.entity_id,
-                  timestamp: incObj.timestamp || log.created_at
-                });
+                incidentMap.set(log.entity_id, candidate);
               }
             }
           }
@@ -656,10 +729,31 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
     incidents = incidents.filter(inc => inc.userId === filterUserId || inc.affectedUsers?.includes(filterUserId));
   }
 
-  // 1. Group by user, starting with real active database accounts (for real admins only)
+  // 1. Group by user
   const userMap = new Map();
 
-  if (supabase && !isDemo) {
+  if (isDemo) {
+    // Demo mode: ONLY demo profiles
+    for (const [id, profile] of Object.entries(USER_PROFILES)) {
+      if (!id.startsWith('usr_demo')) continue;
+      userMap.set(id, {
+        userId: id,
+        name: profile.name,
+        nameEn: profile.nameEn,
+        email: profile.email,
+        role: profile.role,
+        avatarColor: profile.avatarColor,
+        isRealAccount: false,
+        status: 'active',
+        totalIncidents: 0,
+        activeIncidents: 0,
+        resolvedIncidents: 0,
+        lastIncidentAt: null,
+        incidents: []
+      });
+    }
+  } else if (supabase) {
+    // Production mode: ONLY real active database accounts (NEVER inject USER_PROFILES demo fixtures)
     try {
       const { data: dbUsers, error } = await supabase
         .from('users')
@@ -668,6 +762,7 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
 
       if (!error && dbUsers && dbUsers.length > 0) {
         for (const u of dbUsers) {
+          if (!u?.id || String(u.id).startsWith('usr_demo')) continue;
           const roleLabel = u.job_title_ar || (u.role_id === 'admin' ? 'مدير النظام (كامل الصلاحيات)' : (u.role_id || 'عضو فريق'));
           userMap.set(u.id, {
             userId: u.id,
@@ -691,42 +786,21 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
     }
   }
 
-  // 2. Also incorporate known workspace profiles (so simulated/demo testing continues smoothly)
-  for (const [id, profile] of Object.entries(USER_PROFILES)) {
-    if (isDemo && !id.startsWith('usr_demo')) continue;
-    if (!userMap.has(id)) {
-      userMap.set(id, {
-        userId: id,
-        name: profile.name,
-        nameEn: profile.nameEn,
-        email: profile.email,
-        role: profile.role,
-        avatarColor: profile.avatarColor,
-        isRealAccount: !isDemo && !id.startsWith('usr_demo'),
-        status: 'active',
-        totalIncidents: 0,
-        activeIncidents: 0,
-        resolvedIncidents: 0,
-        lastIncidentAt: null,
-        incidents: []
-      });
-    }
-  }
-
   // 3. Attach all recorded incidents to their matching user entry
   for (const inc of incidents) {
     if (isDemo && (!inc.userId || !String(inc.userId).startsWith('usr_demo'))) continue;
+    if (!isDemo && inc.userId && String(inc.userId).startsWith('usr_demo')) continue;
     let entry = userMap.get(inc.userId);
     if (!entry) {
       if (isDemo) continue; // Shield: Never leak real accounts in demo view
       entry = {
         userId: inc.userId,
-        name: inc.userName || 'مستخدم مسجل',
-        nameEn: inc.userName || 'Registered User',
-        email: inc.userEmail || (inc.userId + '@darc-design.bond'),
+        name: inc.userName || (inc.userId === 'system_backend' ? 'النظام الخلفي (Backend)' : 'مستخدم مسجل'),
+        nameEn: inc.userName || (inc.userId === 'system_backend' ? 'Backend Worker' : 'Registered User'),
+        email: inc.userEmail || '',
         role: inc.userRole || 'مهندس مساحة العمل',
         avatarColor: inc.avatarColor || '#0d6269',
-        isRealAccount: !inc.userId.startsWith('usr_demo'),
+        isRealAccount: inc.userId !== 'system_backend' && inc.userId !== 'anonymous',
         status: 'active',
         totalIncidents: 0,
         activeIncidents: 0,
@@ -748,7 +822,7 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
   }
 
   const usersList = Array.from(userMap.values());
-  // Real accounts with errors first, then real accounts without errors, then others
+  // Real accounts with active errors first, then real accounts without errors
   usersList.sort((a, b) => {
     if (b.activeIncidents !== a.activeIncidents) return b.activeIncidents - a.activeIncidents;
     if (a.isRealAccount && !b.isRealAccount) return -1;
@@ -756,12 +830,8 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
     return b.totalIncidents - a.totalIncidents;
   });
 
-  const activeTotal = isDemo
-    ? incidents.filter(i => i.status === 'active').length
-    : incidents.filter(i => i.status === 'active').length;
-  const resolvedTotal = isDemo
-    ? incidents.filter(i => i.status === 'resolved').length
-    : incidents.filter(i => i.status === 'resolved').length;
+  const activeTotal = incidents.filter(i => i.status === 'active').length;
+  const resolvedTotal = incidents.filter(i => i.status === 'resolved').length;
   const totalCount = incidents.length;
 
   return {
@@ -773,8 +843,8 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
       resolvedIncidents: resolvedTotal,
       totalUsersMonitored: usersList.length,
       realUsersMonitored: isDemo ? 0 : usersList.filter(u => u.isRealAccount).length,
-      emailAlertsConfigured: true,
-      alertEmailRecipient: isDemo ? 'demo-alerts@darc.demo (بيئة المحاكاة الآمنة)' : 'admin@darc-design.bond'
+      emailAlertsConfigured: isDemo ? false : Boolean(env?.RESEND_API_KEY && String(env.RESEND_API_KEY).trim().length >= 8),
+      alertEmailRecipient: isDemo ? 'demo-alerts@darc.demo (بيئة المحاكاة الآمنة)' : (env?.ALERT_EMAIL || env?.ADMIN_EMAIL || 'admin@darc-design.bond')
     },
     users: usersList,
     incidents
@@ -835,8 +905,8 @@ export async function triggerManualIncidentTest(env, userId = 'usr_demo_arch') {
     userEmail: profile.email,
     userRole: profile.role,
     avatarColor: profile.avatarColor,
-    titleAr: `🚨 [فحص تجريبي] استثناء في تصيير مخططات برج الأفق (Simulation Test)`,
-    titleEn: `🚨 [Simulation Test] Rendering Exception in Skyline Tower Blueprint`,
+    titleAr: `[فحص تجريبي] استثناء في تصيير مخططات برج الأفق (Simulation Test)`,
+    titleEn: `[Simulation Test] Rendering Exception in Skyline Tower Blueprint`,
     severity: 'critical',
     errorType: 'CadRenderingPipelineException',
     errorMessage: 'Simulated CadRenderingPipelineException: High polygon density exceeded memory threshold during layer composite.',
@@ -1129,11 +1199,11 @@ export function recordTelemetryHeartbeat(env, {
     if (_telemetryStore.devicesMap[deviceType] !== undefined) {
       _telemetryStore.devicesMap[deviceType]++;
     }
-    if (_telemetryStore.browsersMap[browser] !== undefined) {
-      _telemetryStore.browsersMap[browser]++;
+    if (browser) {
+      _telemetryStore.browsersMap[browser] = (_telemetryStore.browsersMap[browser] || 0) + 1;
     }
-    if (_telemetryStore.osMap && _telemetryStore.osMap[os] !== undefined) {
-      _telemetryStore.osMap[os]++;
+    if (os) {
+      _telemetryStore.osMap[os] = (_telemetryStore.osMap[os] || 0) + 1;
     }
 
     _telemetryStore.recentSessions.unshift(sessionEntry);
@@ -1166,12 +1236,12 @@ export function recordTelemetryHeartbeat(env, {
     const severity = isHighMemory && isHighErrors ? 'critical' : 'high';
 
     const titleAr = isHighMemory
-      ? `⚠️ استهلاك ذاكرة مرتفع (${Math.round(safeMemoryMb)}MB) على جهاز مسجل`
-      : `⚠️ رصد أخطاء متكررة (${safeErrorCount}) على جهاز المستخدم`;
+      ? `استهلاك ذاكرة مرتفع (${Math.round(safeMemoryMb)}MB) على جهاز مسجل`
+      : `رصد أخطاء متكررة (${safeErrorCount}) على جهاز المستخدم`;
 
     const titleEn = isHighMemory
-      ? `⚠️ High Memory Consumption (${Math.round(safeMemoryMb)}MB) Detected`
-      : `⚠️ Client Runtime Errors (${safeErrorCount}) Detected`;
+      ? `High Memory Consumption (${Math.round(safeMemoryMb)}MB) Detected`
+      : `Client Runtime Errors (${safeErrorCount}) Detected`;
 
     const detailAr = `تم تحسس استهلاك غير معتاد للموارد من جهاز (${deviceType}/${browser}) في ${normCity}، ${COUNTRY_NAMES[normCountry]?.nameAr || normCountry}. تم تفعيل التنظيف التلقائي للحفاظ على أداء المنصة.`;
     const detailEn = `Abnormal resource usage detected from device (${deviceType}/${browser}) in ${normCity}, ${normCountry}. Auto-mitigation and sandbox bounds enforced.`;
@@ -1220,15 +1290,15 @@ export function recordTelemetryHeartbeat(env, {
   return { ok: true, anomalyDetected: false };
 }
 
-export function getTelemetryAnalytics() {
-  const totalVisits = _telemetryStore.baseVisits + _telemetryStore.liveVisits;
-  const uniqueVisitors = _telemetryStore.baseUniqueVisitors + _seenVisitorsSet.size;
-  const totalDurationMinutes = _telemetryStore.baseDurationMinutes + Math.round(_telemetryStore.liveDurationSeconds / 60);
-  const avgMinutes = totalVisits > 0 ? (totalDurationMinutes / totalVisits).toFixed(1) : '8.5';
+export function getTelemetryAnalytics(env = null) {
+  const totalVisits = _telemetryStore.liveVisits;
+  const uniqueVisitors = Math.max(_seenVisitorsSet.size, _timeframeData.allTimeIps.size);
+  const totalDurationMinutes = Math.round(_telemetryStore.liveDurationSeconds / 60);
+  const avgMinutes = totalVisits > 0 ? (totalDurationMinutes / totalVisits).toFixed(1) : '0.0';
 
   const countries = [];
   for (const [code, visits] of _telemetryStore.countriesMap.entries()) {
-    const meta = COUNTRY_NAMES[code] || { nameAr: code, nameEn: code, flag: '🌐' };
+    const meta = COUNTRY_NAMES[code] || { nameAr: code, nameEn: code, flag: '' };
     const percent = totalVisits > 0 ? Math.min(100, Math.round((visits / totalVisits) * 1000) / 10) : 0;
     countries.push({
       code,
@@ -1255,15 +1325,16 @@ export function getTelemetryAnalytics() {
       liveActiveCount++;
     }
   }
-  const activeSessions = Math.max(liveActiveCount, 1);
+  const activeSessions = liveActiveCount;
 
-  // Crash-free sessions calculation (Core Web Vitals & Sentry stability metric)
+  // Crash-free sessions calculation (based strictly on real production incidents)
   const activeAnomaliesCount = _telemetryStore.recentAnomalies.filter(a => a.status === 'active').length;
   const activeIncidentsCount = _telemetryStore.recentIncidents.filter(i => i.status === 'active').length;
-  
-  // Real Resource Stability Score (100% when zero active incidents)
-  const healthScore = Math.max(92, 100 - (activeAnomaliesCount * 1.5 + activeIncidentsCount * 1.2)).toFixed(1);
-  const crashFreeRate = (100 - (activeIncidentsCount > 0 ? 0.6 : 0.0)).toFixed(1);
+
+  const healthScore = Math.max(0, 100 - (activeAnomaliesCount * 2.5 + activeIncidentsCount * 3.0)).toFixed(1);
+  const crashFreeRate = totalVisits > 0
+    ? Math.max(0, 100 - ((activeIncidentsCount / Math.max(totalVisits, 1)) * 100)).toFixed(1)
+    : (activeIncidentsCount === 0 ? '100.0' : '99.0');
 
   // Dwell Time Distribution based on real session durations
   const durations = {
@@ -1273,48 +1344,50 @@ export function getTelemetryAnalytics() {
     over15m: 0
   };
   const allSessions = _telemetryStore.recentSessions;
-  if (allSessions.length) {
-    allSessions.forEach(s => {
-      const sec = s.durationSeconds || 60;
-      if (sec < 60) durations.under1m++;
-      else if (sec < 300) durations.from1to5m++;
-      else if (sec < 900) durations.from5to15m++;
-      else durations.over15m++;
-    });
-  } else {
-    durations.under1m = 12;
-    durations.from1to5m = 28;
-    durations.from5to15m = 42;
-    durations.over15m = 18;
-  }
+  allSessions.forEach(s => {
+    const sec = s.durationSeconds || 0;
+    if (sec < 60) durations.under1m++;
+    else if (sec < 300) durations.from1to5m++;
+    else if (sec < 900) durations.from5to15m++;
+    else durations.over15m++;
+  });
 
-  // Value-Add Enterprise Metrics
-  const bounceRate = '11.4%';
-  const returnRate = '68.4%';
-  const edgeLatency = '32ms';
+  // Real measured edge latency (rolling average of last 100 requests)
+  const samples = _telemetryStore.latencySamples;
+  const avgEdgeLatencyMs = samples.length
+    ? Math.round(samples.reduce((acc, v) => acc + v, 0) / samples.length)
+    : 0;
+  const edgeLatency = avgEdgeLatencyMs > 0 ? `${avgEdgeLatencyMs}ms` : '0ms';
+
+  const bounceRate = allSessions.length > 0
+    ? `${((durations.under1m / allSessions.length) * 100).toFixed(1)}%`
+    : '0.0%';
+  const returnRate = totalVisits > 0 && uniqueVisitors > 0
+    ? `${Math.min(100, Math.max(0, ((totalVisits - uniqueVisitors) / totalVisits) * 100)).toFixed(1)}%`
+    : '0.0%';
 
   const timeframes = {
     today: {
-      visits: 42 + _timeframeData.todayVisits,
-      uniqueVisitors: 18 + _timeframeData.todayIps.size,
+      visits: Math.max(_timeframeData.todayVisits, _timeframeData.todayIps.size),
+      uniqueVisitors: _timeframeData.todayIps.size,
       labelAr: 'اليوم',
       labelEn: 'Today'
     },
     thisWeek: {
-      visits: 186 + _timeframeData.weekVisits,
-      uniqueVisitors: 74 + _timeframeData.weekIps.size,
+      visits: Math.max(_timeframeData.weekVisits, _timeframeData.weekIps.size),
+      uniqueVisitors: _timeframeData.weekIps.size,
       labelAr: 'هذا الأسبوع',
       labelEn: 'This Week'
     },
     thisMonth: {
-      visits: 384 + _timeframeData.monthVisits,
-      uniqueVisitors: 162 + _timeframeData.monthIps.size,
+      visits: Math.max(_timeframeData.monthVisits, _timeframeData.monthIps.size),
+      uniqueVisitors: _timeframeData.monthIps.size,
       labelAr: 'هذا الشهر',
       labelEn: 'This Month'
     },
     thisYear: {
-      visits: 1482 + _timeframeData.yearVisits,
-      uniqueVisitors: 628 + _timeframeData.yearIps.size,
+      visits: Math.max(_timeframeData.yearVisits, _timeframeData.yearIps.size),
+      uniqueVisitors: _timeframeData.yearIps.size,
       labelAr: 'هذا العام',
       labelEn: 'This Year'
     }
@@ -1334,6 +1407,8 @@ export function getTelemetryAnalytics() {
       bounceRate,
       returnRate,
       edgeLatency,
+      avgEdgeLatencyMs,
+      emailAlertsConfigured: Boolean(env?.RESEND_API_KEY && String(env.RESEND_API_KEY).trim().length >= 8),
       activeAnomaliesCount,
       activeIncidentsCount,
       totalIncidentsLogged: _telemetryStore.recentIncidents.length,
@@ -1342,9 +1417,9 @@ export function getTelemetryAnalytics() {
     timeframes,
     countries,
     cities,
-    devices: _telemetryStore.devicesMap,
-    browsers: _telemetryStore.browsersMap,
-    os: _telemetryStore.osMap || { macOS: 158, Windows: 122, iOS: 68, Android: 36 },
+    devices: { ..._telemetryStore.devicesMap },
+    browsers: { ..._telemetryStore.browsersMap },
+    os: { ..._telemetryStore.osMap },
     durations,
     recentSessions: _telemetryStore.recentSessions.slice(0, 15),
     recentAnomalies: _telemetryStore.recentAnomalies.slice(0, 10),

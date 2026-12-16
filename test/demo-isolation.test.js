@@ -46,12 +46,13 @@ async function runTests() {
   assert.ok(demoUserIds.every(id => id.startsWith('usr_demo')), 'Demo users list must only contain demo identities');
   console.log('✓ Test 2: Demo diagnostics view strictly conceals real company accounts and real incidents');
 
-  // Test 3: Admin monitoring capability (real admin CAN monitor demo activity - "ما عدا مراقبتهم")
+  // Test 3: Real production admin strictly sees ONLY real company accounts and real production incidents (zero demo fixtures)
   const adminView = await getIncidentsPerUser(mockRealDB, null, false);
   const adminUserIds = adminView.users.map(u => u.userId);
   assert.ok(adminUserIds.includes('usr_ahmad_real'), 'Real admin must see real company accounts');
-  assert.ok(adminUserIds.some(id => id.startsWith('usr_demo')), 'Real admin MUST be able to monitor demo account activity ("ما عدا مراقبتهم")');
-  console.log('✓ Test 3: Real admin monitoring ("ما عدا مراقبتهم") operates seamlessly with visibility over demo activity');
+  assert.ok(!adminUserIds.some(id => id.startsWith('usr_demo')), 'Real admin MUST NOT see demo fixture accounts in production diagnostics');
+  assert.ok(!adminView.incidents.some(i => i.id === 'inc_darc_01' || String(i.userEmail || '').endsWith('.demo')), 'Real admin MUST NOT see demo seed incidents in production diagnostics');
+  console.log('✓ Test 3: Real production admin diagnostics strictly excludes demo fixtures and demo accounts');
 
   // Test 4: WhatsApp alerts are completely suppressed for demo sessions / demo tasks
   const demoWaRes1 = await sendWhatsAppAlert({ enabled: true, serverUrl: 'https://wa.api', recipient: '971501112233' }, 'direct_notification', { isDemo: true });

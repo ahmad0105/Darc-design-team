@@ -106,7 +106,7 @@ export async function sendIncidentAlertEmail(env, incident) {
       `).join('')
     : '<li style="color:#94a3b8;font-size:12px;">لا توجد خطوات سابقة مسجلة</li>';
 
-  const subject = `🚨 [تنبيه أمان ونظام] ${incident.titleAr || incident.title || 'رصد خطأ غير معتاد'} | ${incident.userName || incident.userEmail || 'مستخدم'}`;
+  const subject = `[تنبيه أمان ونظام] ${incident.titleAr || incident.title || 'رصد خطأ غير معتاد'} | ${incident.userName || incident.userEmail || 'مستخدم'}`;
 
   const html = `
 <!DOCTYPE html>
@@ -122,7 +122,7 @@ export async function sendIncidentAlertEmail(env, incident) {
     <div style="background:#0f172a;padding:24px 28px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;">
       <div>
         <div style="font-size:11px;font-weight:700;color:#38bdf8;letter-spacing:1px;text-transform:uppercase;">DARC DESIGN TEAM · OBSERVABILITY SYSTEM</div>
-        <h1 style="margin:6px 0 0;font-size:18px;color:#ffffff;font-weight:700;">🚨 إشعار بحدوث مشكلة تشغيلية / خطأ برمجي</h1>
+        <h1 style="margin:6px 0 0;font-size:18px;color:#ffffff;font-weight:700;">إشعار بحدوث مشكلة تشغيلية / خطأ برمجي</h1>
       </div>
       <div style="background:${severityBadgeColor};color:#ffffff;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:700;display:inline-block;">
         ${esc(severityLabel)}
@@ -139,7 +139,7 @@ export async function sendIncidentAlertEmail(env, incident) {
       </div>
 
       <!-- User Information Box -->
-      <h3 style="margin:0 0 10px;font-size:14px;color:#cbd5e1;font-weight:600;">👤 بيانات المستخدم المتأثر:</h3>
+      <h3 style="margin:0 0 10px;font-size:14px;color:#cbd5e1;font-weight:600;">بيانات المستخدم المتأثر:</h3>
       <table style="width:100%;border-collapse:collapse;margin-bottom:20px;background:#0f172a;border-radius:8px;overflow:hidden;">
         <tr>
           <td style="padding:10px 14px;border-bottom:1px solid #1e293b;color:#94a3b8;font-size:12px;width:30%;">الاسم:</td>
@@ -160,7 +160,7 @@ export async function sendIncidentAlertEmail(env, incident) {
       </table>
 
       <!-- Client Technical Environment -->
-      <h3 style="margin:0 0 10px;font-size:14px;color:#cbd5e1;font-weight:600;">💻 بيئة الجهاز والمواصفات الفنية:</h3>
+      <h3 style="margin:0 0 10px;font-size:14px;color:#cbd5e1;font-weight:600;">بيئة الجهاز والمواصفات الفنية:</h3>
       <div style="background:#0f172a;border-radius:8px;padding:14px 18px;margin-bottom:20px;display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
         <div><strong style="color:#94a3b8;">نوع الجهاز:</strong> <span style="color:#f8fafc;">${esc(incident.deviceType || 'Desktop')}</span></div>
         <div><strong style="color:#94a3b8;">المتصفح:</strong> <span style="color:#f8fafc;">${esc(incident.browser || 'Chrome')}</span></div>
@@ -171,14 +171,14 @@ export async function sendIncidentAlertEmail(env, incident) {
       </div>
 
       <!-- Technical Stack Trace / Error Details -->
-      <h3 style="margin:0 0 10px;font-size:14px;color:#cbd5e1;font-weight:600;">🔍 التفاصيل البرمجية وموقع الخطأ (Stack Trace):</h3>
+      <h3 style="margin:0 0 10px;font-size:14px;color:#cbd5e1;font-weight:600;">التفاصيل البرمجية وموقع الخطأ (Stack Trace):</h3>
       <div style="background:#020617;border:1px solid #1e293b;border-radius:8px;padding:14px 16px;margin-bottom:20px;overflow-x:auto;">
         <div style="color:#ef4444;font-family:monospace;font-size:13px;font-weight:600;margin-bottom:8px;">${esc(incident.errorMessage || incident.message || 'Unknown Exception')}</div>
         <pre style="margin:0;color:#94a3b8;font-family:Consolas,Monaco,'Courier New',monospace;font-size:11px;line-height:1.5;white-space:pre-wrap;word-break:break-all;">${esc(incident.stackTrace || 'No stack trace provided.')}</pre>
       </div>
 
       <!-- User Breadcrumbs -->
-      <h3 style="margin:0 0 10px;font-size:14px;color:#cbd5e1;font-weight:600;">👣 الخطوات التي قام بها المستخدم قبل حدوث المشكلة:</h3>
+      <h3 style="margin:0 0 10px;font-size:14px;color:#cbd5e1;font-weight:600;">الخطوات التي قام بها المستخدم قبل حدوث المشكلة:</h3>
       <div style="background:#0f172a;border-radius:8px;padding:14px 18px;margin-bottom:20px;">
         <ul style="margin:0;padding-right:20px;">
           ${breadcrumbsHtml}
@@ -187,7 +187,7 @@ export async function sendIncidentAlertEmail(env, incident) {
 
       <!-- Automated Diagnosis and Fix Guidance -->
       <div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.3);border-radius:8px;padding:16px 20px;margin-bottom:24px;">
-        <h4 style="margin:0 0 6px;color:#10b981;font-size:14px;">💡 التشخيص التلقائي والحل المقترح:</h4>
+        <h4 style="margin:0 0 6px;color:#10b981;font-size:14px;">التشخيص التلقائي والحل المقترح:</h4>
         <p style="margin:0;font-size:12px;color:#d1fae5;line-height:1.6;">${esc(incident.suggestedSolution || 'تحقق من صحة المدخلات واستجابة السيرفر وتفريغ التخزين المؤقت.')}</p>
       </div>
 

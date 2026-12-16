@@ -81,7 +81,7 @@ app.get('/analytics', async (c) => {
     const demoAnalytics = getDemoTelemetryAnalytics();
     return c.json({ ok: true, isDemo: true, data: demoAnalytics });
   }
-  const analytics = getTelemetryAnalytics();
+  const analytics = getTelemetryAnalytics(c.env);
   return c.json({ ok: true, data: analytics });
 });
 
@@ -223,9 +223,11 @@ app.post('/report-error', async (c) => {
       return c.json({ ok: true, deduplicated: true, skipped: true, message: 'تم تسجيل هذا البلاغ مسبقاً خلال الدقائق الماضية.' });
     }
 
-    // Cloudflare Edge Geolocation detection
-    const country = sanitizeString(String(c.req.header('cf-ipcountry') || c.req.raw?.cf?.country || body.country || 'AE')).slice(0, 10).toUpperCase() || 'AE';
-    const city = sanitizeString(String(c.req.header('cf-ipcity') || c.req.raw?.cf?.city || body.city || (country === 'AE' ? 'Dubai' : 'Riyadh'))).slice(0, 80);
+    // Cloudflare Edge Geolocation detection (never fabricate default city/country when absent)
+    const rawCountry = c.req.header('cf-ipcountry') || c.req.raw?.cf?.country || body.country || '';
+    const country = sanitizeString(String(rawCountry)).slice(0, 10).toUpperCase() || null;
+    const rawCity = c.req.header('cf-ipcity') || c.req.raw?.cf?.city || body.city || '';
+    const city = sanitizeString(String(rawCity)).slice(0, 80) || null;
     const userAgent = c.req.header('user-agent') || '';
     const { deviceType, browser, os } = parseClientInfo(userAgent);
 
@@ -233,6 +235,12 @@ app.post('/report-error', async (c) => {
       ...body,
       userId,
       isDemo: isDemoReport,
+      service: typeof body.service === 'string' ? sanitizeString(body.service).slice(0, 40) : 'frontend',
+      route: typeof body.route === 'string' ? sanitizeString(body.route).slice(0, 160) : (typeof body.currentView === 'string' ? sanitizeString(body.currentView).slice(0, 80) : null),
+      method: typeof body.method === 'string' ? sanitizeString(body.method).slice(0, 12).toUpperCase() : null,
+      httpStatus: Number.isFinite(Number(body.httpStatus)) ? Number(body.httpStatus) : null,
+      endpoint: typeof body.endpoint === 'string' ? sanitizeString(body.endpoint).slice(0, 180) : null,
+      requestId: typeof body.requestId === 'string' ? sanitizeString(body.requestId).slice(0, 80) : (c.get('requestId') || null),
       country,
       city,
       ip,
@@ -255,7 +263,7 @@ app.get('/incidents', async (c) => {
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
   const userIdFilter = c.req.query('userId') || null;
   const supabase = isDemo ? null : c.get('supabase');
-  const result = await getIncidentsPerUser(supabase, userIdFilter, isDemo);
+  const result = await getIncidentsPerUser(supabase, userIdFilter, isDemo, c.env);
   return c.json(result);
 });
 

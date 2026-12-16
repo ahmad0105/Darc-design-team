@@ -6,6 +6,106 @@
  * @darc-consumer feature-documents.js
  */
 
+/* Documents Header & Actions Bar */
+.documents-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+}
+.documents-page-copy {
+  flex: 1 1 320px;
+  min-width: 0;
+  max-width: 620px;
+}
+.documents-page-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.doc-header-btn {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.doc-header-primary {
+  padding: 0 15px;
+  gap: 7px;
+}
+.documents-count-pill {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 12px;
+  font-weight: 700;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-radius: 10px;
+}
+.documents-count-sep {
+  opacity: 0.55;
+}
+
+@media (max-width: 1180px) {
+  .documents-page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+  .documents-page-copy {
+    max-width: none;
+  }
+  .documents-page-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 640px) {
+  .documents-page-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+  .documents-page-actions .doc-header-primary {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: 42px;
+    min-height: 42px;
+  }
+  .documents-page-actions .doc-header-btn:not(.doc-header-primary) {
+    width: 100%;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 10px;
+  }
+  .documents-page-actions .documents-count-pill {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: 36px;
+    min-height: 36px;
+  }
+}
+
 /* Documents Fluid 2-Tier Toolbar Engine */
 .documents-stats-strip {
   display: flex;
