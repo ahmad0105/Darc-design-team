@@ -128,10 +128,15 @@ const _noisePatterns = [
   'Blocked a frame with origin', 'No available adapters', 'ResizeObserver loop',
 ];
 const _isNoise = (msg) => _noisePatterns.some((p) => String(msg).includes(p));
+const _extPattern = /(?:chrome|moz|safari|safari-web)-extension:\/\//i;
+const _isExtensionError = (filename, stack, msg) =>
+  _extPattern.test(String(filename || '')) ||
+  _extPattern.test(String(stack || '')) ||
+  _extPattern.test(String(msg || ''));
 
 window.addEventListener('error', (event) => {
   const msg = event?.message || event?.error?.message || '';
-  if (_isNoise(msg)) return;
+  if (_isNoise(msg) || _isExtensionError(event?.filename, event?.error?.stack, msg)) return;
   console.error('Runtime Error:', event.error);
   reportClientError(event.error || { message: msg }, { source: 'window.onerror' });
   if (typeof showToast === 'function') showToast(`خطأ برمجي: ${event.message}`, true);
@@ -139,7 +144,7 @@ window.addEventListener('error', (event) => {
 
 window.addEventListener('unhandledrejection', (event) => {
   const msg = event?.reason?.message || event?.reason || '';
-  if (_isNoise(msg)) return;
+  if (_isNoise(msg) || _isExtensionError('', event?.reason?.stack, msg)) return;
   console.error('Unhandled Rejection:', event.reason);
   reportClientError(event.reason || { message: msg }, { source: 'unhandledrejection', errorType: 'UnhandledRejection' });
 });

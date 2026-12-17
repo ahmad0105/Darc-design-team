@@ -316,10 +316,9 @@ app.post('/test-error', async (c) => {
       }
     });
   }
-  const body = await c.req.json().catch(() => ({}));
-  const userId = body.userId || c.get('userId') || 'usr_demo_arch';
-  const result = await triggerManualIncidentTest(c.env, userId);
-  return c.json({ ok: true, message: 'تم إطلاق فحص تجريبي للأخطاء وإرسال تنبيه بالبريد الإلكتروني للإدارة.', ...result });
+  const adminUserId = c.get('userId') || 'usr_admin';
+  const result = await triggerManualIncidentTest(c.env, adminUserId);
+  return c.json({ ok: true, message: 'تم إطلاق فحص تجريبي للأخطاء وتسجيله في سجل التشخيص.', ...result });
 });
 
 // 7. Test Alert Email Dispatch directly
@@ -343,11 +342,11 @@ app.post('/test-email', async (c) => {
       }
       recipient = cleanEmail;
     }
-    const subject = '🔔 [تجربة البريد] اختبار نظام تنبيهات الأخطاء والحماية لمنصة DARC';
+    const subject = '[تجربة البريد] اختبار نظام تنبيهات الأخطاء والحماية لمنصة DARC';
     const safeRecipient = recipient.replace(/[&<>'"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch]));
     const html = `
       <div style="font-family:sans-serif;direction:rtl;text-align:right;padding:20px;background:#0f172a;color:#f8fafc;border-radius:10px;">
-        <h2 style="color:#38bdf8;margin:0 0 10px;">✅ اختبار وصول التنبيهات البريدية بنجاح</h2>
+        <h2 style="color:#38bdf8;margin:0 0 10px;">اختبار وصول التنبيهات البريدية بنجاح</h2>
         <p style="color:#94a3b8;font-size:14px;line-height:1.6;">تم التحقق من جاهزية خادم التنبيهات لإرسال تفاصيل أي أخطاء أو أعطال تواجه المهندسين والمستخدمين في منصة DARC Design Team.</p>
         <div style="background:#1e293b;padding:12px 16px;border-radius:6px;font-size:12px;margin:15px 0;">
           <strong>تاريخ الفحص:</strong> ${new Date().toLocaleString('ar-AE')}<br>

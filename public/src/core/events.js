@@ -1666,6 +1666,18 @@ export async function handleClick(event) {
     const projectId = target.dataset.projectId || notif?.projectId;
     const notifType = target.dataset.type || notif?.type;
 
+    // 0. تنبيه تقني خاص بالمبرمج -> التوجه مباشرة لمركز تشخيص الأعطال
+    if (notifType === 'developer_tech_alert') {
+      closeModal(true);
+      state.view = 'settings';
+      state.settingsSection = 'diagnostics';
+      if (window.location.hash !== '#settings?section=diagnostics') {
+        window.location.hash = '#settings?section=diagnostics';
+      }
+      renderView();
+      return;
+    }
+
     // إذا كان الإشعار عاماً لا يرتبط بعنصر محدد، يتم تحديث واجهة الإشعارات للبقاء فيها دون إغلاق المودال
     if (!taskId && !docId && !projectId) {
       showNotifications();
@@ -2583,7 +2595,17 @@ export async function handleClick(event) {
     }
     try {
       const res = await api('/api/telemetry/test-email', { method: 'POST' });
-      showToast(choose('تم إرسال رسالة اختبار التنبيهات البريدية للإدارة بنجاح!', 'Test alert email dispatched to admin successfully!'));
+      if (res?.simulated === true) {
+        showToast(
+          choose(
+            'تمت محاكاة بريد التنبيه في وضع الساندبوكس فقط لأن مفتاح RESEND_API_KEY غير مهيّأ على الخادم.',
+            'Test email was simulated in sandbox mode because RESEND_API_KEY is not configured on the server.'
+          ),
+          false
+        );
+      } else {
+        showToast(choose('تم إرسال رسالة اختبار التنبيهات البريدية للإدارة بنجاح!', 'Test alert email dispatched to admin inbox successfully!'));
+      }
     } catch (e) {
       showToast(e.message, true);
     }

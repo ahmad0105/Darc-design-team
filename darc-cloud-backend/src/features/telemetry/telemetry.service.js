@@ -1,8 +1,60 @@
 // Telemetry, Visitor Geolocation, Error Diagnostics & Automated Incident Alerting Service
 import crypto from 'node:crypto';
-import { createNotification } from '../notifications/notifications.service.js';
+import { createNotification, resolveDeveloperAccountId } from '../notifications/notifications.service.js';
 import { sendIncidentAlertEmail, sendEmail } from '../email/email.service.js';
 import { getDB } from '../../core/db.js';
+import { invalidateBootstrapCache } from '../../core/cache.js';
+
+const DEV_TECH_NOTIF_COOLDOWN_MS = 10 * 60 * 1000;
+const _devTechNotifCooldown = new Map();
+
+export async function notifyDeveloperOfTechnicalError(env, incident) {
+  if (!env || !incident || incident.isDemo) return { sent: false, reason: 'demo_or_no_env' };
+  const developerUserId = resolveDeveloperAccountId(env);
+  if (!developerUserId) return { sent: false, reason: 'no_developer_id' };
+
+  const fpKey = String(incident.fingerprint || incident.id || 'unknown');
+  const now = Date.now();
+  const lastSent = _devTechNotifCooldown.get(fpKey) || 0;
+  if (now - lastSent < DEV_TECH_NOTIF_COOLDOWN_MS) {
+    return { sent: false, reason: 'cooldown', developerUserId };
+  }
+  _devTechNotifCooldown.set(fpKey, now);
+  if (_devTechNotifCooldown.size > 150) {
+    const oldestKey = _devTechNotifCooldown.keys().next().value;
+    if (oldestKey) _devTechNotifCooldown.delete(oldestKey);
+  }
+
+  try {
+    const supabase = getDB(env);
+    if (!supabase) return { sent: false, reason: 'no_db' };
+
+    const sevLabelAr = incident.severity === 'critical' ? 'حرج' : (incident.severity === 'high' ? 'مرتفع' : 'متوسط');
+    const sevLabelEn = String(incident.severity || 'high').toUpperCase();
+    const serviceLabel = incident.service || 'system';
+    const endpointSnippet = incident.endpoint || incident.route || incident.currentView || '';
+
+    const titleAr = `تنبيه تقني (${sevLabelAr}): ${String(incident.titleAr || incident.errorType || 'خطأ برمجي').slice(0, 120)}`;
+    const titleEn = `Tech Alert (${sevLabelEn}): ${String(incident.titleEn || incident.errorType || 'Technical Error').slice(0, 120)}`;
+    const messageAr = `[${serviceLabel}]${endpointSnippet ? ` (${endpointSnippet})` : ''} — ${String(incident.errorMessage || '').slice(0, 220)} | المعرف: ${incident.id}`;
+    const messageEn = `[${serviceLabel}]${endpointSnippet ? ` (${endpointSnippet})` : ''} — ${String(incident.errorMessageEn || incident.errorMessage || '').slice(0, 220)} | ID: ${incident.id}`;
+
+    await createNotification(supabase, {
+      userId: developerUserId,
+      env,
+      type: 'developer_tech_alert',
+      titleAr,
+      titleEn,
+      messageAr,
+      messageEn
+    });
+    invalidateBootstrapCache();
+    return { sent: true, developerUserId };
+  } catch (err) {
+    console.warn('[Telemetry] Developer technical notification failed:', err?.message || err);
+    return { sent: false, reason: 'error' };
+  }
+}
 
 const COUNTRY_NAMES = {
   AE: { nameAr: 'الإمارات العربية المتحدة', nameEn: 'United Arab Emirates', flag: '🇦🇪' },
@@ -355,6 +407,58 @@ export function diagnoseAutomatedSolution(report = {}) {
   return 'خطأ برمجي غير متوقع. يرجى استخدام تقرير التتبع المرفق ونسخ حزمة الخطأ الفنية لفحص الكود ومسارات المعالجة وتصحيحه فوراً.';
 }
 
+export function diagnoseAutomatedSolutionEn(report = {}) {
+  const text = `${report.errorType || ''} ${report.errorName || ''} ${report.errorMessage || ''} ${report.message || ''} ${report.stackTrace || ''}`.toLowerCase();
+
+  if (text.includes('webgl') || text.includes('context lost') || text.includes('three.') || text.includes('canvas')) {
+    return 'WebGL graphics context lost due to high 3D mesh memory pressure. Fix: apply mesh LOD decimation, release offscreen GPU buffers, and enable automatic WebGL context restoration.';
+  }
+  if (text.includes('occ') || text.includes('optimistic') || text.includes('conflict') || text.includes('409') || text.includes('version mismatch')) {
+    return 'Optimistic Concurrency Control conflict (HTTP 409). Fix: refetch the latest entity version and merge changes safely without overwriting concurrent edits.';
+  }
+  if (text.includes('413') || text.includes('payload too large') || text.includes('entity too large') || text.includes('oversized')) {
+    return 'Direct upload payload limit exceeded (HTTP 413). Fix: use chunked resumable upload for large engineering drawings and models.';
+  }
+  if (text.includes('quota') || text.includes('localstorage') || text.includes('indexeddb') || text.includes('storage full')) {
+    return 'Browser local storage quota exceeded. Fix: prune stale cache entries automatically and route heavy document previews to LRU disk cache.';
+  }
+  if (text.includes('cors') || text.includes('failed to fetch') || text.includes('networkerror') || text.includes('err_connection')) {
+    return 'Network or CORS request failure. Fix: verify connectivity, queue mutations in the Offline Outbox, and confirm allowed origin headers.';
+  }
+  if (text.includes('token expired') || text.includes('jwt') || text.includes('401') || text.includes('unauthorized')) {
+    return 'Authentication session expired (HTTP 401). Fix: re-authenticate via HttpOnly session cookie or redirect cleanly to the login screen.';
+  }
+  if (text.includes('429') || text.includes('rate limit') || text.includes('too many requests')) {
+    return 'Rate limit exceeded (HTTP 429). Fix: apply exponential backoff and batch rapid state updates.';
+  }
+  if (text.includes('chunkloaderror') || text.includes('loading chunk failed') || text.includes('failed to fetch dynamically imported module')) {
+    return 'Stale PWA bundle mismatch after a new deployment. Fix: refresh the Service Worker and reload the latest assets.';
+  }
+  if (text.includes('postgres') || text.includes('supabase') || text.includes('503') || text.includes('service unavailable')) {
+    return 'Transient Supabase database connectivity issue. Fix: retry with circuit-breaker backoff and serve read-only cached workspace state.';
+  }
+  if (text.includes('null') || text.includes('undefined') || text.includes("reading '") || text.includes('typeerror')) {
+    return 'Null/undefined property access (TypeError). Fix: validate state shape before dereferencing and guard with optional chaining (?.).';
+  }
+  if (text.includes('syntaxerror') || text.includes('invalid json') || text.includes('unexpected token')) {
+    return 'Invalid JSON payload (SyntaxError). Fix: validate request/response content-type and guard JSON parsing.';
+  }
+  if (text.includes('memory') || text.includes('heap') || text.includes('out of memory') || text.includes('resourceanomaly')) {
+    return 'Elevated browser memory usage detected. Fix: release closed preview blobs/canvases, prune LRU caches, and close inactive heavy viewers.';
+  }
+  if (text.includes('403') || text.includes('forbidden') || text.includes('permission denied')) {
+    return 'RBAC authorization denied (HTTP 403). Fix: verify role permissions in the roles table and ensure the action matches the user scope.';
+  }
+  if (text.includes('websocket') || text.includes('realtime') || text.includes('socket hung up')) {
+    return 'Realtime WebSocket channel disconnected. Fix: allow the automatic reconnect watchdog to re-subscribe once online.';
+  }
+  if (text.includes('whatsapp') || text.includes('push') || text.includes('notification')) {
+    return 'Notification or WhatsApp delivery failed. Fix: verify gateway credentials/status in Settings > Notifications and retry.';
+  }
+
+  return 'Unexpected runtime exception. Inspect the attached stack trace, endpoint metadata, and breadcrumbs to reproduce and patch the root cause.';
+}
+
 /**
  * Records an error incident with deep debugging details, stores it with
  * cryptographic normalized fingerprint grouping, persists to Supabase audit_logs
@@ -370,10 +474,11 @@ export async function recordErrorIncident(env, report = {}) {
   );
 
   let profile = (isDemoUser && USER_PROFILES[userId]) ? USER_PROFILES[userId] : {
-    name: report.userName || (userId === 'system_backend' ? 'النظام الخلفي (Backend)' : 'مستخدم مسجل'),
-    nameEn: report.userNameEn || (userId === 'system_backend' ? 'Backend Worker' : 'Registered User'),
+    name: report.userName || (userId === 'system_backend' ? 'النظام الخلفي (Backend)' : (userId === 'anonymous' ? 'زائر غير مسجل' : 'مستخدم مسجل')),
+    nameEn: report.userNameEn || (userId === 'system_backend' ? 'Backend Worker' : (userId === 'anonymous' ? 'Guest Visitor' : 'Registered User')),
     email: report.userEmail || (userId === 'system_backend' ? 'system@darc-design.bond' : ''),
-    role: report.userRole || (userId === 'system_backend' ? 'Edge Worker' : 'مهندس مساحة العمل'),
+    role: report.userRole || (userId === 'system_backend' ? 'Edge Worker' : (userId === 'anonymous' ? 'زائر (صفحة الدخول)' : 'مهندس مساحة العمل')),
+    roleEn: report.userRoleEn || (userId === 'system_backend' ? 'Edge Worker' : (userId === 'anonymous' ? 'Visitor (Login)' : 'Workspace Member')),
     avatarColor: report.avatarColor || '#0d6269'
   };
 
@@ -421,6 +526,12 @@ export async function recordErrorIncident(env, report = {}) {
     errorMessage: cleanErrorMessage,
     stackTrace: cleanStackTrace
   });
+  const suggestedSolutionEn = report.suggestedSolutionEn || diagnoseAutomatedSolutionEn({
+    errorType: cleanErrorType,
+    errorMessage: report.errorMessageEn || cleanErrorMessage,
+    stackTrace: cleanStackTrace
+  });
+  const cleanErrorMessageEn = String(report.errorMessageEn || cleanErrorMessage).slice(0, 1000);
 
   const cleanTitleAr = String(report.titleAr || `خطأ تشغيلي لدى المستخدم: ${profile.name}`).slice(0, 200);
   const cleanTitleEn = String(report.titleEn || `Runtime Incident for: ${profile.nameEn || profile.name}`).slice(0, 200);
@@ -496,8 +607,10 @@ export async function recordErrorIncident(env, report = {}) {
     timestamp: nowIso,
     userId,
     userName: profile.name,
+    userNameEn: profile.nameEn || profile.name,
     userEmail: profile.email,
     userRole: profile.role,
+    userRoleEn: profile.roleEn || profile.role,
     avatarColor: profile.avatarColor,
     service: cleanService,
     route: cleanRoute,
@@ -511,6 +624,7 @@ export async function recordErrorIncident(env, report = {}) {
     status: 'active',
     errorType: cleanErrorType,
     errorMessage: cleanErrorMessage,
+    errorMessageEn: cleanErrorMessageEn,
     stackTrace: cleanStackTrace,
     deviceType: cleanDeviceType,
     browser: cleanBrowser,
@@ -523,6 +637,7 @@ export async function recordErrorIncident(env, report = {}) {
     currentView: cleanCurrentView,
     breadcrumbs: cleanBreadcrumbs,
     suggestedSolution: String(suggestedSolution).slice(0, 1000),
+    suggestedSolutionEn: String(suggestedSolutionEn).slice(0, 1000),
     origin: report.origin || 'frontend_client',
     emailAlert: {
       sent: false,
@@ -559,6 +674,9 @@ export async function recordErrorIncident(env, report = {}) {
         error: err.message
       };
     }
+
+    // Dispatch Developer-ONLY in-app technical alert (strictly restricted to usr_ahmad)
+    await notifyDeveloperOfTechnicalError(env, incident).catch(() => {});
   }
 
   // Add to rolling incidents memory (capped at 50)
@@ -582,18 +700,7 @@ export async function recordErrorIncident(env, report = {}) {
           details: incident
         }]);
         if (audErr) console.warn('[Telemetry] Supabase audit log insert error:', audErr.message);
-
-        if (isValidRealUserId) {
-          await createNotification(supabase, {
-            userId,
-            type: 'escalation',
-            titleAr: incident.titleAr,
-            titleEn: incident.titleEn,
-            messageAr: `المستخدم: ${profile.name} (${profile.email})\n${incident.errorMessage}`,
-            messageEn: `User: ${profile.name} (${profile.email})\n${incident.errorMessage}`,
-            content: incident.errorMessage
-          }).catch(() => {});
-        }
+        // Technical error notifications are strictly dispatched via notifyDeveloperOfTechnicalError() to the Developer account ONLY.
       }
     } catch (err) {
       console.warn('[Telemetry] Error persisting incident to Supabase:', err);
@@ -725,12 +832,9 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
     incidents = Array.from(incidentMap.values());
   }
 
-  if (filterUserId && filterUserId !== 'all') {
-    incidents = incidents.filter(inc => inc.userId === filterUserId || inc.affectedUsers?.includes(filterUserId));
-  }
-
-  // 1. Group by user
+  // 1. Build user directory first so incidents can be attributed accurately by email
   const userMap = new Map();
+  const emailToUserId = new Map();
 
   if (isDemo) {
     // Demo mode: ONLY demo profiles
@@ -742,6 +846,7 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
         nameEn: profile.nameEn,
         email: profile.email,
         role: profile.role,
+        roleEn: profile.role,
         avatarColor: profile.avatarColor,
         isRealAccount: false,
         status: 'active',
@@ -757,20 +862,23 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
     try {
       const { data: dbUsers, error } = await supabase
         .from('users')
-        .select('id, name, name_en, email, role_id, status, avatar_color, job_title_ar, job_title_en, custom_fields')
+        .select('id, name, name_en, email, role_id, status, avatar_color, avatar_url, job_title_ar, job_title_en, custom_fields')
         .eq('status', 'active');
 
       if (!error && dbUsers && dbUsers.length > 0) {
         for (const u of dbUsers) {
           if (!u?.id || String(u.id).startsWith('usr_demo')) continue;
           const roleLabel = u.job_title_ar || (u.role_id === 'admin' ? 'مدير النظام (كامل الصلاحيات)' : (u.role_id || 'عضو فريق'));
+          const roleLabelEn = u.job_title_en || (u.role_id === 'admin' ? 'System Administrator' : (u.role_id || 'Team Member'));
           userMap.set(u.id, {
             userId: u.id,
             name: u.name,
             nameEn: u.name_en || u.name,
             email: u.email,
             role: roleLabel,
+            roleEn: roleLabelEn,
             avatarColor: u.avatar_color || '#0d6269',
+            avatarUrl: u.avatar_url || u.custom_fields?.avatarUrl || null,
             isRealAccount: true,
             status: u.status,
             totalIncidents: 0,
@@ -779,6 +887,9 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
             lastIncidentAt: null,
             incidents: []
           });
+          if (u.email) {
+            emailToUserId.set(String(u.email).trim().toLowerCase(), u.id);
+          }
         }
       }
     } catch (err) {
@@ -786,21 +897,121 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
     }
   }
 
-  // 3. Attach all recorded incidents to their matching user entry
+  // 2. Attribute anonymous incidents whose email matches a real user, enrich bilingual fields,
+  //    and collapse repeated incidents sharing (fingerprint + status) into grouped cards.
+  const groupedByFpStatus = new Map();
+  for (const rawInc of incidents) {
+    if (isDemo && (!rawInc.userId || !String(rawInc.userId).startsWith('usr_demo'))) continue;
+    if (!isDemo && rawInc.userId && String(rawInc.userId).startsWith('usr_demo')) continue;
+
+    const inc = { ...rawInc };
+    if (!isDemo && inc.userId === 'anonymous' && inc.userEmail) {
+      const matchedId = emailToUserId.get(String(inc.userEmail).trim().toLowerCase());
+      if (matchedId && userMap.has(matchedId)) {
+        const realUser = userMap.get(matchedId);
+        inc.userId = matchedId;
+        inc.userName = realUser.name;
+        inc.userNameEn = realUser.nameEn;
+        inc.userRole = realUser.role;
+        inc.userRoleEn = realUser.roleEn;
+        inc.avatarColor = realUser.avatarColor;
+      }
+    }
+    if (!isDemo && inc.userId && userMap.has(inc.userId)) {
+      const realUser = userMap.get(inc.userId);
+      if (!inc.userNameEn) inc.userNameEn = realUser.nameEn;
+      if (!inc.userRoleEn) inc.userRoleEn = realUser.roleEn;
+    } else if (inc.userId === 'anonymous') {
+      inc.userName = 'زائر غير مسجل';
+      inc.userNameEn = 'Guest Visitor';
+      inc.userRole = 'زائر (صفحة الدخول)';
+      inc.userRoleEn = 'Visitor (Login)';
+    }
+
+    if (!inc.suggestedSolutionEn) {
+      inc.suggestedSolutionEn = diagnoseAutomatedSolutionEn(inc);
+    }
+    if (!inc.errorMessageEn) {
+      if (inc.errorType === 'ResourceAnomaly') {
+        const mb = Math.round(Number(inc.memoryMb || 0));
+        inc.errorMessageEn = mb > 0
+          ? `Abnormal resource usage (${mb}MB) detected from (${inc.deviceType || 'desktop'}/${inc.browser || 'Browser'}). Auto-mitigation enforced.`
+          : 'Abnormal client resource usage detected. Auto-mitigation enforced.';
+      } else {
+        inc.errorMessageEn = inc.errorMessage || '';
+      }
+    }
+
+    const fp = inc.fingerprint || generateErrorFingerprint(inc.errorType, inc.errorMessage, inc.stackTrace);
+    inc.fingerprint = fp;
+    const statusKey = inc.status || 'active';
+    const groupKey = `${fp}::${statusKey}`;
+
+    const existing = groupedByFpStatus.get(groupKey);
+    if (!existing) {
+      groupedByFpStatus.set(groupKey, {
+        ...inc,
+        occurrences: Number(inc.occurrences || 1),
+        affectedUsers: Array.from(new Set(Array.isArray(inc.affectedUsers) && inc.affectedUsers.length ? inc.affectedUsers : (inc.userId ? [inc.userId] : []))),
+        firstSeenAt: inc.firstSeenAt || inc.timestamp,
+        lastSeenAt: inc.lastSeenAt || inc.timestamp
+      });
+    } else {
+      const incTs = Date.parse(inc.timestamp || 0) || 0;
+      const exTs = Date.parse(existing.timestamp || 0) || 0;
+      const mergedUsers = Array.from(new Set([
+        ...(existing.affectedUsers || []),
+        ...(Array.isArray(inc.affectedUsers) ? inc.affectedUsers : []),
+        ...(inc.userId ? [inc.userId] : [])
+      ]));
+      const summedOccurrences = (Number(existing.occurrences || 1) + Number(inc.occurrences || 1));
+      const earliestFirst = (Date.parse(inc.firstSeenAt || inc.timestamp || 0) || Infinity) < (Date.parse(existing.firstSeenAt || existing.timestamp || 0) || Infinity)
+        ? (inc.firstSeenAt || inc.timestamp)
+        : existing.firstSeenAt;
+
+      if (incTs >= exTs) {
+        groupedByFpStatus.set(groupKey, {
+          ...existing,
+          ...inc,
+          occurrences: summedOccurrences,
+          affectedUsers: mergedUsers,
+          firstSeenAt: earliestFirst,
+          lastSeenAt: inc.lastSeenAt || inc.timestamp,
+          stackTrace: inc.stackTrace || existing.stackTrace,
+          breadcrumbs: (Array.isArray(inc.breadcrumbs) && inc.breadcrumbs.length) ? inc.breadcrumbs : existing.breadcrumbs,
+          memoryMb: Number(inc.memoryMb || existing.memoryMb || 0)
+        });
+      } else {
+        existing.occurrences = summedOccurrences;
+        existing.affectedUsers = mergedUsers;
+        existing.firstSeenAt = earliestFirst;
+      }
+    }
+  }
+
+  incidents = Array.from(groupedByFpStatus.values())
+    .sort((a, b) => (Date.parse(b.timestamp || 0) || 0) - (Date.parse(a.timestamp || 0) || 0));
+
+  if (filterUserId && filterUserId !== 'all') {
+    incidents = incidents.filter(inc => inc.userId === filterUserId || inc.affectedUsers?.includes(filterUserId));
+  }
+
+  // 3. Attach grouped incidents to their matching user entry
   for (const inc of incidents) {
-    if (isDemo && (!inc.userId || !String(inc.userId).startsWith('usr_demo'))) continue;
-    if (!isDemo && inc.userId && String(inc.userId).startsWith('usr_demo')) continue;
     let entry = userMap.get(inc.userId);
     if (!entry) {
       if (isDemo) continue; // Shield: Never leak real accounts in demo view
+      const isAnon = inc.userId === 'anonymous';
+      const isSys = inc.userId === 'system_backend';
       entry = {
         userId: inc.userId,
-        name: inc.userName || (inc.userId === 'system_backend' ? 'النظام الخلفي (Backend)' : 'مستخدم مسجل'),
-        nameEn: inc.userName || (inc.userId === 'system_backend' ? 'Backend Worker' : 'Registered User'),
+        name: isAnon ? 'زائر غير مسجل' : (isSys ? 'النظام الخلفي (Backend)' : (inc.userName || 'مستخدم مسجل')),
+        nameEn: isAnon ? 'Guest Visitor' : (isSys ? 'Backend Worker' : (inc.userNameEn || inc.userName || 'Registered User')),
         email: inc.userEmail || '',
-        role: inc.userRole || 'مهندس مساحة العمل',
+        role: isAnon ? 'زائر (صفحة الدخول)' : (isSys ? 'Edge Worker' : (inc.userRole || 'عضو فريق')),
+        roleEn: isAnon ? 'Visitor (Login)' : (isSys ? 'Edge Worker' : (inc.userRoleEn || 'Team Member')),
         avatarColor: inc.avatarColor || '#0d6269',
-        isRealAccount: inc.userId !== 'system_backend' && inc.userId !== 'anonymous',
+        isRealAccount: !isSys && !isAnon,
         status: 'active',
         totalIncidents: 0,
         activeIncidents: 0,
@@ -822,7 +1033,6 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
   }
 
   const usersList = Array.from(userMap.values());
-  // Real accounts with active errors first, then real accounts without errors
   usersList.sort((a, b) => {
     if (b.activeIncidents !== a.activeIncidents) return b.activeIncidents - a.activeIncidents;
     if (a.isRealAccount && !b.isRealAccount) return -1;
@@ -833,6 +1043,7 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
   const activeTotal = incidents.filter(i => i.status === 'active').length;
   const resolvedTotal = incidents.filter(i => i.status === 'resolved').length;
   const totalCount = incidents.length;
+  const realUsersMonitored = isDemo ? 0 : usersList.filter(u => u.isRealAccount).length;
 
   return {
     ok: true,
@@ -841,8 +1052,8 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
       totalIncidents: totalCount,
       activeIncidents: activeTotal,
       resolvedIncidents: resolvedTotal,
-      totalUsersMonitored: usersList.length,
-      realUsersMonitored: isDemo ? 0 : usersList.filter(u => u.isRealAccount).length,
+      totalUsersMonitored: isDemo ? usersList.length : realUsersMonitored,
+      realUsersMonitored,
       emailAlertsConfigured: isDemo ? false : Boolean(env?.RESEND_API_KEY && String(env.RESEND_API_KEY).trim().length >= 8),
       alertEmailRecipient: isDemo ? 'demo-alerts@darc.demo (بيئة المحاكاة الآمنة)' : (env?.ALERT_EMAIL || env?.ADMIN_EMAIL || 'admin@darc-design.bond')
     },
@@ -895,41 +1106,82 @@ export async function resolveIncident(incidentId, resolvedBy = 'Admin', supabase
 
 /**
  * Simulates an error for testing the complete error-capture + email-alert workflow.
+ * In production, strictly attributes the simulated incident to the authenticated real admin
+ * (never to demo fixtures like fahad.q@darc.demo).
  */
-export async function triggerManualIncidentTest(env, userId = 'usr_demo_arch') {
-  const profile = USER_PROFILES[userId] || USER_PROFILES.usr_demo_arch;
+export async function triggerManualIncidentTest(env, userId = 'usr_admin') {
+  const isDemoId = !userId || String(userId).startsWith('usr_demo');
+  let profile = isDemoId
+    ? (USER_PROFILES[userId] || USER_PROFILES.usr_demo_arch)
+    : {
+        name: 'مدير النظام',
+        nameEn: 'System Admin',
+        email: env?.ALERT_EMAIL || env?.ADMIN_EMAIL || 'admin@darc-design.bond',
+        role: 'مدير النظام (كامل الصلاحيات)',
+        roleEn: 'System Administrator',
+        avatarColor: '#0d6269'
+      };
 
+  if (!isDemoId && env) {
+    try {
+      const supabase = getDB(env);
+      if (supabase) {
+        const { data: uRow } = await supabase
+          .from('users')
+          .select('id, name, name_en, email, role_id, job_title_ar, job_title_en, avatar_color')
+          .eq('id', userId)
+          .maybeSingle();
+        if (uRow) {
+          profile = {
+            name: uRow.name || profile.name,
+            nameEn: uRow.name_en || uRow.name || profile.nameEn,
+            email: uRow.email || profile.email,
+            role: uRow.job_title_ar || profile.role,
+            roleEn: uRow.job_title_en || profile.roleEn,
+            avatarColor: uRow.avatar_color || profile.avatarColor
+          };
+        }
+      }
+    } catch (_) {}
+  }
+
+  const nowTime = new Date().toTimeString().split(' ')[0];
   return recordErrorIncident(env, {
-    userId,
+    userId: isDemoId ? userId : (userId || 'usr_admin'),
+    isDemo: isDemoId,
     userName: profile.name,
+    userNameEn: profile.nameEn,
     userEmail: profile.email,
     userRole: profile.role,
+    userRoleEn: profile.roleEn,
     avatarColor: profile.avatarColor,
-    titleAr: `[فحص تجريبي] استثناء في تصيير مخططات برج الأفق (Simulation Test)`,
-    titleEn: `[Simulation Test] Rendering Exception in Skyline Tower Blueprint`,
-    severity: 'critical',
-    errorType: 'CadRenderingPipelineException',
-    errorMessage: 'Simulated CadRenderingPipelineException: High polygon density exceeded memory threshold during layer composite.',
-    stackTrace: `CadRenderingPipelineException: Layer composite failed
-    at CadPipeline.compositeLayers (https://darc-design-team.ahmad-hashmi-c.workers.dev/assets/cad.js:204:12)
-    at BlueprintViewer.loadScene (https://darc-design-team.ahmad-hashmi-c.workers.dev/assets/viewer.js:88:9)
-    at async HTMLButtonElement.handleRender (https://darc-design-team.ahmad-hashmi-c.workers.dev/assets/events.js:415:7)`,
+    service: 'diagnostics',
+    route: '/api/telemetry/test-error',
+    method: 'POST',
+    httpStatus: 500,
+    endpoint: 'POST /api/telemetry/test-error',
+    origin: 'backend_worker',
+    titleAr: '[فحص تجريبي] محاكاة استثناء تشغيلي في مسار التشخيص (Simulation Test)',
+    titleEn: '[Simulation Test] Diagnostic Pipeline Verification Exception',
+    severity: 'high',
+    errorType: 'DiagnosticSimulationTest',
+    errorMessage: 'Simulated diagnostic test incident triggered by administrator to verify end-to-end capture, persistence, and alerting.',
+    errorMessageEn: 'Simulated diagnostic test incident triggered by administrator to verify end-to-end capture, persistence, and alerting.',
+    stackTrace: `DiagnosticSimulationTest: End-to-end diagnostics verification
+    at triggerManualIncidentTest (https://api.darc-design.bond/api/telemetry/test-error:1:1)
+    at DiagnosticsController.runSimulation (https://panel.darc-design.bond/assets/settings.js:1:1)`,
     deviceType: 'desktop',
-    browser: 'Chrome 129.0',
-    os: 'macOS Sequoia (15.0)',
-    screenResolution: '2560 x 1440',
-    memoryMb: 154.2,
-    country: 'AE',
-    city: 'Dubai',
-    ip: '185.191.171.210',
-    currentView: '#documents',
+    browser: 'Chrome',
+    os: 'macOS',
+    screenResolution: '1920 x 1080',
+    memoryMb: 64,
+    currentView: '#settings',
     breadcrumbs: [
-      { time: '11:45:10', category: 'navigation', message: 'فتح قسم المخططات الهندسية (#documents)' },
-      { time: '11:45:18', category: 'ui.click', message: 'النقر على زر "معاينة المخطط الإنشائي الكامل"' },
-      { time: '11:45:22', category: 'api.call', message: 'GET /api/documents/doc_skyline_02 (200 OK)' },
-      { time: '11:45:25', category: 'test.simulate', message: 'تم إطلاق فحص تجريبي لمحاكاة الأخطاء' }
+      { time: nowTime, category: 'navigation', message: 'Opened Settings > Error Diagnostics (#settings?section=diagnostics)' },
+      { time: nowTime, category: 'test.simulate', message: 'POST /api/telemetry/test-error triggered by administrator' }
     ],
-    suggestedSolution: 'تم فحص مسار الخطأ بنجاح. التحقق من كفاءة خطوط التجميع ونظام إرسال الإشعارات والبريد يعمل بأعلى استجابة.'
+    suggestedSolution: 'هذا حادث فحص تجريبي للتأكد من جاهزية مسار رصد الأخطاء وحفظها في قاعدة البيانات. يمكنك إغلاقه كمعالج بأمان.',
+    suggestedSolutionEn: 'This is an administrator-triggered diagnostic test incident verifying end-to-end error capture and persistence. You may safely mark it as resolved.'
   });
 }
 
@@ -1226,25 +1478,30 @@ export function recordTelemetryHeartbeat(env, {
     }
   }
 
-  // Anomaly & Excessive Resource Consumption Detection
-  const isHighMemory = safeMemoryMb > 135;
-  const isHighErrors = safeErrorCount >= 2;
-  const isHighLongTasks = safeLongTaskCount >= 4;
+  // Anomaly & Excessive Resource Consumption Detection (calibrated to avoid false positives on cold boot / Turnstile)
+  const isHighMemory = safeMemoryMb > 220;
+  const isHighErrors = safeErrorCount >= 3;
+  const isHighLongTasks = safeLongTaskCount >= 15;
 
   if (!suppressAnomaly && (isHighMemory || isHighErrors || isHighLongTasks)) {
     const anomalyType = isHighMemory ? 'high_memory' : (isHighErrors ? 'client_errors' : 'cpu_longtasks');
     const severity = isHighMemory && isHighErrors ? 'critical' : 'high';
 
     const titleAr = isHighMemory
-      ? `استهلاك ذاكرة مرتفع (${Math.round(safeMemoryMb)}MB) على جهاز مسجل`
-      : `رصد أخطاء متكررة (${safeErrorCount}) على جهاز المستخدم`;
+      ? `استهلاك ذاكرة مرتفع (${Math.round(safeMemoryMb)}MB) على جهاز المستخدم`
+      : (isHighErrors
+        ? `رصد أخطاء متكررة (${safeErrorCount}) على جهاز المستخدم`
+        : `تباطؤ ملحوظ في المعالج (${safeLongTaskCount} مهام طويلة) على جهاز المستخدم`);
 
     const titleEn = isHighMemory
       ? `High Memory Consumption (${Math.round(safeMemoryMb)}MB) Detected`
-      : `Client Runtime Errors (${safeErrorCount}) Detected`;
+      : (isHighErrors
+        ? `Client Runtime Errors (${safeErrorCount}) Detected`
+        : `Main-Thread CPU Congestion (${safeLongTaskCount} long tasks) Detected`);
 
-    const detailAr = `تم تحسس استهلاك غير معتاد للموارد من جهاز (${deviceType}/${browser}) في ${normCity}، ${COUNTRY_NAMES[normCountry]?.nameAr || normCountry}. تم تفعيل التنظيف التلقائي للحفاظ على أداء المنصة.`;
-    const detailEn = `Abnormal resource usage detected from device (${deviceType}/${browser}) in ${normCity}, ${normCountry}. Auto-mitigation and sandbox bounds enforced.`;
+    const metricsSummary = `RAM: ${Math.round(safeMemoryMb)}MB | Errors: ${safeErrorCount} | LongTasks: ${safeLongTaskCount}`;
+    const detailAr = `تم رصد شذوذ في الموارد (${anomalyType}) من جهاز (${deviceType}/${browser}) في ${normCity}، ${COUNTRY_NAMES[normCountry]?.nameAr || normCountry} — [${metricsSummary}].`;
+    const detailEn = `Resource anomaly (${anomalyType}) detected on (${deviceType}/${browser}) in ${normCity}, ${normCountry} — [${metricsSummary}].`;
 
     const anomalyRecord = {
       id: 'anom_' + Date.now().toString(36),
@@ -1275,6 +1532,7 @@ export function recordTelemetryHeartbeat(env, {
       severity,
       errorType: 'ResourceAnomaly',
       errorMessage: detailAr,
+      errorMessageEn: detailEn,
       deviceType,
       browser,
       memoryMb: safeMemoryMb,

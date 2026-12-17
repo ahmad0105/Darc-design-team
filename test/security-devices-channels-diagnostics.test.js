@@ -18,7 +18,8 @@ import {
   getIncidentsPerUser,
   getTelemetryAnalytics,
   recordErrorIncident,
-  recordRequestLatency
+  recordRequestLatency,
+  triggerManualIncidentTest
 } from '../darc-cloud-backend/src/features/telemetry/telemetry.service.js';
 import { inferServiceFromPath } from '../darc-cloud-backend/src/core/errors.js';
 import { sanitizeUserCustomFields } from '../darc-cloud-backend/src/utils/transformers.js';
@@ -444,5 +445,162 @@ test('--- Security: Recent Login Devices, Impersonation Exclusion, Channel Healt
       const content = fs.readFileSync(relPath, 'utf8');
       assert.strictEqual(emojiRe.test(content), false, `Informal emoji detected in ${relPath}`);
     }
+  });
+
+  await t.test('7. Diagnostics: test-error real admin attribution, fingerprint grouping, email attribution & Guest Visitor labels', async () => {
+    const db = createMockSupabase({
+      usr_real_adm: { id: 'usr_real_adm', name: 'أحمد الهاشمي', name_en: 'Ahmed Alhashmi', email: 'admin@darc-design.bond', role_id: 'admin', status: 'active', custom_fields: {} }
+    });
+
+    const sharedFp = 'fp_grouped_test_01';
+    db._auditLogs.push(
+      {
+        id: 'aud_g1',
+        entity_type: 'incident',
+        action: 'error_incident',
+        entity_id: 'inc_grp_1',
+        created_at: new Date(Date.now() - 120000).toISOString(),
+        details: {
+          id: 'inc_grp_1',
+          fingerprint: sharedFp,
+          status: 'active',
+          occurrences: 2,
+          affectedUsers: ['usr_real_adm'],
+          userId: 'usr_real_adm',
+          errorType: 'TypeError',
+          errorMessage: 'Cannot read x',
+          timestamp: new Date(Date.now() - 120000).toISOString()
+        }
+      },
+      {
+        id: 'aud_g2',
+        entity_type: 'incident',
+        action: 'error_incident',
+        entity_id: 'inc_grp_2',
+        created_at: new Date(Date.now() - 30000).toISOString(),
+        details: {
+          id: 'inc_grp_2',
+          fingerprint: sharedFp,
+          status: 'active',
+          occurrences: 3,
+          affectedUsers: ['usr_other_eng'],
+          userId: 'anonymous',
+          userEmail: 'admin@darc-design.bond',
+          errorType: 'TypeError',
+          errorMessage: 'Cannot read x',
+          timestamp: new Date(Date.now() - 30000).toISOString()
+        }
+      },
+      {
+        id: 'aud_guest_1',
+        entity_type: 'incident',
+        action: 'error_incident',
+        entity_id: 'inc_guest_only_1',
+        created_at: new Date(Date.now() - 10000).toISOString(),
+        details: {
+          id: 'inc_guest_only_1',
+          fingerprint: 'fp_guest_unique_99',
+          status: 'active',
+          occurrences: 1,
+          userId: 'anonymous',
+          errorType: 'ResourceAnomaly',
+          errorMessage: 'استهلاك ذاكرة مرتفع',
+          memoryMb: 210,
+          timestamp: new Date(Date.now() - 10000).toISOString()
+        }
+      }
+    );
+
+    const simRes = await triggerManualIncidentTest({ _db: db }, 'usr_real_adm');
+    assert.strictEqual(simRes.ok, true);
+    assert.strictEqual(simRes.incident.isDemo, false);
+    assert.strictEqual(simRes.incident.userId, 'usr_real_adm');
+    assert.strictEqual(simRes.incident.userEmail, 'admin@darc-design.bond');
+    assert.ok(simRes.incident.errorMessageEn, 'Simulated incident must include errorMessageEn');
+    assert.ok(simRes.incident.suggestedSolutionEn, 'Simulated incident must include suggestedSolutionEn');
+
+    const diag = await getIncidentsPerUser(db, null, false, {});
+    const groupedMatches = diag.incidents.filter((i) => i.fingerprint === sharedFp && i.status === 'active');
+    assert.strictEqual(groupedMatches.length, 1, 'Identical fingerprint + status incidents must collapse into 1 grouped card');
+    assert.strictEqual(groupedMatches[0].occurrences, 5, 'Grouped card must sum occurrences (2 + 3 = 5)');
+    assert.strictEqual(groupedMatches[0].userId, 'usr_real_adm', 'Anonymous incident with matching real email must be attributed to real user');
+    assert.ok(diag.incidents.some((i) => i.id === simRes.incidentId), 'Simulated production incident must immediately appear in GET /incidents');
+
+    const guestEntry = diag.users.find((u) => u.userId === 'anonymous');
+    assert.ok(guestEntry, 'Guest entry should exist for pure anonymous incident');
+    assert.strictEqual(guestEntry.nameEn, 'Guest Visitor');
+    assert.strictEqual(guestEntry.roleEn, 'Visitor (Login)');
+    assert.strictEqual(guestEntry.isRealAccount, false);
+    assert.strictEqual(diag.stats.totalUsersMonitored, diag.stats.realUsersMonitored, 'totalUsersMonitored must match realUsersMonitored (excluding anonymous/system)');
+  });
+
+  await t.test('8. Developer-ONLY Technical Error Notifications strictly target usr_ahmad and block all other users', async () => {
+    const { createNotification, DEVELOPER_ACCOUNT_ID } = await import('../darc-cloud-backend/src/features/notifications/notifications.service.js');
+    const insertedNotifs = [];
+    const mockDb = {
+      from(table) {
+        return {
+          insert(rows) {
+            if (table === 'notifications') insertedNotifs.push(...rows);
+            return Promise.resolve({ data: rows, error: null });
+          },
+          select() {
+            return {
+              eq() { return this; },
+              maybeSingle() { return Promise.resolve({ data: null, error: null }); }
+            };
+          }
+        };
+      }
+    };
+
+    // 1. Direct call targeting another admin/user MUST be strictly blocked
+    const blockedRes = await createNotification(mockDb, {
+      userId: 'usr_jihad',
+      type: 'developer_tech_alert',
+      titleAr: 'اختبار',
+      titleEn: 'Test',
+      messageAr: 'رسالة',
+      messageEn: 'Message'
+    });
+    assert.strictEqual(blockedRes, null);
+    assert.strictEqual(insertedNotifs.length, 0, 'Non-developer account must NEVER receive developer_tech_alert');
+
+    // 2. Real production technical error incident sends notification ONLY to usr_ahmad
+    const fpUnique = 'fp_dev_only_' + Date.now();
+    await recordErrorIncident({ _db: mockDb }, {
+      userId: 'usr_jihad',
+      isDemo: false,
+      fingerprint: fpUnique,
+      service: 'documents',
+      endpoint: 'POST /api/documents',
+      errorType: 'StorageUploadError',
+      errorMessage: 'R2 upload failed unexpectedly'
+    });
+    assert.strictEqual(insertedNotifs.length, 1, 'Production technical error must send 1 in-app notification');
+    assert.strictEqual(insertedNotifs[0].user_id, DEVELOPER_ACCOUNT_ID, 'Notification MUST strictly target usr_ahmad');
+    assert.strictEqual(insertedNotifs[0].type, 'developer_tech_alert');
+
+    // 3. Repeated identical fingerprint within cooldown sends 0 extra notifications (anti-spam)
+    await recordErrorIncident({ _db: mockDb }, {
+      userId: 'usr_hanan',
+      isDemo: false,
+      fingerprint: fpUnique,
+      service: 'documents',
+      endpoint: 'POST /api/documents',
+      errorType: 'StorageUploadError',
+      errorMessage: 'R2 upload failed unexpectedly'
+    });
+    assert.strictEqual(insertedNotifs.length, 1, 'Duplicate fingerprint within cooldown must not spam developer');
+
+    // 4. Demo error incident sends 0 developer notifications
+    await recordErrorIncident({ _db: mockDb }, {
+      userId: 'usr_demo',
+      isDemo: true,
+      fingerprint: 'fp_demo_only_' + Date.now(),
+      errorType: 'DemoError',
+      errorMessage: 'Simulated demo error'
+    });
+    assert.strictEqual(insertedNotifs.length, 1, 'Demo error must NEVER notify real developer account');
   });
 });

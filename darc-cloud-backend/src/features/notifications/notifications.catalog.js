@@ -182,6 +182,19 @@ export const NOTIFICATION_CATALOG = {
       en: message || 'A system exception was detected that requires administrative attention.'
     })
   },
+  developer_tech_alert: {
+    type: 'developer_tech_alert',
+    category: 'system',
+    icon: 'alert',
+    color: 'red',
+    severity: 'high',
+    defaultTitleAr: 'تنبيه تقني للمبرمج',
+    defaultTitleEn: 'Developer Technical Alert',
+    formatMessage: ({ messageAr, messageEn, message }) => ({
+      ar: messageAr || message || 'تم رصد خطأ تقني في المنصة يتطلب مراجعة المبرمج.',
+      en: messageEn || message || 'A technical error was detected in the workspace requiring developer review.'
+    })
+  },
   general: {
     type: 'general',
     category: 'system',

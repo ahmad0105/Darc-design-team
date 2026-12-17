@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { sanitizeString } from '../../core/validator.js';
-import { createNotification, NOTIFICATION_CATALOG } from './notifications.service.js';
+import { createNotification, NOTIFICATION_CATALOG, resolveDeveloperAccountId } from './notifications.service.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 import { checkWhatsAppHealth } from '../whatsapp/whatsapp.service.js';
 
@@ -139,7 +139,9 @@ app.get('/', async (c) => {
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const { data, error } = await supabase.from('notifications').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(30);
   if (error) return c.json({ notifications: [] });
-  return c.json({ notifications: toCamelCase(data || []) });
+  const devId = resolveDeveloperAccountId(c.env);
+  const filtered = (data || []).filter((n) => n.type !== 'developer_tech_alert' || userId === devId);
+  return c.json({ notifications: toCamelCase(filtered) });
 });
 
 app.post('/read-all', async (c) => {

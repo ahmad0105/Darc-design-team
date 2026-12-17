@@ -3,6 +3,13 @@ import { NOTIFICATION_CATALOG, buildStandardNotification } from './notifications
 
 export { NOTIFICATION_CATALOG, buildStandardNotification };
 
+export const DEVELOPER_ACCOUNT_ID = 'usr_ahmad';
+
+export function resolveDeveloperAccountId(env = null) {
+  const configured = env && typeof env.DEVELOPER_USER_ID === 'string' ? env.DEVELOPER_USER_ID.trim() : '';
+  return configured || DEVELOPER_ACCOUNT_ID;
+}
+
 export async function createNotification(supabase, entry) {
   try {
     const targetUserId = entry.userId || entry.user_id;
@@ -11,6 +18,14 @@ export async function createNotification(supabase, entry) {
       return addDemoNotification(entry);
     }
     if (!supabase || !targetUserId) return null;
+
+    // Hard security boundary: developer_tech_alert is strictly restricted to the Developer account ONLY
+    if (entry.type === 'developer_tech_alert') {
+      const allowedDevId = resolveDeveloperAccountId(entry.env || null);
+      if (targetUserId !== allowedDevId) {
+        return null;
+      }
+    }
 
     const std = buildStandardNotification(entry);
     const id = 'notif_' + (crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(8).toString('hex'));

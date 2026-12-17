@@ -1224,30 +1224,145 @@
 }
 
 /* ============================================================
-   5. SETTINGS > DIAGNOSTICS TAGS & BALANCED 5-CARD KPI GRID
+   5. SETTINGS > DIAGNOSTICS TAGS, SEVERITY PILLS & KPI GRID
    ============================================================ */
 #diagnostics-dashboard .diag-metrics-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
   gap: 12px;
 }
 
-@media (max-width: 1180px) {
-  #diagnostics-dashboard .diag-metrics-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+#diagnostics-dashboard .diag-metric-card {
+  min-width: 0;
 }
 
-@media (max-width: 760px) {
-  #diagnostics-dashboard .diag-metrics-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+#diagnostics-dashboard .diag-metric-email {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
-@media (max-width: 480px) {
-  #diagnostics-dashboard .diag-metrics-grid {
-    grid-template-columns: 1fr;
-  }
+#diagnostics-dashboard .diag-sync-row {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 6px 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+#diagnostics-dashboard .diag-filter-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#diagnostics-dashboard .diag-filter-select {
+  width: auto;
+  min-width: 145px;
+  max-width: 210px;
+  height: 34px;
+  font-size: 12px;
+  flex: 0 1 auto;
+}
+
+.diag-sev-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.diag-sev-badge.sev-critical {
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.34);
+}
+
+.diag-sev-badge.sev-high {
+  background: rgba(234, 88, 12, 0.14);
+  color: #c2410c;
+  border-color: rgba(234, 88, 12, 0.34);
+}
+
+.diag-sev-badge.sev-medium {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.32);
+}
+
+.diag-sev-badge.sev-low {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  border-color: rgba(37, 99, 235, 0.28);
+}
+
+[data-theme="dark"] .diag-sev-badge.sev-critical {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+[data-theme="dark"] .diag-sev-badge.sev-high {
+  background: rgba(249, 115, 22, 0.2);
+  color: #fdba74;
+  border-color: rgba(249, 115, 22, 0.4);
+}
+
+[data-theme="dark"] .diag-sev-badge.sev-medium {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+[data-theme="dark"] .diag-sev-badge.sev-low {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.38);
+}
+
+.diag-meta-list {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+
+.diag-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.diag-stack-pre {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 11px;
+  line-height: 1.55;
+  font-family: var(--font-mono);
+  white-space: pre;
+  overflow-x: auto;
+  word-break: normal;
+  max-width: 100%;
+  padding-bottom: 4px;
 }
 
 .diag-tag-service {
