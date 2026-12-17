@@ -168,10 +168,10 @@ export function renderProjectTeamAvatars(members, maxVisible = 4, clickable = tr
   visible.forEach((m) => {
     const memberName = choose(m.name, m.nameEn || m.name);
     const clickAttr = clickable
-      ? `data-action="filter-by-member" data-member-id="${esc(m.id)}" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;background:var(--surface-soft);padding-block:2px;padding-inline:3px 8px;border-radius:999px;border:1px solid var(--line);transition:all .15s ease;" onmouseover="this.style.borderColor='var(--brand-teal)';this.style.background='var(--mint)'" onmouseout="this.style.borderColor='var(--line)';this.style.background='var(--surface-soft)'"`
+      ? `data-action="filter-by-member" data-member-id="${esc(m.id)}" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;background:var(--surface-soft);padding-block:2px;padding-inline:3px 8px;border-radius:999px;border:1px solid var(--line);transition:all .15s ease;"`
       : `style="display:inline-flex;align-items:center;gap:5px;background:var(--surface-soft);padding-block:2px;padding-inline:3px 8px;border-radius:999px;border:1px solid var(--line);"`;
     html += `
-      <span class="team-member-chip" ${clickAttr} title="${esc(memberName)} (${esc(roleName(m))})">
+      <span class="team-member-chip${clickable ? ' team-member-chip-clickable' : ''}" ${clickAttr} title="${esc(memberName)} (${esc(roleName(m))})">
         ${avatar(m, 'mini-avatar')}
         <span style="font-size:11px;font-weight:600;color:var(--ink);">${esc(memberName)}</span>
       </span>
@@ -192,7 +192,7 @@ export function renderProjectTeamAvatars(members, maxVisible = 4, clickable = tr
     <div style="display:flex;flex-wrap:nowrap;align-items:center;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin;">
 
       ${(members || []).map(m => `
-        <div ${clickable ? `data-action="filter-by-member" data-member-id="${esc(m.id)}" title="${esc(choose('فلترة مهام ' + (m.name || ''), 'Filter tasks of ' + (m.nameEn || m.name || '')))}"` : ''} style="display:flex;align-items:center;gap:6px;background:var(--surface-soft);border:1px solid var(--line);border-radius:8px;padding:4px 8px;flex-shrink:0;${clickable ? 'cursor:pointer;transition:all 0.15s;' : ''}" ${clickable ? `onmouseover="this.style.borderColor='var(--teal)';this.style.background='var(--teal-subtle)'" onmouseout="this.style.borderColor='var(--line)';this.style.background='var(--surface-soft)'"` : ''}>
+        <div class="${clickable ? 'team-tooltip-member-clickable' : ''}" ${clickable ? `data-action="filter-by-member" data-member-id="${esc(m.id)}" title="${esc(choose('فلترة مهام ' + (m.name || ''), 'Filter tasks of ' + (m.nameEn || m.name || '')))}"` : ''} style="display:flex;align-items:center;gap:6px;background:var(--surface-soft);border:1px solid var(--line);border-radius:8px;padding:4px 8px;flex-shrink:0;${clickable ? 'cursor:pointer;transition:all 0.15s;' : ''}">
           ${avatar(m, 'micro-avatar')}
           <div style="display:flex;flex-direction:column;line-height:1.1;white-space:nowrap;">
             <span style="font-size:11px;color:var(--ink);font-weight:600;">${esc(choose(m.name, m.nameEn || m.name))}</span>
@@ -296,14 +296,14 @@ export function renderProjectCardTeamAvatars(members = [], externalMembers = [],
 
   // Small popup menu displaying all members
   html += `
-    <div class="project-card-team-popup" onclick="event.stopPropagation();">
+    <div class="project-card-team-popup">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;padding-bottom:5px;border-bottom:1px solid var(--line);">
         <strong style="font-size:11px;color:var(--ink);">${choose('فريق العمل', 'Team Members')}</strong>
         <span class="mini-badge" style="font-size:9.5px;padding:1px 6px;">${total}</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:6px;">
         ${members.map(m => `
-          <div style="display:flex;align-items:center;gap:8px;padding:3px 4px;border-radius:6px;transition:background 0.15s ease;" onmouseover="this.style.background='var(--surface-soft)'" onmouseout="this.style.background='transparent'">
+          <div class="project-card-team-popup-row" style="display:flex;align-items:center;gap:8px;padding:3px 4px;border-radius:6px;transition:background 0.15s ease;">
             ${avatar(m, 'micro-avatar')}
             <div style="display:flex;flex-direction:column;line-height:1.2;min-width:0;flex:1;">
               <span style="font-size:11px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(choose(m.name, m.nameEn || m.name))}</span>
@@ -1715,10 +1715,10 @@ export function exportProjectPDF(projectId, isClientFacing = false) {
           <div style="font-size:11px;color:#64748b;">${choose('معاينة التقرير جاهزة للطباعة أو الحفظ المباشر كملف PDF رسمي.', 'Ready for printing or saving directly as an official executive PDF file.')}</div>
         </div>
         <div style="display:flex;gap:8px;">
-          <button class="btn-toolbar" onclick="window.print()">
+          <button type="button" class="btn-toolbar" data-print-action="print">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-inline-end:4px;"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>${choose('طباعة / حفظ كـ PDF', 'Print / Save as PDF')}
           </button>
-          <button class="btn-toolbar-ghost" onclick="window.close()">
+          <button type="button" class="btn-toolbar-ghost" data-print-action="close">
             <span style="display:inline-flex;align-items:center;gap:4px;">${icon('close', 12)} ${choose('إغلاق', 'Close')}</span>
           </button>
         </div>
@@ -1852,6 +1852,7 @@ export function exportProjectPDF(projectId, isClientFacing = false) {
     printWindow.document.open();
     printWindow.document.write(printHtml);
     printWindow.document.close();
+    bindPrintWindowActions(printWindow);
   } else {
     // Fallback: render print modal directly in page if popup blocked
     renderInPagePrintModal(printHtml);
@@ -2018,8 +2019,8 @@ export function exportPortfolioPDF() {
           <div style="font-size:11px;color:#64748b;">${choose('معاينة تقرير المحفظة جاهزة للطباعة أو الحفظ كـ PDF.', 'Portfolio report preview ready for print / save as PDF.')}</div>
         </div>
         <div style="display:flex;gap:8px;">
-          <button class="btn-toolbar" onclick="window.print()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-inline-end:4px;"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>${choose('طباعة / حفظ كـ PDF', 'Print / Save as PDF')}</button>
-          <button class="btn-toolbar-ghost" onclick="window.close()"><span style="display:inline-flex;align-items:center;gap:4px;">${icon('close', 12)} ${choose('إغلاق', 'Close')}</span></button>
+          <button type="button" class="btn-toolbar" data-print-action="print"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-inline-end:4px;"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>${choose('طباعة / حفظ كـ PDF', 'Print / Save as PDF')}</button>
+          <button type="button" class="btn-toolbar-ghost" data-print-action="close"><span style="display:inline-flex;align-items:center;gap:4px;">${icon('close', 12)} ${choose('إغلاق', 'Close')}</span></button>
         </div>
       </div>
 
@@ -2101,6 +2102,7 @@ export function exportPortfolioPDF() {
     printWindow.document.open();
     printWindow.document.write(printHtml);
     printWindow.document.close();
+    bindPrintWindowActions(printWindow);
   } else {
     renderInPagePrintModal(printHtml);
   }
@@ -2114,6 +2116,18 @@ export function exportPortfolioPDF() {
       details: { title: reportTitle, type: 'portfolio_pdf', count: totalProjects }
     })
   }).catch(() => {});
+}
+
+function bindPrintWindowActions(targetWin, onClose = null) {
+  if (!targetWin || !targetWin.document) return;
+  targetWin.document.querySelector('[data-print-action="print"]')?.addEventListener('click', () => {
+    targetWin.focus();
+    targetWin.print();
+  });
+  targetWin.document.querySelector('[data-print-action="close"]')?.addEventListener('click', () => {
+    if (typeof onClose === 'function') onClose();
+    else targetWin.close();
+  });
 }
 
 export function renderInPagePrintModal(printHtml) {
@@ -2170,6 +2184,13 @@ export function renderInPagePrintModal(printHtml) {
     if (iframe && iframe.contentWindow) {
       iframe.contentWindow.focus();
       iframe.contentWindow.print();
+    }
+  });
+
+  const iframeEl = document.getElementById('print-preview-iframe');
+  iframeEl?.addEventListener('load', () => {
+    if (iframeEl.contentWindow) {
+      bindPrintWindowActions(iframeEl.contentWindow, closeModal);
     }
   });
 }

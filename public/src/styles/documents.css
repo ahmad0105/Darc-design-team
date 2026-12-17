@@ -323,6 +323,17 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
+@media (max-width: 1360px) and (min-width: 881px) {
+  .report-tabs {
+    gap: 2px;
+    padding: 3px;
+  }
+  .report-tabs .detail-tab {
+    padding: 7px 8px;
+    font-size: 11px;
+    gap: 4px;
+  }
+}
 @media (min-width: 1440px) {
   .report-tabs .detail-tab {
     padding: 9px 13px;

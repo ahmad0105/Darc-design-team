@@ -1577,10 +1577,10 @@ export function renderTaskComments(task) {
             <span style="font-size:10px;color:var(--muted);">${esc(createdStr)}</span>
             ${canManage ? `
               <div class="comment-item-actions" style="display:inline-flex;align-items:center;gap:3px;margin-inline-start:6px;">
-                <button type="button" class="btn-comment-action" data-action="edit-task-comment" data-comment-id="${esc(c.id)}" data-task-id="${esc(task.id)}" title="${choose('تعديل التعليق', 'Edit comment')}" style="background:transparent;border:none;cursor:pointer;padding:2px;color:var(--muted);border-radius:4px;display:flex;align-items:center;transition:color 0.15s;" onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--muted)'">
+                <button type="button" class="btn-comment-action btn-comment-edit" data-action="edit-task-comment" data-comment-id="${esc(c.id)}" data-task-id="${esc(task.id)}" title="${choose('تعديل التعليق', 'Edit comment')}" style="background:transparent;border:none;cursor:pointer;padding:2px;color:var(--muted);border-radius:4px;display:flex;align-items:center;transition:color 0.15s;">
                   ${icon('edit', 12)}
                 </button>
-                <button type="button" class="btn-comment-action" data-action="delete-task-comment" data-comment-id="${esc(c.id)}" data-task-id="${esc(task.id)}" title="${choose('حذف التعليق', 'Delete comment')}" style="background:transparent;border:none;cursor:pointer;padding:2px;color:var(--muted);border-radius:4px;display:flex;align-items:center;transition:color 0.15s;" onmouseover="this.style.color='var(--red)'" onmouseout="this.style.color='var(--muted)'">
+                <button type="button" class="btn-comment-action btn-comment-delete" data-action="delete-task-comment" data-comment-id="${esc(c.id)}" data-task-id="${esc(task.id)}" title="${choose('حذف التعليق', 'Delete comment')}" style="background:transparent;border:none;cursor:pointer;padding:2px;color:var(--muted);border-radius:4px;display:flex;align-items:center;transition:color 0.15s;">
                   ${icon('trash', 12)}
                 </button>
               </div>

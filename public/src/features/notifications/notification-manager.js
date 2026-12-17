@@ -107,6 +107,19 @@ export async function dispatchUniversalNotification({
   const targetUrl = url || (typeof window !== 'undefined' ? window.location.href : '/');
   const notifTag = tag || `darc_notif_${Date.now()}`;
 
+  // Respect explicit user browser-notifications toggle preference (Settings > Notifications)
+  let browserNotificationsAllowed = true;
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('darc_browser_notifications_enabled') === 'false') {
+      browserNotificationsAllowed = false;
+    }
+  } catch (e) {}
+
+  if (!browserNotificationsAllowed) {
+    showToast(`${title}: ${body}`, false);
+    return { success: true, channel: 'in_app_suppressed' };
+  }
+
   // 3. Service Worker showNotification (Mandatory for Android Chrome & mobile PWAs)
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     try {

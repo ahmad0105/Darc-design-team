@@ -6,10 +6,8 @@
   // 1. Dynamic API Base Resolver for Multi-Cloud (Cloudflare / Netlify / Localhost / Custom Domains)
   if (typeof window !== 'undefined') {
     const h = window.location.hostname;
-    if (h === 'darc-design.bond' || h.endsWith('.darc-design.bond')) {
+    if (h === 'darc-design.bond' || h.endsWith('.darc-design.bond') || h.endsWith('.workers.dev') || h.endsWith('.pages.dev')) {
       window.__API_BASE__ = 'https://api.darc-design.bond';
-    } else if (h.endsWith('.workers.dev') || h.endsWith('.pages.dev')) {
-      window.__API_BASE__ = 'https://darc-cloud-backend.ahmad-hashmi-c.workers.dev';
     }
   }
 

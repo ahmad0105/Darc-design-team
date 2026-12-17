@@ -60,6 +60,18 @@ export function openOmnisearch() {
     });
   }
 
+  const resultsContainer = document.getElementById('omnisearch-results-container');
+  if (resultsContainer) {
+    resultsContainer.addEventListener('click', (e) => {
+      const itemEl = e.target.closest('.omni-item[data-omni-index]');
+      if (!itemEl) return;
+      const idx = Number(itemEl.dataset.omniIndex);
+      if (Number.isInteger(idx) && currentResults[idx]) {
+        executeResult(currentResults[idx]);
+      }
+    });
+  }
+
   const input = document.getElementById('omnisearch-input');
   if (input) {
     input.addEventListener('focus', () => {
@@ -290,7 +302,7 @@ export function renderOmnisearchResults(rawQuery) {
 
     return `
       ${categoryHeader}
-      <div class="omni-item ${idx === selectedIndex ? 'selected' : ''}" data-omni-index="${idx}" onclick="window.__selectOmniItem(${idx})">
+      <div class="omni-item ${idx === selectedIndex ? 'selected' : ''}" data-omni-index="${idx}">
         <div class="omni-item-left">
           <span style="color:var(--teal);display:flex;">${icon(item.icon, 15)}</span>
           <div style="display:flex;flex-direction:column;line-height:1.2;">
@@ -304,11 +316,6 @@ export function renderOmnisearchResults(rawQuery) {
   }).join('');
 }
 
-if (typeof window !== 'undefined') {
-  window.__selectOmniItem = (idx) => {
-    if (currentResults[idx]) executeResult(currentResults[idx]);
-  };
-}
 
 export function openShortcutsCheatsheet() {
   closeOmnisearch();

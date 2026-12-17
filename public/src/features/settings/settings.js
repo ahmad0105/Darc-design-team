@@ -114,7 +114,8 @@ export async function fetchNotificationChannelsStatus(force = false) {
     return _channelsStatusCache;
   }
   if (_channelsStatusInFlight && !force) return _channelsStatusInFlight;
-  _channelsStatusInFlight = api('/api/notifications/channels-status', { silent: true })
+  const channelsEndpoint = force ? '/api/notifications/channels-status?refresh=1' : '/api/notifications/channels-status';
+  _channelsStatusInFlight = api(channelsEndpoint, { silent: true })
     .then((res) => {
       if (res && res.channels) {
         const prevSig = _channelsStatusCache ? JSON.stringify(_channelsStatusCache.channels) : '';
@@ -781,7 +782,7 @@ export function printAuditReport(logs = null) {
           <strong>${choose('معاينة التقرير الرقابي الرسمي جاهزة للطباعة / التصدير PDF', 'Official Executive Audit Report Ready for Print / Save as PDF')}</strong>
           <span style="display:block;font-size:11px;color:#64748b;">${choose('يمكنك الضغط على زر الطباعة أدناه واختيار "Save as PDF" لتخزين الملف كـ PDF رسمي.', 'Click the button below and choose "Save as PDF" in your browser.')}</span>
         </div>
-        <button class="btn-print" onclick="window.print()">${choose('طباعة / حفظ كـ PDF', 'Print / Save as PDF')}</button>
+        <button type="button" class="btn-print" id="audit-iframe-inner-print-btn">${choose('طباعة / حفظ كـ PDF', 'Print / Save as PDF')}</button>
       </div>
 
       <header class="report-header">
@@ -903,6 +904,17 @@ export function printAuditReport(logs = null) {
       iframe.contentWindow.focus();
       iframe.contentWindow.print();
     }
+  });
+
+  const auditIframe = document.getElementById('audit-print-preview-iframe');
+  auditIframe?.addEventListener('load', () => {
+    try {
+      const innerBtn = auditIframe.contentDocument?.getElementById('audit-iframe-inner-print-btn');
+      innerBtn?.addEventListener('click', () => {
+        auditIframe.contentWindow?.focus();
+        auditIframe.contentWindow?.print();
+      });
+    } catch (_) {}
   });
 
   // Log report print action in audit trail

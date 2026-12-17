@@ -363,9 +363,11 @@ async function fetchDocumentStreamBlob(doc, signal = null) {
   const needsRewrap = (!rawBlob.type || rawBlob.type === 'application/octet-stream') && Boolean(inferredMime);
   const blob = needsRewrap ? new Blob([rawBlob], { type: inferredMime }) : rawBlob;
   const blobUrl = URL.createObjectURL(blob);
-  if (cacheKey) {
+  const MAX_LRU_STREAM_BYTES = 12 * 1024 * 1024;
+  if (cacheKey && blob.size <= MAX_LRU_STREAM_BYTES) {
     docBlobManager.set(cacheKey, blobUrl, blob.size);
   } else {
+    // Large files (>12 MB) are kept ephemeral and revoked immediately when preview modal closes
     registerActiveBlobUrl(blobUrl);
   }
   return { ok: true, blobUrl, blob, mimeType: blob.type || inferredMime || headerMime || '' };
@@ -395,16 +397,24 @@ export function closeDocumentPreviewModal(fromPopstate = false) {
     } catch (_) {}
   });
 
-  // 3. Clear all active Iframes and embedded Objects to free child process heaps
+  // 3. Clear all active Iframes, embedded Objects, and decoded Images to free child process heaps & GPU bitmaps
   overlay.querySelectorAll('iframe, object').forEach(el => {
     try {
       el.src = 'about:blank';
       el.data = 'about:blank';
     } catch (_) {}
   });
+  overlay.querySelectorAll('img').forEach(imgEl => {
+    try {
+      imgEl.removeAttribute('src');
+    } catch (_) {}
+  });
 
-  // 4. Revoke ephemeral preview blob URLs (download blobs & LRU docBlobManager entries remain safe)
+  // 4. Revoke ephemeral preview blob URLs & prune expired LRU cache entries
   revokeAllActiveBlobUrls();
+  if (typeof docBlobManager?.pruneExpired === 'function') {
+    docBlobManager.pruneExpired();
+  }
 
   // 5. Remove keyboard & popstate listeners + scoped preview timers/aborts
   if (window.__docPreviewKeyHandler) {
@@ -818,6 +828,17 @@ export async function openDocumentPreviewModal(docId) {
         mediaEl.pause();
         mediaEl.removeAttribute('src');
         mediaEl.load();
+      } catch (_) {}
+    });
+    viewport.querySelectorAll('canvas').forEach(cvs => {
+      try {
+        cvs.width = 0;
+        cvs.height = 0;
+      } catch (_) {}
+    });
+    viewport.querySelectorAll('img').forEach(imgEl => {
+      try {
+        imgEl.removeAttribute('src');
       } catch (_) {}
     });
     viewport.querySelectorAll('iframe, object').forEach(el => {

@@ -290,7 +290,7 @@ function renderVaultInner(isDemo, data, error = null, isLoading = false) {
                 <th>${choose('تاريخ الإنشاء', 'Created At')}</th>
                 <th>${choose('الحجم', 'Size')}</th>
                 <th>${choose('التحقق', 'Integrity')}</th>
-                <th class="text-end" style="min-width:180px;">${choose('الإجراءات', 'Actions')}</th>
+                <th class="text-end">${choose('الإجراءات', 'Actions')}</th>
               </tr>
             </thead>
             <tbody>

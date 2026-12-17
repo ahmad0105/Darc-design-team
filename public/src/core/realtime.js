@@ -820,13 +820,20 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
             : `${window.location.origin}/#tasks?task=${encodeURIComponent(record.taskId)}`)
           : (record.projectId ? `${window.location.origin}/#project-detail?id=${encodeURIComponent(record.projectId)}` : window.location.href);
 
-        dispatchUniversalNotification({
-          title,
-          body: bodyMsg,
-          icon: '/favicon.ico',
-          tag: record.id || 'darc-alert',
-          url: notifUrl
-        }).catch(() => {});
+        let browserNotifDisabled = false;
+        try {
+          browserNotifDisabled = typeof localStorage !== 'undefined' && localStorage.getItem('darc_browser_notifications_enabled') === 'false';
+        } catch (_) {}
+
+        if (!browserNotifDisabled) {
+          dispatchUniversalNotification({
+            title,
+            body: bodyMsg,
+            icon: '/favicon.ico',
+            tag: record.id || 'darc-alert',
+            url: notifUrl
+          }).catch(() => {});
+        }
       }
     }
   }
@@ -1429,12 +1436,18 @@ export function initRealtimeConnection() {
     }
   });
 
-  // 7. Demo Sandbox 15-Minute Auto-Reset Watchdog
-  setInterval(() => {
-    if (isDemoSession()) {
-      triggerImmediateSync('demo_periodic_sync', true);
-    }
-  }, 60000);
+  // 7. Demo Sandbox Periodic Sync Watchdog (only when tab is visible)
+  if (!window._darcDemoWatchdogTimer) {
+    window._darcDemoWatchdogTimer = setInterval(() => {
+      if (isDemoSession() && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        triggerImmediateSync('demo_periodic_sync', true);
+      }
+    }, 60000);
+  }
+
+  window.addEventListener('darc:session-cleared', () => {
+    _recentLocalMutations.clear();
+  });
 }
 
 /**

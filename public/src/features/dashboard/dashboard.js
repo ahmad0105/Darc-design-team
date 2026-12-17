@@ -48,7 +48,8 @@ export function renderDashboard() {
   const userName = user.name || user.email || choose('مستخدم', 'User');
 
   const activeProjectsList = projects.filter((p) => !p.deletedAt && !p.deleted_at);
-  const activeTasks = tasks.filter((task) => !task.deletedAt && !task.deleted_at && task.status !== 'canceled');
+  const nonDeletedTasks = tasks.filter((task) => !task.deletedAt && !task.deleted_at);
+  const activeTasks = nonDeletedTasks.filter((task) => task.status !== 'canceled');
   const taskTotalWeight = activeTasks.reduce((sum, task) => sum + Number(task.weight || 1), 0);
   const projectTotalWeight = activeProjectsList.reduce((sum, project) => sum + (Number(project.totalWeight) || 0), 0);
   const portfolioProgress = taskTotalWeight
@@ -56,7 +57,7 @@ export function renderDashboard() {
     : (projectTotalWeight
       ? Math.round(activeProjectsList.reduce((sum, project) => sum + (Number(project.progress) || 0) * (Number(project.totalWeight) || 0), 0) / projectTotalWeight)
       : 0);
-  const attention = [...tasks].filter((task) => {
+  const attention = [...nonDeletedTasks].filter((task) => {
     if (isOverdue(task) || task.status === 'blocked') return true;
     if (task.dueDate) {
       const due = parseEndOfDay(task.dueDate);
@@ -72,11 +73,11 @@ export function renderDashboard() {
     return aTime - bTime;
   }).slice(0, 5);
   const activeUsers = users.filter((member) => member.status !== 'inactive');
-  const projectCount = stats.projectCount ?? projects.length;
-  const myTasksCount = stats.myTasks ?? tasks.filter(t => isTaskAssignedToUser(t, user.id)).length;
-  const overdueTasksCount = stats.overdueTasks ?? tasks.filter(isOverdue).length;
+  const projectCount = stats.projectCount ?? activeProjectsList.length;
+  const myTasksCount = stats.myTasks ?? nonDeletedTasks.filter(t => isTaskAssignedToUser(t, user.id)).length;
+  const overdueTasksCount = nonDeletedTasks.filter(isOverdue).length;
   const dueSoonCount = stats.dueSoon ?? 0;
-  const completedTasksCount = stats.completedTasks ?? tasks.filter(t => t.status === 'done').length;
+  const completedTasksCount = stats.completedTasks ?? nonDeletedTasks.filter(t => ['done', 'completed'].includes(t.status)).length;
 
   return `<div class="welcome-banner"><div class="welcome-copy"><p class="eyebrow">${choose('لوحة قيادة المشاريع', 'PROJECT COMMAND CENTER')}</p><h1>${getTimeBasedGreeting()}${state.lang === 'ar' ? '، ' : ', '}${esc(choose(userName.replace(/^م\.\s?/, ''), user.nameEn || userName))}</h1><p>${t('welcomeText')}</p></div><div class="welcome-status"><span>${t('portfolioHealth')}</span><strong>${portfolioProgress}%</strong><small>${choose('إنجاز المحفظة الموزون', 'Weighted portfolio progress')}</small></div></div>
     <div class="metrics-grid">${metricCard(t('activeProjects'), stats.activeProjects || 0, choose(`${projectCount} ${projectCount === 1 ? 'مشروع' : 'مشاريع'} إجمالًا`, `${projectCount} ${projectCount === 1 ? 'project' : 'projects'} total`), 'teal', 'building', 'up')}${metricCard(t('openTasks'), stats.openTasks ?? tasks.length, choose(`${myTasksCount} مسندة لك`, `${myTasksCount} assigned to you`), 'blue', 'checklist')}${metricCard(t('overdue'), overdueTasksCount, choose('تحتاج تصعيدًا ومتابعة', 'Needs escalation and follow-up'), 'red', overdueTasksCount ? 'alert' : 'check', overdueTasksCount ? 'alert' : '')}${metricCard(t('dueThisWeek'), dueSoonCount, choose('موعد قريب', 'Near-term due dates'), 'amber', 'clock')}</div>

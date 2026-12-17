@@ -149,24 +149,45 @@ app.post('/reset-password', async (c) => {
   const hashedNew = await hashPassword(newPassword);
   const nowIso = new Date().toISOString();
 
-  // B7: Atomic conditional update prevents TOCTOU double-use of the same reset token
+  // B7: Atomic conditional update prevents TOCTOU double-use of the same reset token.
+  // Never drop the token-match predicate on fallback retry, and require an updated row via .select('id').maybeSingle().
   const updatePayload = {
     password_hash: hashedNew,
     token_version: nextVer,
     custom_fields: newFields,
     updated_at: nowIso
   };
-  let updateQ = supabase.from('users').update(updatePayload).eq('id', user.id);
-  if (typeof updateQ.eq === 'function' && user.custom_fields?.resetTokenHash) {
-    updateQ = updateQ.eq('custom_fields->>resetTokenHash', tokenHash);
-  }
-  let updateRes = await updateQ;
+  const runConditionalResetUpdate = async (payloadObj) => {
+    let q = supabase.from('users').update(payloadObj).eq('id', user.id);
+    if (typeof q.eq === 'function') {
+      if (user.custom_fields?.resetTokenHash) {
+        q = q.eq('custom_fields->>resetTokenHash', tokenHash);
+      } else if (user.custom_fields?.resetToken) {
+        q = q.eq('custom_fields->>resetToken', token);
+      }
+    }
+    if (typeof q.select === 'function') {
+      const sel = q.select('id');
+      if (typeof sel.maybeSingle === 'function') {
+        return await sel.maybeSingle();
+      }
+      return await sel;
+    }
+    return await q;
+  };
+
+  let updateRes = await runConditionalResetUpdate(updatePayload);
   if (updateRes?.error && (updateRes.error.code === '42703' || updateRes.error.code === 'PGRST204' || String(updateRes.error.message || '').includes('token_version'))) {
     delete updatePayload.token_version;
-    updateRes = await supabase.from('users').update(updatePayload).eq('id', user.id);
+    updateRes = await runConditionalResetUpdate(updatePayload);
   }
   if (updateRes?.error) {
     return c.json({ error: 'فشل تحديث كلمة المرور، يرجى المحاولة لاحقاً.' }, 500);
+  }
+  const updatedRow = Array.isArray(updateRes?.data) ? updateRes.data[0] : updateRes?.data;
+  if (updateRes && Object.prototype.hasOwnProperty.call(updateRes, 'data') && updatedRow === null) {
+    recordAuthFailure(ip);
+    return c.json({ error: 'الرابط منتهي الصلاحية أو تم استخدامه مسبقاً.' }, 400);
   }
 
   clearAuthFailure(ip);

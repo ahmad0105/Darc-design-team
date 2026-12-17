@@ -25,46 +25,86 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install PostgreSQL Client Tools
+      - name: Install PostgreSQL 17 Client Tools (PGDG)
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-client
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg lsb-release
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          pg_dump --version
 
-      - name: Extract Atomic Database Dump & Encrypt (AES-256-CBC)
+      - name: Extract Atomic Database Dump, Validate & Encrypt (AES-256-CBC)
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
+          set -euo pipefail
+
           if [ -z "$SUPABASE_DB_URL" ]; then
-            echo "❌ ERROR: SUPABASE_DB_URL secret is not set."
+            echo "ERROR: SUPABASE_DB_URL secret is not set."
             exit 1
           fi
           if [ -z "$BACKUP_ENCRYPTION_KEY" ]; then
-            echo "❌ ERROR: BACKUP_ENCRYPTION_KEY secret is not set."
+            echo "ERROR: BACKUP_ENCRYPTION_KEY secret is not set."
             exit 1
           fi
 
           TIMESTAMP=$(date -u +"%Y-%m-%d_%H-%M-UTC")
           BACKUP_NAME="darc_backup_${TIMESTAMP}"
-          echo "TIMESTAMP=${TIMESTAMP}" >> $GITHUB_ENV
-          echo "BACKUP_NAME=${BACKUP_NAME}" >> $GITHUB_ENV
+          echo "TIMESTAMP=${TIMESTAMP}" >> "$GITHUB_ENV"
+          echo "BACKUP_NAME=${BACKUP_NAME}" >> "$GITHUB_ENV"
 
-          echo "📦 Extracting consistent database dump from Supabase..."
-          pg_dump --clean --if-exists --no-owner --no-privileges -d "$SUPABASE_DB_URL" | gzip -9 > "${BACKUP_NAME}.sql.gz"
+          echo "Extracting consistent database dump from Supabase..."
+          pg_dump --clean --if-exists --no-owner --no-privileges --schema=public -d "$SUPABASE_DB_URL" -f "${BACKUP_NAME}.sql"
 
-          echo "🔒 Encrypting backup with OpenSSL AES-256-CBC (PBKDF2 100k iterations)..."
+          # Strict non-empty SQL dump validation (prevents uploading empty 0.05 KB corrupt snapshots)
+          SQL_SIZE=$(stat -c%s "${BACKUP_NAME}.sql" 2>/dev/null || wc -c < "${BACKUP_NAME}.sql")
+          echo "Raw SQL dump size: ${SQL_SIZE} bytes"
+          if [ "${SQL_SIZE}" -lt 1024 ]; then
+            echo "ERROR: Raw SQL dump is too small (${SQL_SIZE} bytes < 1024 bytes). Aborting backup."
+            rm -f "${BACKUP_NAME}.sql"
+            exit 1
+          fi
+          if ! grep -qE "(PostgreSQL database dump|CREATE TABLE|INSERT INTO|COPY )" "${BACKUP_NAME}.sql"; then
+            echo "ERROR: Dump file does not contain valid PostgreSQL schema/data statements. Aborting backup."
+            rm -f "${BACKUP_NAME}.sql"
+            exit 1
+          fi
+
+          echo "Compressing SQL dump with gzip -9..."
+          gzip -9 -c "${BACKUP_NAME}.sql" > "${BACKUP_NAME}.sql.gz"
+          rm -f "${BACKUP_NAME}.sql"
+
+          GZ_SIZE=$(stat -c%s "${BACKUP_NAME}.sql.gz" 2>/dev/null || wc -c < "${BACKUP_NAME}.sql.gz")
+          if [ "${GZ_SIZE}" -lt 256 ]; then
+            echo "ERROR: Compressed dump is too small (${GZ_SIZE} bytes < 256 bytes). Aborting backup."
+            rm -f "${BACKUP_NAME}.sql.gz"
+            exit 1
+          fi
+
+          echo "Encrypting backup with OpenSSL AES-256-CBC (PBKDF2 100k iterations)..."
           openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000 \
             -in "${BACKUP_NAME}.sql.gz" \
             -out "${BACKUP_NAME}.sql.gz.enc" \
             -pass env:BACKUP_ENCRYPTION_KEY
 
-          echo "🛡️ Generating SHA-256 integrity checksum..."
-          sha256sum "${BACKUP_NAME}.sql.gz.enc" > "${BACKUP_NAME}.sql.gz.enc.sha256"
-
-          # Remove unencrypted plain archive immediately
           rm -f "${BACKUP_NAME}.sql.gz"
 
-          echo "✅ Encrypted artifact ready: ${BACKUP_NAME}.sql.gz.enc ($(du -h "${BACKUP_NAME}.sql.gz.enc" | cut -f1))"
+          ENC_SIZE=$(stat -c%s "${BACKUP_NAME}.sql.gz.enc" 2>/dev/null || wc -c < "${BACKUP_NAME}.sql.gz.enc")
+          if [ "${ENC_SIZE}" -lt 256 ]; then
+            echo "ERROR: Encrypted artifact is unexpectedly small (${ENC_SIZE} bytes < 256 bytes). Aborting backup."
+            rm -f "${BACKUP_NAME}.sql.gz.enc"
+            exit 1
+          fi
+
+          echo "Generating SHA-256 integrity checksum..."
+          sha256sum "${BACKUP_NAME}.sql.gz.enc" > "${BACKUP_NAME}.sql.gz.enc.sha256"
+
+          echo "Encrypted artifact ready: ${BACKUP_NAME}.sql.gz.enc ($(du -h "${BACKUP_NAME}.sql.gz.enc" | cut -f1), ${ENC_SIZE} bytes)"
 
       - name: Archive Encrypted Backup as GitHub Artifact (30-day Retention)
         uses: actions/upload-artifact@v7
@@ -74,7 +114,7 @@ jobs:
             darc_backup_*.sql.gz.enc
             darc_backup_*.sql.gz.enc.sha256
           retention-days: 30
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: "Upload Encrypted Artifacts to Google Drive (Dual Auth: 5TB Account / Service Account)"
         env:
@@ -85,9 +125,10 @@ jobs:
           GDRIVE_CLIENT_EMAIL: ${{ secrets.GDRIVE_CLIENT_EMAIL }}
           GDRIVE_PRIVATE_KEY: ${{ secrets.GDRIVE_PRIVATE_KEY }}
         run: |
+          set -euo pipefail
           node .github/scripts/upload-to-gdrive.mjs darc_backup_*.sql.gz.enc darc_backup_*.sql.gz.enc.sha256
 
       - name: Cleanup Temporary Artifacts
         if: always()
         run: |
-          rm -f darc_backup_*.sql.gz*
+          rm -f darc_backup_*.sql*

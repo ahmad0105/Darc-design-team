@@ -231,15 +231,16 @@ export async function recordLoginDevice(c, supabase, user, opts = {}) {
 }
 
 /**
- * Updates the active jti/session_id_hash on sliding session refresh and revokes the previous jti
- * so single-device revocation remains accurate across sliding refreshes (B3).
+ * Updates the active jti/session_id_hash on sliding session refresh while keeping the same sid.
+ * Intentionally does NOT revoke oldJti immediately so concurrent in-flight browser requests
+ * carrying oldJti succeed cleanly on Day 5; explicit logout or device revoke invalidates the
+ * entire sid family (blocking both oldJti and newJti immediately).
  */
-export async function updateDeviceSessionOnRefresh(supabase, userId, { sid = null, oldJti = null, newJti = null, oldExp = 0 } = {}) {
+export async function updateDeviceSessionOnRefresh(supabase, userId, { sid = null, oldJti = null, newJti = null } = {}) {
   if (!supabase || !userId || !newJti) return;
   const nowIso = new Date().toISOString();
   const newHash = hashSessionJti(newJti);
 
-  // 1. Update matching device row in user_login_devices by sid or oldJti
   try {
     const table = supabase.from?.('user_login_devices');
     if (table && typeof table.update === 'function') {
@@ -254,11 +255,6 @@ export async function updateDeviceSessionOnRefresh(supabase, userId, { sid = nul
       }
     }
   } catch (_) {}
-
-  // 2. Revoke the superseded JTI so it cannot be replayed during the remaining 48h window
-  if (oldJti && oldJti !== newJti) {
-    await persistSessionRevocation(supabase, { userId, jti: oldJti, exp: oldExp }).catch(() => {});
-  }
 }
 
 export async function listUserDevices(supabase, userId, { currentJti = null, currentSid = null, isImpersonated = false } = {}) {

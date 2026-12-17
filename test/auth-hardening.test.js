@@ -209,7 +209,7 @@ test('--- Backend Auth, Cookies & Session Hardening Suite (B1-B16) ---', async (
     assert.strictEqual(r4.status, 403, 'Impersonated session must not invoke logout-all');
   });
 
-  await t.test('B3 & B6: Stable sid + sliding refresh updates device jti and revokes superseded jti; device revoke blocks entire sid family', async () => {
+  await t.test('B3 & B6: Sliding refresh preserves concurrent oldJti requests while device revoke blocks both oldJti and newJti via sid', async () => {
     const db = makeHardeningDb({
       usr_sid: { id: 'usr_sid', name: 'SID User', email: 'sid@darc-design.bond', role_id: 'team_member', status: 'active', token_version: 1, custom_fields: { tokenVersion: 1 } }
     });
@@ -223,13 +223,95 @@ test('--- Backend Auth, Cookies & Session Hardening Suite (B1-B16) ---', async (
     assert.strictEqual(rec.ok, true);
     assert.strictEqual(rec.sid, sid);
 
-    await updateDeviceSessionOnRefresh(db, 'usr_sid', { sid, oldJti: 'jti_old_1', newJti: 'jti_new_2', oldExp: Math.floor(Date.now() / 1000) + 3600 });
+    // Sliding refresh updates device jti to jti_new_2 WITHOUT revoking jti_old_1 immediately
+    await updateDeviceSessionOnRefresh(db, 'usr_sid', { sid, oldJti: 'jti_old_1', newJti: 'jti_new_2' });
     assert.strictEqual(db._loginDevices[0].jti, 'jti_new_2', 'Device jti must update on sliding refresh');
-    assert.ok(db._revokedSessions.some((r) => r.jti === 'jti_old_1'), 'Superseded jti must be revoked on sliding refresh');
+    assert.strictEqual(db._revokedSessions.some((r) => r.jti === 'jti_old_1'), false, 'oldJti must NOT be revoked immediately on sliding refresh (prevents concurrent in-flight 401 logout)');
 
+    // Concurrent in-flight request with oldJti succeeds
+    const nowSec = Math.floor(Date.now() / 1000);
+    const oldJwt = await sign({ userId: 'usr_sid', roleId: 'team_member', v: 1, jti: 'jti_old_1', sid, exp: nowSec + 3600 }, SECRET, 'HS256');
+    const newJwt = await sign({ userId: 'usr_sid', roleId: 'team_member', v: 1, jti: 'jti_new_2', sid, exp: nowSec + 5 * 24 * 3600 }, SECRET, 'HS256');
+    const env = { JWT_SECRET: SECRET, ENVIRONMENT: 'production', _db: db };
+
+    const inflightRes = await worker.fetch(new Request('https://api.darc-design.bond/api/auth/devices', {
+      headers: { Cookie: `${HOST_SESSION_COOKIE_NAME}=${oldJwt}` }
+    }), env);
+    assert.strictEqual(inflightRes.status, 200, 'Concurrent in-flight request carrying oldJti must succeed during sliding refresh');
+
+    // Explicit device revoke invalidates the entire sid family -> BOTH oldJti and newJti are rejected with 401
     const revRes = await revokeUserDevice(db, 'usr_sid', rec.deviceId);
     assert.strictEqual(revRes.ok, true);
     assert.ok(db._revokedSessions.some((r) => r.sid === sid), 'Revoking device must persist sid revocation');
+
+    const afterRevokeOld = await worker.fetch(new Request('https://api.darc-design.bond/api/auth/devices', {
+      headers: { Cookie: `${HOST_SESSION_COOKIE_NAME}=${oldJwt}` }
+    }), env);
+    assert.strictEqual(afterRevokeOld.status, 401, 'oldJti must be rejected after sid device revoke');
+
+    const afterRevokeNew = await worker.fetch(new Request('https://api.darc-design.bond/api/auth/devices', {
+      headers: { Cookie: `${HOST_SESSION_COOKIE_NAME}=${newJwt}` }
+    }), env);
+    assert.strictEqual(afterRevokeNew.status, 401, 'newJti must be rejected after sid device revoke');
+  });
+
+  await t.test('B7: Concurrent /reset-password TOCTOU request with 0 rows updated returns 400', async () => {
+    const cryptoMod = await import('node:crypto');
+    const rawToken = 'abcdef0123456789abcdef0123456789';
+    const tokenHash = cryptoMod.createHash('sha256').update(rawToken).digest('hex');
+    const raceDb = {
+      from: (table) => {
+        if (table === 'users') {
+          return {
+            select: () => ({
+              or: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: 'usr_race_1',
+                    email: 'race@darc-design.bond',
+                    role_id: 'team_member',
+                    status: 'active',
+                    custom_fields: {
+                      tokenVersion: 1,
+                      resetTokenHash: tokenHash,
+                      resetExpiresAt: new Date(Date.now() + 600000).toISOString()
+                    }
+                  },
+                  error: null
+                })
+              })
+            }),
+            update: () => {
+              const chain = {
+                eq: () => chain,
+                select: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }) // Simulates 0 rows matched (already consumed by concurrent request)
+                })
+              };
+              return chain;
+            }
+          };
+        }
+        return { insert: async () => ({ data: null, error: null }) };
+      }
+    };
+
+    const res = await worker.fetch(new Request('https://api.darc-design.bond/api/auth/reset-password', {
+      method: 'POST',
+      headers: { Origin: 'https://panel.darc-design.bond', 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.44' },
+      body: JSON.stringify({ token: rawToken, newPassword: 'StrongPassword#2026' })
+    }), { JWT_SECRET: SECRET, ENVIRONMENT: 'production', _db: raceDb });
+
+    assert.strictEqual(res.status, 400, 'Concurrent second reset-password with 0 updated rows must return 400');
+  });
+
+  await t.test('DR Backup Workflow: enforces PG17 client, pipefail, non-empty SQL dump validation, and min size check', () => {
+    const yml = fs.readFileSync('.github/workflows/database-backup.yml', 'utf8');
+    assert.ok(yml.includes('set -euo pipefail'), 'Backup workflow must enforce set -euo pipefail');
+    assert.ok(yml.includes('postgresql-client-17'), 'Backup workflow must install postgresql-client-17 to match Supabase PG 17');
+    assert.ok(!yml.includes('pg_dump --clean --if-exists --no-owner --no-privileges -d "$SUPABASE_DB_URL" | gzip'), 'Backup workflow must not pipe pg_dump directly to gzip without validation');
+    assert.ok(yml.includes('-lt 1024'), 'Backup workflow must reject raw SQL dumps smaller than 1024 bytes');
+    assert.ok(yml.includes('-lt 256'), 'Backup workflow must reject compressed/encrypted backups smaller than 256 bytes');
   });
 
   await t.test('B4: Invite & Activate strictly require user.status === pending', async () => {

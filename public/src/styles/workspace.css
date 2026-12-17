@@ -169,6 +169,23 @@
   transform: translateY(0);
   pointer-events: auto;
 }
+.team-member-chip-clickable:hover {
+  border-color: var(--brand-teal) !important;
+  background: var(--mint) !important;
+}
+.team-tooltip-member-clickable:hover {
+  border-color: var(--teal) !important;
+  background: var(--teal-subtle) !important;
+}
+.project-card-team-popup-row:hover {
+  background: var(--surface-soft);
+}
+.btn-comment-edit:hover {
+  color: var(--blue) !important;
+}
+.btn-comment-delete:hover {
+  color: var(--red) !important;
+}
 
 @media (min-width: 1280px) {
   .board {

@@ -11,7 +11,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'https://darc-cloud-backend.ahmad-hashmi-c.workers.dev',
+        target: 'https://api.darc-design.bond',
         changeOrigin: true
       }
     }
@@ -20,7 +20,7 @@ export default defineConfig({
     port: 4173,
     proxy: {
       '/api': {
-        target: 'https://darc-cloud-backend.ahmad-hashmi-c.workers.dev',
+        target: 'https://api.darc-design.bond',
         changeOrigin: true
       }
     }

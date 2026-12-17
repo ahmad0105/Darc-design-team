@@ -573,12 +573,12 @@ app.use('/api/*', async (c, next) => {
           };
           const newToken = await sign(refreshedPayload, c.env.JWT_SECRET, 'HS256');
           setSessionCookie(c, newToken, nextTtl);
-          // B3: Keep user_login_devices.jti in sync & revoke superseded jti
+          // B3: Keep user_login_devices.jti in sync under the same sid without revoking oldJti immediately
+          // (so concurrent in-flight browser requests on Day 5 never get 401; logout/revoke invalidates the entire sid)
           runInBackground(c, updateDeviceSessionOnRefresh(supabase, payload.userId, {
             sid: refreshedPayload.sid,
             oldJti: payload.jti || null,
-            newJti,
-            oldExp: payload.exp
+            newJti
           }).catch(() => {}));
         }
       } catch (refreshErr) {

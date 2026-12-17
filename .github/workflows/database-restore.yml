@@ -50,23 +50,39 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install PostgreSQL Client Tools
+      - name: Install PostgreSQL 17 Client Tools (PGDG)
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-client
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg lsb-release
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          pg_dump --version
 
       - name: "Pre-Restore Safety Snapshot (Rollback Insurance)"
         if: ${{ !github.event.inputs.dry_run }}
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          echo "🛡️ Taking immediate atomic pre-restore snapshot of current production database..."
+          set -euo pipefail
+          echo "Taking immediate atomic pre-restore snapshot of current production database..."
           PRE_TIMESTAMP=$(date -u +"%Y-%m-%d_%H-%M-UTC")
           PRE_BACKUP="pre_restore_safety_snapshot_${PRE_TIMESTAMP}"
-          echo "PRE_BACKUP=${PRE_BACKUP}" >> $GITHUB_ENV
+          echo "PRE_BACKUP=${PRE_BACKUP}" >> "$GITHUB_ENV"
 
-          pg_dump --clean --if-exists --no-owner --no-privileges -d "$SUPABASE_DB_URL" | gzip -9 > "${PRE_BACKUP}.sql.gz"
-          echo "✅ Safety snapshot taken: ${PRE_BACKUP}.sql.gz ($(du -h "${PRE_BACKUP}.sql.gz" | cut -f1))"
+          pg_dump --clean --if-exists --no-owner --no-privileges --schema=public -d "$SUPABASE_DB_URL" -f "${PRE_BACKUP}.sql"
+          PRE_SIZE=$(stat -c%s "${PRE_BACKUP}.sql" 2>/dev/null || wc -c < "${PRE_BACKUP}.sql")
+          if [ "${PRE_SIZE}" -lt 1024 ]; then
+            echo "ERROR: Pre-restore safety snapshot is too small (${PRE_SIZE} bytes). Aborting restore."
+            rm -f "${PRE_BACKUP}.sql"
+            exit 1
+          fi
+          gzip -9 -c "${PRE_BACKUP}.sql" > "${PRE_BACKUP}.sql.gz"
+          rm -f "${PRE_BACKUP}.sql"
+          echo "Safety snapshot taken: ${PRE_BACKUP}.sql.gz ($(du -h "${PRE_BACKUP}.sql.gz" | cut -f1))"
 
       - name: Archive Pre-Restore Safety Snapshot as Artifact (30-day Retention)
         if: ${{ !github.event.inputs.dry_run }}

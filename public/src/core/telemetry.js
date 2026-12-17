@@ -205,10 +205,11 @@ if (typeof window !== 'undefined') {
     recordBreadcrumb('navigation', `الانتقال إلى: ${sanitizeTelemetryRoute(window.location.hash || '#dashboard')}`);
   });
 
-  // Clear in-memory breadcrumbs and error throttles on session logout/expiry
+  // Clear in-memory breadcrumbs, latency samples, and error throttles on session logout/expiry
   window.addEventListener('darc:session-cleared', () => {
     _breadcrumbs.length = 0;
     _clientErrorThrottle.clear();
+    _apiLatencySamples.length = 0;
   });
 
   // 5D Flight Recorder: UI Click Interception (Buttons, Nav items, Modals)
@@ -273,14 +274,19 @@ if (typeof window !== 'undefined') {
   // Global uncaught runtime error & promise rejection capture across all SPA views/services
   if (!window.__DARC_GLOBAL_ERR_HOOKED__) {
     window.__DARC_GLOBAL_ERR_HOOKED__ = true;
+    const isBrowserExtensionOrigin = (text = '') => /(chrome-extension|moz-extension|safari-extension|safari-web-extension):\/\//i.test(String(text || ''));
+
     window.addEventListener('error', (event) => {
       try {
         const msg = String(event?.message || event?.error?.message || '');
+        const filename = String(event?.filename || '');
+        const stack = String(event?.error?.stack || '');
         if (!msg || msg === 'Script error.' || msg.includes('ResizeObserver loop')) return;
+        if (isBrowserExtensionOrigin(filename) || isBrowserExtensionOrigin(stack) || isBrowserExtensionOrigin(msg)) return;
         const errObj = event.error instanceof Error
           ? event.error
           : Object.assign(new Error(msg), {
-              stack: event?.filename ? `at ${event.filename}:${event.lineno || 0}:${event.colno || 0}` : ''
+              stack: filename ? `at ${filename}:${event.lineno || 0}:${event.colno || 0}` : ''
             });
         const currentHash = sanitizeTelemetryRoute(window.location.hash || `#${state.view || 'dashboard'}`);
         reportClientError(errObj, {
@@ -300,7 +306,9 @@ if (typeof window !== 'undefined') {
         // Skip expected auth/validation 4xx errors already handled in UI flows
         if (reason?.status && reason.status >= 400 && reason.status < 500) return;
         const msg = String(reason?.message || reason || '');
+        const stack = String(reason?.stack || '');
         if (!msg || msg.includes('ResizeObserver loop')) return;
+        if (isBrowserExtensionOrigin(stack) || isBrowserExtensionOrigin(msg)) return;
         const errObj = reason instanceof Error ? reason : new Error(msg);
         const currentHash = sanitizeTelemetryRoute(window.location.hash || `#${state.view || 'dashboard'}`);
         reportClientError(errObj, {

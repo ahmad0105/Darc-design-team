@@ -6,7 +6,7 @@
 # This eliminates CORS issues and third-party cookie blocks completely!
 [[redirects]]
   from = "/api/*"
-  to = "https://darc-cloud-backend.ahmad-hashmi-c.workers.dev/api/:splat"
+  to = "https://api.darc-design.bond/api/:splat"
   status = 200
 
 # Single Page Application (SPA) routing fallback rule
@@ -27,7 +27,7 @@
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=()"
     Cross-Origin-Opener-Policy = "same-origin-allow-popups"
     Cross-Origin-Resource-Policy = "same-origin"
-    Content-Security-Policy = "default-src 'self' https://*.darc-design.bond https://darc-design.bond; script-src 'self' https://*.darc-design.bond https://darc-design.bond https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.darc-design.bond https://darc-design.bond https://darc-cloud-backend.ahmad-hashmi-c.workers.dev https://*.googleusercontent.com https://drive.google.com https://docs.google.com https://*.supabase.co https://fonts.gstatic.com; media-src 'self' blob: data: https://*.darc-design.bond https://darc-design.bond https://darc-cloud-backend.ahmad-hashmi-c.workers.dev https://*.googleusercontent.com https://drive.google.com; connect-src 'self' data: blob: https://*.darc-design.bond https://darc-design.bond https://darc-cloud-backend.ahmad-hashmi-c.workers.dev wss://*.supabase.co https://*.supabase.co https://challenges.cloudflare.com https://static.cloudflareinsights.com https://*.googleapis.com https://*.googleusercontent.com https://drive.google.com https://docs.google.com; frame-src 'self' blob: https://*.darc-design.bond https://darc-design.bond https://darc-cloud-backend.ahmad-hashmi-c.workers.dev https://challenges.cloudflare.com https://drive.google.com https://docs.google.com https://*.googleusercontent.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+    Content-Security-Policy = "default-src 'self' https://*.darc-design.bond https://darc-design.bond; script-src 'self' https://*.darc-design.bond https://darc-design.bond https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.darc-design.bond https://darc-design.bond https://*.googleusercontent.com https://drive.google.com https://docs.google.com https://*.supabase.co https://fonts.gstatic.com; media-src 'self' blob: data: https://*.darc-design.bond https://darc-design.bond https://*.googleusercontent.com https://drive.google.com; connect-src 'self' data: blob: https://*.darc-design.bond https://darc-design.bond wss://*.supabase.co https://*.supabase.co https://challenges.cloudflare.com https://static.cloudflareinsights.com https://*.googleapis.com https://*.googleusercontent.com https://drive.google.com https://docs.google.com; frame-src 'self' blob: https://*.darc-design.bond https://darc-design.bond https://challenges.cloudflare.com https://drive.google.com https://docs.google.com https://*.googleusercontent.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
 
 # Service Worker should never be cached permanently
 [[headers]]

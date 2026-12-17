@@ -444,7 +444,7 @@ const CACHEABLE_PREVIEW_EXTS = new Set([
   'mp3', 'wav', 'm4a', 'ogg', 'oga', 'aac',
   'csv', 'txt', 'json', 'md', 'ics', 'dxf'
 ]);
-const MAX_CACHEABLE_PREVIEW_BYTES = 25 * 1024 * 1024;
+const MAX_CACHEABLE_PREVIEW_BYTES = 12 * 1024 * 1024;
 
 export function isCacheablePreviewBlob(filename, mimeType = '', size = 0) {
   const numericSize = Number(size) || 0;
@@ -1228,9 +1228,9 @@ export function matchesTaskFilters(task) {
 }
 
 // Enterprise Bounded LRU Document Blob Cache (OWASP Client Memory Exhaustion Guard)
-const MAX_BLOB_CACHE_SIZE = 24;
-const MAX_BLOB_CACHE_BYTES = 150 * 1024 * 1024;
-const BLOB_TTL_MS = 15 * 60 * 1000; // 15 minutes sliding TTL
+const MAX_BLOB_CACHE_SIZE = 8;
+const MAX_BLOB_CACHE_BYTES = 30 * 1024 * 1024; // 30 MB hard cap to keep browser tab memory well below 120 MB
+const BLOB_TTL_MS = 5 * 60 * 1000; // 5 minutes sliding TTL
 
 class DocumentBlobManager {
   constructor(maxSize = MAX_BLOB_CACHE_SIZE, maxBytes = MAX_BLOB_CACHE_BYTES) {
@@ -1287,6 +1287,7 @@ class DocumentBlobManager {
 
   set(key, blobUrl, size = 0) {
     if (!key || typeof blobUrl !== 'string' || !blobUrl.startsWith('blob:')) return;
+    this.pruneExpired();
     const numericSize = Number(size);
     const safeSize = Number.isFinite(numericSize) && numericSize > 0 ? numericSize : 0;
 
@@ -1348,6 +1349,16 @@ class DocumentBlobManager {
     }
   }
 
+  pruneExpired() {
+    const now = Date.now();
+    for (const [key, entry] of Array.from(this.cache.entries())) {
+      if (!this.pinned.has(key) && now - entry.timestamp > BLOB_TTL_MS) {
+        this.cache.delete(key);
+        if (entry?.url) this._safeRevoke(entry.url);
+      }
+    }
+  }
+
   clear() {
     const urls = new Set();
     for (const entry of this.cache.values()) {
@@ -1366,4 +1377,12 @@ class DocumentBlobManager {
 export const docBlobManager = new DocumentBlobManager();
 if (typeof window !== 'undefined') {
   window.__docBlobCache = docBlobManager;
+  if (typeof document !== 'undefined' && !window.__darcBlobPruneBound) {
+    window.__darcBlobPruneBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        docBlobManager.pruneExpired();
+      }
+    });
+  }
 }
