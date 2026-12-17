@@ -1,6 +1,6 @@
 import { state } from './state.js';
 import { generatePrefixedId, enqueueOfflineMutation, simulateOfflineMutation, clearOfflineBootstrap } from './offline.js';
-import { choose, hasSessionIndicator, setSessionIndicator, docBlobManager } from './utils.js';
+import { choose, hasSessionIndicator, setSessionIndicator, docBlobManager, docDiskCache } from './utils.js';
 import { showToast } from '../shared/ui.js';
 import { recordBreadcrumb, recordApiLatency, reportClientError, inferServiceTag } from './telemetry.js';
 
@@ -103,6 +103,9 @@ export async function clearAllClientSessionData({ broadcast = true, reason = 'lo
   }
   try {
     await clearOfflineBootstrap();
+  } catch (e) {}
+  try {
+    await docDiskCache.clear();
   } catch (e) {}
 
   state._adminPasskeys = null;

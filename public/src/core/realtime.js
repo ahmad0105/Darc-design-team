@@ -945,15 +945,26 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
 /**
  * Debounced silent state synchronization using ETag validation (Fallback reconciler)
  */
+let _lastRealtimeSyncTs = 0;
+
 export function triggerImmediateSync(source = 'realtime', immediate = false) {
   if (!isAuthenticated()) return;
   if (_isHibernating && source !== 'tab_visible' && source !== 'user_active' && source !== 'online') return;
-  if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof document !== 'undefined' && (document.hidden || document.visibilityState !== 'visible')) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   if (!state.data || !state.view) return;
+
+  // Cooldown passive visibility/focus/pageshow sync triggers to once per 20 seconds
+  if ((source === 'tab_visible' || source === 'focus' || source === 'pageshow' || source === 'wake_up') && (Date.now() - _lastRealtimeSyncTs) < 20000) {
+    return;
+  }
 
   if (_syncDebounceTimer) clearTimeout(_syncDebounceTimer);
 
   const runSync = async () => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    _lastRealtimeSyncTs = Date.now();
     try {
       await loadData(true); // Silent high-performance ETag sync (HTTP 304 if unchanged)
       updateNotificationDotInDom();

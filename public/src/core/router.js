@@ -355,7 +355,31 @@ export function switchView(view, projectId = undefined, options = {}) {
 
 export async function refreshView(silent = false) { try { await loadData(silent); } catch (error) { showToast(error.message, true); } }
 
+let _inFlightLoadData = null;
+
 export async function loadData(silent = false) {
+  // Pause silent background bootstrap refreshes when tab is hidden or browser is offline
+  if (silent) {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      return state.data;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return state.data;
+    }
+  }
+
+  // Deduplicate concurrent loadData() calls so rapid navigation/focus never bursts /api/bootstrap
+  if (_inFlightLoadData) {
+    return _inFlightLoadData;
+  }
+
+  _inFlightLoadData = _loadDataImpl(silent).finally(() => {
+    _inFlightLoadData = null;
+  });
+  return _inFlightLoadData;
+}
+
+async function _loadDataImpl(silent = false) {
   try {
     const hasSession = hasSessionIndicator();
     if (!hasSession) {

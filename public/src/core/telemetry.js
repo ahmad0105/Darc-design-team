@@ -446,6 +446,12 @@ export async function reportClientError(error, context = {}) {
 }
 
 export async function sendHeartbeat(isPriority = false, useBeacon = false) {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  // Never fire non-beacon heartbeats while tab is hidden or Data Saver is enabled
+  if (!useBeacon) {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (typeof navigator !== 'undefined' && navigator.connection?.saveData && !isPriority) return;
+  }
   const now = Date.now();
   const elapsedSinceSync = Math.max(5, Math.round((now - _lastSyncTime) / 1000));
   _lastSyncTime = now;
@@ -567,15 +573,25 @@ if (typeof window !== 'undefined') {
 export function initTelemetryEngine() {
   if (_heartbeatTimer) clearInterval(_heartbeatTimer);
   const isDataSaver = typeof navigator !== 'undefined' && Boolean(navigator.connection?.saveData);
-  const baseInterval = isDataSaver ? 90000 : 45000;
+  const baseInterval = 75000; // Conservative 75s cadence while visible & active
 
-  // Send initial heartbeat after 300ms of loading so bounce visits on login are captured immediately
-  setTimeout(() => sendHeartbeat(false), 300);
+  // Respect browser Data Saver: skip periodic telemetry heartbeats completely
+  if (isDataSaver) {
+    return;
+  }
 
-  // Adaptive telemetry heartbeat: skips pings when tab is idle (>2 min), hidden, or another sibling tab just synced
+  // Send initial heartbeat after 500ms of loading only if visible & online
+  setTimeout(() => {
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      sendHeartbeat(false);
+    }
+  }, 500);
+
+  // Adaptive telemetry heartbeat: skips pings when tab is idle (>90s), hidden, offline, or another sibling tab just synced
   _heartbeatTimer = setInterval(() => {
+    if (typeof navigator !== 'undefined' && (!navigator.onLine || navigator.connection?.saveData)) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      const isIdle = (Date.now() - _lastTelemetryActivity) > (2 * 60 * 1000);
+      const isIdle = (Date.now() - _lastTelemetryActivity) > 90000;
       const isRecentExternalSync = (Date.now() - _lastSyncTime) < (baseInterval * 0.8);
       if (!isIdle && !isRecentExternalSync) {
         sendHeartbeat(false);

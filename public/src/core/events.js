@@ -4817,7 +4817,10 @@ export function startLiveSync() {
   };
 
   const runPoll = async () => {
-    if (typeof document !== 'undefined' && document.hidden) {
+    if (
+      (typeof document !== 'undefined' && (document.hidden || document.visibilityState !== 'visible')) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine)
+    ) {
       if (_pollTimer) {
         clearTimeout(_pollTimer);
         _pollTimer = null;
@@ -4865,9 +4868,15 @@ export function startLiveSync() {
 
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && state.data?.user && state.view && state.view !== 'login') {
+      if (document.visibilityState === 'visible' && state.data?.user && state.view && state.view !== 'login') {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
         markUserActive();
-        runPoll();
+        // Enforce 20s cooldown on tab return so rapid tab switching never triggers bootstrap bursts
+        if ((Date.now() - _lastPollTime) > 20000) {
+          runPoll();
+        } else if (!_pollTimer) {
+          scheduleNextPoll();
+        }
       }
     });
   }

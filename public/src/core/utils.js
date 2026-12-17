@@ -1375,8 +1375,184 @@ class DocumentBlobManager {
 }
 
 export const docBlobManager = new DocumentBlobManager();
+
+// Tier-2 Persistent Disk Cache (Browser Cache API + LRU metadata index)
+// Keeps RAM low (<=30 MB) while eliminating re-downloads across sessions & enabling offline previews
+const DISK_CACHE_NAME = 'darc-doc-disk-cache-v1';
+const DISK_LRU_KEY = 'darc_doc_disk_lru_v1';
+const DISK_MAX_BYTES = 150 * 1024 * 1024; // 150 MB total disk budget
+const DISK_MAX_FILES = 40;
+const DISK_MAX_SINGLE_FILE_BYTES = 50 * 1024 * 1024; // 50 MB max per file
+const DISK_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7-day TTL
+const DISK_QUOTA_HEADROOM_BYTES = 50 * 1024 * 1024; // 50 MB safety headroom
+
+class DocumentDiskCache {
+  isAvailable() {
+    return typeof caches !== 'undefined' && typeof caches.open === 'function' && typeof Response !== 'undefined';
+  }
+
+  buildKey(doc) {
+    if (!doc) return '';
+    const id = String(doc.id || doc.originalName || '').trim();
+    if (!id) return '';
+    const ver = String(doc.version || doc.updatedAt || doc.updated_at || doc.createdAt || 'v1').trim();
+    return `https://darc-disk-cache.local/doc/${encodeURIComponent(id)}?v=${encodeURIComponent(ver)}`;
+  }
+
+  _readIndex() {
+    try {
+      if (typeof localStorage === 'undefined') return [];
+      const raw = localStorage.getItem(DISK_LRU_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  _writeIndex(entries) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(DISK_LRU_KEY, JSON.stringify(entries));
+      }
+    } catch (_) {}
+  }
+
+  async _pruneExpired(cache, entries) {
+    const now = Date.now();
+    const kept = [];
+    let changed = false;
+    for (const item of entries) {
+      if (!item || !item.key || (now - (Number(item.createdAt) || 0)) > DISK_TTL_MS) {
+        changed = true;
+        if (item?.key) {
+          try { await cache.delete(item.key); } catch (_) {}
+        }
+      } else {
+        kept.push(item);
+      }
+    }
+    if (changed) this._writeIndex(kept);
+    return kept;
+  }
+
+  async get(cacheKey) {
+    if (!cacheKey || !this.isAvailable()) return null;
+    try {
+      const cache = await caches.open(DISK_CACHE_NAME);
+      const entries = await this._pruneExpired(cache, this._readIndex());
+      const idx = entries.findIndex((e) => e.key === cacheKey);
+      const match = await cache.match(cacheKey);
+      if (!match) {
+        if (idx !== -1) {
+          entries.splice(idx, 1);
+          this._writeIndex(entries);
+        }
+        return null;
+      }
+      const blob = await match.blob();
+      if (!blob || blob.size === 0) {
+        try { await cache.delete(cacheKey); } catch (_) {}
+        return null;
+      }
+      const now = Date.now();
+      if (idx !== -1) {
+        entries[idx].lastAccessed = now;
+        this._writeIndex(entries);
+      }
+      return {
+        blob,
+        mimeType: match.headers.get('Content-Type') || blob.type || '',
+        size: blob.size
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async set(cacheKey, blob, mimeType = '') {
+    if (!cacheKey || !blob || !this.isAvailable()) return false;
+    const size = Number(blob.size) || 0;
+    if (size <= 0 || size > DISK_MAX_SINGLE_FILE_BYTES) return false;
+
+    // Quota safety check: require at least file size + 50 MB headroom
+    try {
+      if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function') {
+        const est = await navigator.storage.estimate();
+        if (est && typeof est.quota === 'number' && typeof est.usage === 'number') {
+          const available = est.quota - est.usage;
+          if (available < size + DISK_QUOTA_HEADROOM_BYTES) {
+            return false;
+          }
+        }
+      }
+    } catch (_) {}
+
+    try {
+      const cache = await caches.open(DISK_CACHE_NAME);
+      let entries = await this._pruneExpired(cache, this._readIndex());
+
+      // Remove existing entry for same key before re-adding
+      entries = entries.filter((e) => e.key !== cacheKey);
+
+      // Sort by least-recently-used first for eviction
+      entries.sort((a, b) => (Number(a.lastAccessed) || 0) - (Number(b.lastAccessed) || 0));
+      let totalBytes = entries.reduce((sum, e) => sum + (Number(e.size) || 0), 0);
+
+      while (entries.length >= DISK_MAX_FILES || (entries.length > 0 && totalBytes + size > DISK_MAX_BYTES)) {
+        const victim = entries.shift();
+        if (!victim) break;
+        totalBytes -= Number(victim.size) || 0;
+        try { await cache.delete(victim.key); } catch (_) {}
+      }
+
+      const contentType = mimeType || blob.type || 'application/octet-stream';
+      const resp = new Response(blob, {
+        headers: {
+          'Content-Type': contentType,
+          'X-Darc-Cached-At': String(Date.now())
+        }
+      });
+      await cache.put(cacheKey, resp);
+
+      const now = Date.now();
+      entries.push({ key: cacheKey, size, mimeType: contentType, createdAt: now, lastAccessed: now });
+      this._writeIndex(entries);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async delete(cacheKey) {
+    if (!cacheKey || !this.isAvailable()) return;
+    try {
+      const cache = await caches.open(DISK_CACHE_NAME);
+      await cache.delete(cacheKey);
+      const entries = this._readIndex().filter((e) => e.key !== cacheKey);
+      this._writeIndex(entries);
+    } catch (_) {}
+  }
+
+  async clear() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(DISK_LRU_KEY);
+      }
+    } catch (_) {}
+    if (!this.isAvailable()) return;
+    try {
+      await caches.delete(DISK_CACHE_NAME);
+    } catch (_) {}
+  }
+}
+
+export const docDiskCache = new DocumentDiskCache();
+
 if (typeof window !== 'undefined') {
   window.__docBlobCache = docBlobManager;
+  window.__docDiskCache = docDiskCache;
   if (typeof document !== 'undefined' && !window.__darcBlobPruneBound) {
     window.__darcBlobPruneBound = true;
     document.addEventListener('visibilitychange', () => {

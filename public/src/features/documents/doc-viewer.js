@@ -3,7 +3,7 @@
 // Built strictly for all devices (Mobile, Tablet, Desktop), Operating Systems (iOS, Android, macOS, Windows, Linux) and Modern Browsers (Safari, Chrome, Edge, Firefox)
 
 import { state } from '../../core/state.js';
-import { choose, esc, icon, statusText, dateLabel, getFileFormatInfo, extractDrawingVersion, detectDocumentDiscipline, getDisciplineInfo, docBlobManager } from '../../core/utils.js';
+import { choose, esc, icon, statusText, dateLabel, getFileFormatInfo, extractDrawingVersion, detectDocumentDiscipline, getDisciplineInfo, docBlobManager, docDiskCache } from '../../core/utils.js';
 import { showToast, pushModalHistory, closeModal } from '../../shared/ui.js';
 import { api, API_BASE } from '../../core/api.js';
 import { isDemoSession } from '../../core/realtime.js';
@@ -328,9 +328,29 @@ async function fetchDocumentStreamBlob(doc, signal = null) {
   }
 
   const cacheKey = doc.id || doc.originalName;
+  const MAX_LRU_STREAM_BYTES = 12 * 1024 * 1024;
+  // Tier-1: Fast RAM LRU cache (<= 30 MB cap)
   const cached = cacheKey ? docBlobManager.get(cacheKey) : null;
   if (cached && cached.startsWith('blob:')) {
-    return { ok: true, blobUrl: cached, blob: null, fromCache: true };
+    return { ok: true, blobUrl: cached, blob: null, fromCache: true, cacheTier: 'ram' };
+  }
+
+  // Tier-2: Persistent Disk Cache (Cache API, 150 MB cap, 0 KB network, works offline!)
+  const diskKey = docDiskCache.buildKey(doc);
+  if (diskKey) {
+    const diskHit = await docDiskCache.get(diskKey);
+    if (diskHit && diskHit.blob) {
+      if (signal?.aborted) return { ok: false, error: 'Aborted' };
+      const diskBlob = diskHit.blob;
+      const diskBlobUrl = URL.createObjectURL(diskBlob);
+      if (cacheKey && diskBlob.size <= MAX_LRU_STREAM_BYTES) {
+        docBlobManager.set(cacheKey, diskBlobUrl, diskBlob.size);
+      } else {
+        // Large files (>12 MB) stay ephemeral in RAM and are revoked on modal close (0 KB re-download on reopen!)
+        registerActiveBlobUrl(diskBlobUrl);
+      }
+      return { ok: true, blobUrl: diskBlobUrl, blob: diskBlob, mimeType: diskHit.mimeType || diskBlob.type || '', fromCache: true, cacheTier: 'disk' };
+    }
   }
 
   const needsCreds = assetUrl.includes('/api/');
@@ -362,15 +382,21 @@ async function fetchDocumentStreamBlob(doc, signal = null) {
   const inferredMime = inferPlayableMimeType(doc.originalName, rawBlob.type || headerMime || doc.mimeType);
   const needsRewrap = (!rawBlob.type || rawBlob.type === 'application/octet-stream') && Boolean(inferredMime);
   const blob = needsRewrap ? new Blob([rawBlob], { type: inferredMime }) : rawBlob;
+  const effectiveMime = blob.type || inferredMime || headerMime || '';
+
+  // Write once to Tier-2 Disk Cache (non-blocking) for future 0 KB reopens & offline support
+  if (diskKey && !isDemoSession()) {
+    docDiskCache.set(diskKey, blob, effectiveMime).catch(() => {});
+  }
+
   const blobUrl = URL.createObjectURL(blob);
-  const MAX_LRU_STREAM_BYTES = 12 * 1024 * 1024;
   if (cacheKey && blob.size <= MAX_LRU_STREAM_BYTES) {
     docBlobManager.set(cacheKey, blobUrl, blob.size);
   } else {
     // Large files (>12 MB) are kept ephemeral and revoked immediately when preview modal closes
     registerActiveBlobUrl(blobUrl);
   }
-  return { ok: true, blobUrl, blob, mimeType: blob.type || inferredMime || headerMime || '' };
+  return { ok: true, blobUrl, blob, mimeType: effectiveMime };
 }
 
 /**

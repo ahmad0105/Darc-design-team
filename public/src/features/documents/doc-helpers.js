@@ -141,8 +141,8 @@ export function renderDocThumbnail(doc, fmt = null, variant = 'card') {
         ${useCreds ? 'crossorigin="use-credentials"' : ''}
         ${fallbackStreamUrl ? `data-fallback-src="${esc(fallbackStreamUrl)}"` : ''}
         alt="${esc(doc.originalName || '')}"
-        loading="eager"
-        decoding="sync"
+        loading="lazy"
+        decoding="async"
         style="display:block;width:100%;height:100%;object-fit:cover;position:relative;z-index:1;"
         data-img-fallback="doc"
       />
@@ -165,8 +165,8 @@ export function renderDocThumbnail(doc, fmt = null, variant = 'card') {
         ${useCreds ? 'crossorigin="use-credentials"' : ''}
         ${fallbackStreamUrl ? `data-fallback-src="${esc(fallbackStreamUrl)}"` : ''}
         alt="${esc(doc.originalName || '')}"
-        loading="eager"
-        decoding="sync"
+        loading="lazy"
+        decoding="async"
         style="display:block;width:100%;height:100%;object-fit:cover;"
         data-img-fallback="doc"
       />
