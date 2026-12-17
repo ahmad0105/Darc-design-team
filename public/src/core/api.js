@@ -4,10 +4,24 @@ import { choose, hasSessionIndicator, setSessionIndicator, docBlobManager } from
 import { showToast } from '../shared/ui.js';
 import { recordBreadcrumb, recordApiLatency, reportClientError, inferServiceTag } from './telemetry.js';
 
-// Dynamically match current hostname/port or use proxy
-export const API_BASE = (typeof window !== 'undefined' && (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost'))
-  ? (window.location.port === '8787' ? `${window.location.protocol}//${window.location.hostname}:8787` : (window.__API_BASE__ !== undefined ? window.__API_BASE__ : ''))
-  : (typeof window !== 'undefined' && window.__API_BASE__ ? window.__API_BASE__ : '');
+// Dynamically resolve API base (independent of script execution order)
+function resolveApiBase() {
+  if (typeof window === 'undefined') return '';
+  if (window.__API_BASE__) return window.__API_BASE__;
+  const h = window.location.hostname;
+  if (h === '127.0.0.1' || h === 'localhost') {
+    return window.location.port === '8787' ? `${window.location.protocol}//${h}:8787` : '';
+  }
+  if (h === 'darc-design.bond' || h.endsWith('.darc-design.bond')) {
+    return 'https://api.darc-design.bond';
+  }
+  if (h.endsWith('.workers.dev') || h.endsWith('.pages.dev')) {
+    return 'https://api.darc-design.bond';
+  }
+  return '';
+}
+
+export const API_BASE = resolveApiBase();
 
 let _lastBootstrapEtag = (typeof sessionStorage !== 'undefined') ? sessionStorage.getItem('darc_bootstrap_etag') : null;
 

@@ -35,10 +35,11 @@
     <!-- Critical Pre-Paint App Shell Styling (Zero Layout Shift & Instant First Contentful Paint) -->
     <style>#darc-splash-screen{z-index:99999;background:#fbfcfb;justify-content:center;align-items:center;display:flex;position:fixed;top:0;bottom:0;left:0;right:0}[data-theme=dark] #darc-splash-screen{background:#0b1416}.darc-splash-box{text-align:center;flex-direction:column;align-items:center;gap:16px;display:flex}.darc-splash-logo{color:#fff;background:#0d6269;border-radius:20px;justify-content:center;align-items:center;width:64px;height:64px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:34px;font-weight:800;display:flex;box-shadow:0 14px 32px #0d626942}.darc-splash-title{color:#18343a;letter-spacing:.3px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:17px;font-weight:700}[data-theme=dark] .darc-splash-title{color:#f4f8f7}.darc-splash-sub{color:#91a3a5;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:12px}.darc-splash-bar{background:#0d62691f;border-radius:4px;width:140px;height:4px;margin-top:4px;overflow:hidden}[data-theme=dark] .darc-splash-bar{background:#ffffff1a}.darc-splash-progress{background:linear-gradient(90deg,#0d6269,#1b9d8f);border-radius:4px;width:50%;height:100%;animation:1.1s cubic-bezier(.4,0,.2,1) infinite darc-splash-slide}@keyframes darc-splash-slide{0%{transform:translate(-100%)}to{transform:translate(250%)}}</style>
 
-    <!-- Pre-Boot Security, Theme, API Base & Image Fallback (External for strict CSP) -->
-    <script type="module" crossorigin src="/assets/main-BXoegqtq.js"></script>
+    <!-- Pre-Boot Security, Theme, API Base & Image Fallback (External classic script for strict CSP & sync execution) -->
+    <script src="/preboot.js"></script>
+    <script type="module" crossorigin src="/assets/main-C2wgCD8B.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BQ-_32WO.js">
-    <link rel="modulepreload" crossorigin href="/assets/core-events-BM715q33.js">
+    <link rel="modulepreload" crossorigin href="/assets/core-events-D_c5Mhw0.js">
     <link rel="stylesheet" crossorigin href="/assets/main-BJqS7h8H.css">
   </head>
   <body>

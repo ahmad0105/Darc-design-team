@@ -311,7 +311,8 @@ test('--- HttpOnly, Secure, SameSite=Strict Cookie Authentication Suite ---', as
     assert.ok(eventsCode.includes('xhr.withCredentials = true'), 'events.js XHR uploads must use xhr.withCredentials = true');
 
     const indexHtml = fs.readFileSync(path.resolve('public/index.html'), 'utf8');
-    const prebootJs = fs.existsSync(path.resolve('public/preboot.js')) ? fs.readFileSync(path.resolve('public/preboot.js'), 'utf8') : '';
+    const prebootPath = fs.existsSync(path.resolve('static/preboot.js')) ? path.resolve('static/preboot.js') : path.resolve('public/preboot.js');
+    const prebootJs = fs.existsSync(prebootPath) ? fs.readFileSync(prebootPath, 'utf8') : '';
     assert.ok(
       indexHtml.includes("localStorage.removeItem('darc_token')") || prebootJs.includes("localStorage.removeItem('darc_token')"),
       'index.html or preboot.js pre-flight must purge legacy localStorage darc_token'
