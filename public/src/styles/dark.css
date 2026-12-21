@@ -289,8 +289,9 @@
   border-color: var(--line);
 }
 [data-theme="dark"] .segmented-tab.active {
-  background: var(--surface);
-  color: var(--teal);
+  background: rgba(20, 184, 166, 0.16);
+  color: #5eead4;
+  border: 1px solid rgba(45, 212, 191, 0.28);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
 }
 
@@ -485,10 +486,16 @@
   box-shadow: inset 0 0 20px rgba(20, 184, 166, 0.1);
 }
 [data-theme="dark"] .drag-placeholder {
-  border-color: var(--teal) !important;
-  background: rgba(74, 199, 209, 0.14) !important;
-  color: var(--teal-strong) !important;
-  box-shadow: inset 0 0 16px rgba(74, 199, 209, 0.18) !important;
+  border-color: rgba(74, 199, 209, 0.6) !important;
+  background: rgba(20, 184, 166, 0.1) !important;
+  color: #5eead4 !important;
+  box-shadow: inset 0 0 18px rgba(74, 199, 209, 0.14) !important;
+}
+[data-theme="dark"] .drag-placeholder > span {
+  background: rgba(15, 25, 28, 0.82);
+  border-color: rgba(74, 199, 209, 0.34);
+  color: #5eead4;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 [data-theme="dark"] #active-drag-ghost {
   background: var(--surface) !important;
