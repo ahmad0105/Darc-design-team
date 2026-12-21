@@ -83,3 +83,34 @@ test('Bonus #14: upload-to-gdrive.mjs retention purge restricts deletions strict
   assert.match(upload, /const BACKUP_FILE_RE = \/\^darc_backup_\.\*\\\.sql\\\.gz\\\.enc\(\\\.sha256\)\?\$\/;/);
   assert.match(upload, /if \(!file\.name \|\| !BACKUP_FILE_RE\.test\(file\.name\)\)/);
 });
+
+test('Alert 6: document finalization enforces Drive parent verification for all callers including admins', () => {
+  const docs = read('darc-cloud-backend/src/features/documents/documents.routes.js');
+  assert.doesNotMatch(docs, /if \(!hasVerifiedUploadToken && roleId !== 'admin' && userId !== 'usr_ahmad'\)/);
+  assert.match(docs, /if \(!fileExists \|\| !parentMatches\)/);
+});
+
+test('Alert 9: database-backup.yml uses AES-256-GCM (DARCGCM1) and restore-from-gdrive.mjs dual-reads legacy CBC', () => {
+  const backupYml = read('.github/workflows/database-backup.yml');
+  const restore = read('.github/scripts/restore-from-gdrive.mjs');
+  assert.match(backupYml, /aes-256-gcm/);
+  assert.match(backupYml, /DARCGCM1/);
+  assert.match(backupYml, /setAAD/);
+  assert.match(restore, /decryptAuthenticatedGCM/);
+  assert.match(restore, /setAuthTag/);
+  assert.match(restore, /decryptOpenSSLPBKDF2/);
+});
+
+test('Alert 4: SQL migration files scope users, comments, and task_history without broad authenticated CRUD grants', () => {
+  const master = read('darc-cloud-backend/supabase_master_enterprise_suite.sql');
+  const linter = read('darc-cloud-backend/supabase_fix_all_linter_issues.sql');
+  const harden = read('darc-cloud-backend/supabase_rls_scope_hardening.sql');
+  assert.doesNotMatch(master, /CREATE POLICY users_select_policy ON users FOR SELECT USING \(true\)/);
+  assert.doesNotMatch(master, /CREATE POLICY comments_select_policy ON comments FOR SELECT USING \(true\)/);
+  assert.doesNotMatch(master, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated/);
+  assert.doesNotMatch(linter, /CREATE POLICY users_select_policy ON users FOR SELECT USING \(true\)/);
+  assert.doesNotMatch(linter, /CREATE POLICY comments_select_policy ON comments FOR SELECT USING \(true\)/);
+  assert.match(harden, /DROP POLICY IF EXISTS "users_select_policy" ON public\.users/);
+  assert.match(harden, /DROP POLICY IF EXISTS "comments_select_policy" ON public\.comments/);
+  assert.match(harden, /DROP POLICY IF EXISTS "task_history_select_policy" ON public\.task_history/);
+});

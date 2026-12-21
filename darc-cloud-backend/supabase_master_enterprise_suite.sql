@@ -682,7 +682,9 @@ CREATE POLICY templates_delete_policy ON templates FOR DELETE USING (
 
 -- 9.4 USERS
 DROP POLICY IF EXISTS users_select_policy ON users;
-CREATE POLICY users_select_policy ON users FOR SELECT USING (true);
+CREATE POLICY users_select_policy ON users FOR SELECT TO authenticated USING (
+  auth_helpers.is_admin() OR id = (SELECT auth.uid())::text OR (SELECT auth.role()) = 'service_role'
+);
 
 DROP POLICY IF EXISTS users_insert_policy ON users;
 CREATE POLICY users_insert_policy ON users FOR INSERT WITH CHECK (
@@ -785,7 +787,18 @@ CREATE POLICY documents_delete_policy ON documents FOR DELETE USING (
 
 -- 9.9 COMMENTS
 DROP POLICY IF EXISTS comments_select_policy ON comments;
-CREATE POLICY comments_select_policy ON comments FOR SELECT USING (true);
+CREATE POLICY comments_select_policy ON comments FOR SELECT TO authenticated USING (
+  auth_helpers.is_admin() OR (SELECT auth.role()) = 'service_role' OR EXISTS (
+    SELECT 1
+    FROM public.tasks t
+    LEFT JOIN public.project_members pm
+      ON pm.project_id = t.project_id AND pm.user_id = (SELECT auth.uid())::text
+    LEFT JOIN public.projects p
+      ON p.id = t.project_id
+    WHERE t.id = comments.task_id
+      AND (pm.user_id IS NOT NULL OR p.manager_id = (SELECT auth.uid())::text)
+  )
+);
 
 DROP POLICY IF EXISTS comments_insert_policy ON comments;
 CREATE POLICY comments_insert_policy ON comments FOR INSERT WITH CHECK (
@@ -827,8 +840,17 @@ CREATE POLICY audit_logs_insert_policy ON audit_logs FOR INSERT WITH CHECK (
 
 -- 9.13 TASK HISTORY
 DROP POLICY IF EXISTS task_history_select_policy ON task_history;
-CREATE POLICY task_history_select_policy ON task_history FOR SELECT USING (
-  auth_helpers.is_admin() OR (SELECT auth.role()) = 'service_role' OR (SELECT auth.uid()) IS NOT NULL
+CREATE POLICY task_history_select_policy ON task_history FOR SELECT TO authenticated USING (
+  auth_helpers.is_admin() OR (SELECT auth.role()) = 'service_role' OR EXISTS (
+    SELECT 1
+    FROM public.tasks t
+    LEFT JOIN public.project_members pm
+      ON pm.project_id = t.project_id AND pm.user_id = (SELECT auth.uid())::text
+    LEFT JOIN public.projects p
+      ON p.id = t.project_id
+    WHERE t.id = task_history.task_id
+      AND (pm.user_id IS NOT NULL OR p.manager_id = (SELECT auth.uid())::text)
+  )
 );
 
 DROP POLICY IF EXISTS task_history_insert_policy ON task_history;
@@ -853,8 +875,9 @@ GRANT USAGE ON SCHEMA auth_helpers TO authenticated, anon, service_role, postgre
 GRANT ALL ON ALL ROUTINES IN SCHEMA auth_helpers TO service_role, postgres;
 GRANT EXECUTE ON ALL ROUTINES IN SCHEMA auth_helpers TO authenticated;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+-- Least-privilege grants: backend Worker uses service_role; authenticated gets no broad CRUD grants
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM anon;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM authenticated;
 
 -- ==============================================================================
 -- 11. NIGHTLY BACKGROUND CLEANUP (pg_cron SAFE JOB)

@@ -18,13 +18,16 @@ BEGIN;
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM anon;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM authenticated;
 
--- 2. Drop overly permissive policies on comments & task_history (if present)
+-- 2. Drop overly permissive policies on users, comments & task_history (if present)
 DROP POLICY IF EXISTS "Allow read comments" ON public.comments;
 DROP POLICY IF EXISTS "comments_select_all" ON public.comments;
+DROP POLICY IF EXISTS "comments_select_policy" ON public.comments;
 DROP POLICY IF EXISTS "Allow authenticated read task_history" ON public.task_history;
 DROP POLICY IF EXISTS "task_history_select_all" ON public.task_history;
+DROP POLICY IF EXISTS "task_history_select_policy" ON public.task_history;
 DROP POLICY IF EXISTS "users_select_all" ON public.users;
 DROP POLICY IF EXISTS "Allow read users" ON public.users;
+DROP POLICY IF EXISTS "users_select_policy" ON public.users;
 
 -- 3. Ensure RLS is enabled on sensitive tables
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;

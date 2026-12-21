@@ -98,11 +98,25 @@ jobs:
             exit 1
           fi
 
-          echo "Encrypting backup with OpenSSL AES-256-CBC (PBKDF2 100k iterations)..."
-          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000 \
-            -in "${BACKUP_NAME}.sql.gz" \
-            -out "${BACKUP_NAME}.sql.gz.enc" \
-            -pass env:BACKUP_ENCRYPTION_KEY
+          echo "Encrypting backup with AES-256-GCM authenticated encryption (PBKDF2 100k iterations)..."
+          BACKUP_NAME="${BACKUP_NAME}" node -e '
+            const fs = require("fs");
+            const crypto = require("crypto");
+            const inputPath = `${process.env.BACKUP_NAME}.sql.gz`;
+            const outputPath = `${process.env.BACKUP_NAME}.sql.gz.enc`;
+            const passphrase = process.env.BACKUP_ENCRYPTION_KEY;
+            if (!passphrase) { console.error("ERROR: BACKUP_ENCRYPTION_KEY is missing."); process.exit(1); }
+            const plain = fs.readFileSync(inputPath);
+            const magic = Buffer.from("DARCGCM1", "utf8");
+            const salt = crypto.randomBytes(16);
+            const iv = crypto.randomBytes(12);
+            const key = crypto.pbkdf2Sync(Buffer.from(passphrase, "utf8"), salt, 100000, 32, "sha256");
+            const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+            cipher.setAAD(Buffer.concat([magic, salt, iv]));
+            const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
+            const tag = cipher.getAuthTag();
+            fs.writeFileSync(outputPath, Buffer.concat([magic, salt, iv, tag, ct]));
+          '
 
           rm -f "${BACKUP_NAME}.sql.gz"
 
