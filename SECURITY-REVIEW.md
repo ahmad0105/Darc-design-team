@@ -1,215 +1,152 @@
-# تقرير مراجعة الأمان
+# Security Review and AI Remediation Prompt
 
-**تاريخ المراجعة:** 2026-12-20  
-**النطاق:** جرد ومراجعة ساكنة لـ223 ملفاً متتبعاً، مع التركيز على مصادر الواجهة والخادم والاختبارات وSQL وملفات الضبط وسير العمل والسكربتات (نحو 51 ألف سطر)، وفحص الاعتماديات والبناء والاختبارات. لم تُراجع حزم البناء المولدة والنسخ الاحتياطية والوسائط الثنائية دلالياً، كما لا تتوفر إعدادات الخدمات المنشورة.
+> **Copy-ready task for an AI coding agent:** Review the findings and repository evidence below, verify each issue against the current code, and implement the remediations. This document describes work to perform; no fixes are included in this report itself.
 
-> هذه مراجعة للمستودع وليست إثباتاً بأن النظام خالٍ من الثغرات. لا تتوفر هنا إعدادات Supabase المنشورة أو صلاحيات GitHub والبيئة الحية، ولذلك لا يمكن تأكيد كل افتراضات التشغيل.
+## Instructions for the AI coding agent
 
-## ثغرات مؤكدة
+You are working in the `ahmad0105/Darc-design-team` repository. Treat this as an authorized defensive security remediation task.
 
-### 1. حقن أوامر في سير عمل استعادة قاعدة البيانات
+1. Inspect the current implementation, related authorization/data flows, repository guidance, and existing tests before changing code. The file paths below are repository-relative.
+2. Verify each finding against the current branch. If code has changed or a finding cannot be reproduced from the source, explain the discrepancy and do not make an unrelated or speculative change.
+3. Implement all applicable remediations below in focused, reviewable changes. Preserve intended product behavior and apply authorization on the server, not only in the UI.
+4. Add or update regression tests for security boundaries and expected authorized behavior. Tests must not depend on production credentials or services; mock external systems where appropriate.
+5. Do not expose secrets, weaken authentication, add unnecessary dependencies, or log sensitive data. Do not claim that a deployment or external service is secure unless its live configuration was actually verified.
+6. Run the existing relevant tests, lint, dependency audits, and build commands. Report commands and results, remaining risks, and any checks blocked by unavailable external configuration.
+7. Update this report only if findings or evidence materially change. Do not mark an item fixed until its acceptance criteria are met.
 
-- **الخطورة:** عالية
-- **الثقة:** 9/10
-- **الموقع:** `/home/runner/work/Darc-design-team/Darc-design-team/.github/workflows/database-restore.yml:30-33`
-- **المشكلة:** تُدرج قيم `dry_run` و`confirmation_phrase` المقدمة عند تشغيل `workflow_dispatch` مباشرة في نص أوامر shell. هذا يسمح بتفسير أجزاء من المدخلات كأوامر بدل اعتبارها بيانات.
-- **الأثر:** يمكن لمن لديه صلاحية تشغيل سير العمل تنفيذ أوامر على عامل GitHub. وبما أن الخطوات اللاحقة في المهمة نفسها تتعامل مع مفاتيح النسخ الاحتياطي وبيانات اعتماد قاعدة الإنتاج (الأسطر 96-117)، قد يؤدي ذلك إلى كشف الأسرار أو التأثير في قاعدة البيانات.
-- **المعالجة:** مرّر مدخلات سير العمل عبر متغيرات بيئة الخطوة واقرأها كقيم shell مقتبسة، مع التحقق من القيم المسموح بها. احمِ خطوات الاستعادة الحساسة ببيئة GitHub تتطلب موافقة عند الحاجة.
+## Scope and limitations
 
-### 2. بث تغييرات مساحة العمل عبر قناة Realtime عامة
+This is a static repository review, not a guarantee that every vulnerability has been found. The review covered tracked source, SQL, workflow/configuration files, scripts, tests, dependency audits, and the project build. Generated bundles and binary assets were not semantically audited. Live Supabase policies and Realtime settings, GitHub permissions/protected environments, and production integration settings were unavailable; findings that depend on those settings are identified below.
 
-- **الخطورة:** عالية
-- **الثقة:** 9/10
-- **المواقع:**
-  - `/home/runner/work/Darc-design-team/Darc-design-team/public/src/core/realtime.js:14,1118,1125-1128`
-  - `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/index.js:990-1007`
-  - أمثلة على محتوى السجلات المرسلة: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/projects/projects.routes.js:192-196` و`/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/tasks/tasks.routes.js:523-527`
-- **المشكلة:** الواجهة تتصل بـ Supabase Realtime باستخدام مفتاح publishable ظاهر للعموم وتنضم إلى `realtime:darc_live` من دون إعداد خصوصية للقناة أو تفويض يربط المشترك بهوية وصلاحيات مستخدم. في المقابل، يرسل العامل أحداث التغيير إلى الموضوع نفسه، وقد تتضمن سجلات مشاريع ومهام.
-- **الأثر:** قد يستطيع مستمع غير مصادق عليه الاشتراك مباشرة بالقناة وقراءة معلومات مساحة العمل المرسلة في أحداث التغيير، متجاوزاً فحوص المصادقة في الواجهة.
-- **المعالجة:** استخدم قنوات خاصة مع تفويض خادمي يفرض صلاحية كل مستخدم، وقلّل محتوى البث إلى الحد الأدنى المسموح لكل مستلم. ينبغي التحقق من إعداد القنوات الفعلي في مشروع Supabase؛ فقد تخفف إعدادات خارج المستودع من التعرض.
+## Findings and remediation requirements
 
-### 3. كشف تفاصيل الحوادث عبر نقطة الإبلاغ العامة
+### 1. Shell command injection in the database restore workflow
 
-- **الخطورة:** متوسطة
-- **الثقة:** 8/10
-- **المواقع:**
-  - السماح بتجاوز مصادقة JWT: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/index.js:457-471`
-  - تمرير النتيجة إلى طالب الخدمة: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/telemetry/telemetry.routes.js:234-252`
-  - قبول بصمة العميل وإرجاع الحادثة المطابقة: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/telemetry/telemetry.service.js:523,558-595`
-- **المشكلة:** endpoint ‏`/api/telemetry/report-error` متاح دون مصادقة. تقبل الخدمة `fingerprint` من الطلب وتبحث عن حادثة نشطة مطابقة في مخزن العامل المشترك؛ وعند التطابق تعيد كائن الحادثة كاملاً.
-- **الأثر:** إذا عرف طالب غير مصادق بصمة حادثة نشطة أو تمكن من تخمينها، فقد يحصل على تفاصيلها، بما فيها المكدس وآثار التصفح وسياق المستخدم أو الجهاز. يعتمد ذلك على وجود الحادثة في مخزن العامل بالذاكرة.
-- **المعالجة:** احسب البصمة على الخادم بدلاً من الوثوق بقيمة العميل، واجعل إزالة التكرار ضمن نطاق مناسب، ولا تُرجع تفاصيل حادثة سابقة من endpoint عام؛ أعد تأكيداً مقتضباً فقط.
+- **Severity:** High
+- **Confidence:** 9/10
+- **Evidence:** `.github/workflows/database-restore.yml:30-33`; later steps use backup credentials and production database credentials at lines 96-117.
+- **Issue and impact:** `workflow_dispatch` inputs `dry_run` and `confirmation_phrase` are interpolated directly into shell command text. Shell metacharacters in those values may be interpreted as commands on the GitHub Actions runner. A person able to dispatch the workflow could potentially execute commands in a job that handles sensitive credentials.
+- **Required fix:** Pass workflow inputs through step-level environment variables and consume them as quoted data. Validate `dry_run` against its exact allowed values and compare the confirmation phrase exactly. Protect secret-bearing restore steps with a GitHub Environment requiring approval, where the repository configuration supports it.
+- **Acceptance criteria:** Dispatch input cannot alter shell command structure; normal dry-run and explicitly confirmed restore flows still work. Add suitable validation or regression checks for hostile input values without running destructive commands.
 
-### 4. سياسات RLS تسمح بقراءة بيانات خارج نطاق المشروع
+### 2. Workspace changes broadcast on a potentially public Supabase Realtime channel
 
-- **الخطورة:** متوسطة، وتعتمد على إعدادات Supabase وإمكانية الوصول بدور `authenticated`.
-- **الثقة:** 9/10 في وجود السياسات؛ أقل في التعرض الفعلي للإنتاج.
-- **المواقع:**
-  - `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/supabase_master_enterprise_suite.sql:685,788-790,830-832,856`
-  - سياسات مكررة في `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/supabase_rls_policies.sql:92-95` و`/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/supabase_fix_all_linter_issues.sql:145`
-- **المشكلة:** سياسة قراءة `users` وسياسة `comments` تستخدمان `USING (true)`، وقراءة `task_history` تسمح لأي مستخدم Supabase مصادق عليه. تمنح الهجرة كذلك دور `authenticated` صلاحيات CRUD على كل جداول `public`.
-- **الأثر:** إذا كانت هذه الهجرة مطبقة وكان الوصول المباشر إلى PostgREST متاحاً لمستخدم بهذا الدور، فقد تُقرأ بيانات المستخدمين والتعليقات وسجل تغييرات المهام خارج نطاق المشروع، وربما حقول حساسة محفوظة في سجل المستخدم.
-- **المعالجة:** اربط سياسات التعليقات وسجل المهام بعضوية المشروع، وقلّص قراءة المستخدمين إلى أعمدة/عرض آمن، وتجنب منح CRUD عاماً لكل الجداول. تحقق من صلاحيات قاعدة البيانات الفعلية؛ يستخدم التطبيق حالياً خدمة backend بمفتاح service-role، لذا لا تثبت ملفات المستودع وحدها قابلية الوصول المباشر من الإنترنت.
+- **Severity:** High
+- **Confidence:** 9/10
+- **Evidence:** `public/src/core/realtime.js:14,1118,1125-1128`; `darc-cloud-backend/src/index.js:990-1007`; example task/project payloads in `darc-cloud-backend/src/features/projects/projects.routes.js:192-196` and `darc-cloud-backend/src/features/tasks/tasks.routes.js:523-527`.
+- **Issue and impact:** The client uses a public publishable key and subscribes to `realtime:darc_live`; the worker broadcasts changes to the same topic. The repository code does not show channel privacy or authorization tying each subscriber to their identity and project access. Events may contain project or task records. Actual exposure depends on the deployed Supabase channel configuration.
+- **Required fix:** Replace public subscription/broadcast access with private, authenticated channels and server-side authorization tied to each user's project and record permissions. Minimize event payloads to fields required by authorized recipients. Update SQL/Supabase configuration and documentation when those files are controlled by this repository.
+- **Acceptance criteria:** Unauthorized subscription is denied; users receive only updates in their permitted scope; existing authorized synchronization continues to work. Add tests for an unauthenticated user, a non-member, a project member, and an authorized user. Document any live Supabase checks that cannot be verified from this repository.
 
-### 5. صلاحية رفع المستندات تستمر بعد سحبها
+### 3. Incident details may be disclosed through the public telemetry endpoint
 
-- **الخطورة:** متوسطة
-- **الثقة:** 8/10
-- **الموقع:** `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/documents/documents.routes.js:243,282-290,1363-1376`
-- **المشكلة:** رمز جلسة الرفع الموقّع صالح لساعتين. عند تقديمه إلى مسار رفع الأجزاء، يتحقق الخادم من الرمز وربطه بالمستخدم والمشروع والمهمة وعنوان جلسة Drive، لكنه لا يعيد فحص عضوية المشروع أو صلاحية الرفع النشطة، بخلاف المسار البديل الذي يستدعي `authorizeAndVerifyUploadTarget`.
-- **الأثر:** قد يواصل مستخدم رُفعت عنه الصلاحية بعد إنشاء جلسة الرفع إرسال أجزاء إلى الجلسة حتى انتهاء الرمز، إذا ظلت جلسة Drive صالحة.
-- **المعالجة:** أعد التحقق من صلاحية المستخدم والمشروع/المهمة في كل طلب رفع أو إنهاء، أو ألغِ جلسات الرفع عند سحب الصلاحية واجعل الرمز أقصر عمراً.
+- **Severity:** Medium
+- **Confidence:** 8/10
+- **Evidence:** JWT bypass in `darc-cloud-backend/src/index.js:457-471`; response handling in `darc-cloud-backend/src/features/telemetry/telemetry.routes.js:234-252`; client-supplied fingerprint lookup and incident response in `darc-cloud-backend/src/features/telemetry/telemetry.service.js:523,558-595`.
+- **Issue and impact:** `/api/telemetry/report-error` is unauthenticated. The service accepts a client-provided `fingerprint`, searches a shared in-memory incident store, and may return the matching incident object. If a caller knows or guesses an active fingerprint, the response may reveal stack traces, breadcrumbs, or user/device context.
+- **Required fix:** Do not trust a client-supplied fingerprint to select and return an existing incident. Compute deduplication data server-side where appropriate, keep deduplication scoped safely, and return only a minimal acknowledgment from the public endpoint. Keep incident details available only through authorized diagnostic routes.
+- **Acceptance criteria:** An anonymous report with a matching fingerprint cannot retrieve a prior incident's stack, breadcrumbs, identity, or other incident data. Test anonymous and authenticated reporting while preserving intended telemetry ingestion.
 
-### 6. اعتماد مُنهِي رفع المستندات على معرّف Drive يرسله العميل
+### 4. Supabase RLS policies and grants may permit reads outside project scope
 
-- **الخطورة:** عالية، مشروطة بمعرفة المهاجم معرّف ملف يستطيع حساب Drive الخادمي الوصول إليه.
-- **الثقة:** 8/10.
-- **المواقع:**
-  - قبول الملف وإدراجه: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/documents/documents.routes.js:1120-1165`
-  - منح الوصول بناءً على المشروع المسجل: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/documents/documents.routes.js:840-849,1192-1217`
-  - جلب بيانات الملف بصلاحية العامل: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/core/gdrive.js:106-113,563-577`
-- **المشكلة:** `/api/documents/finalize` يقبل `driveFileId` من الطلب ويتحقق من صلاحية الرفع إلى المشروع، لكنه لا يثبت أن الملف أنشأته جلسة رفع بدأها هذا المستخدم. يستعلم الخادم عن الملف باستخدام اعتماد Drive الخاص به، ثم يسجل الملف للمشروع.
-- **الأثر/الشرط:** إذا عرف مستخدم مخول بالرفع معرّف ملف يستطيع اعتماد Drive الخادمي قراءته، يمكنه محاولة تسجيله في مشروع مخول له، ثم يجلب الخادم الملف اعتماداً على صلاحيات السجل. لم يثبت أن معرّفات الملفات قابلة للتخمين؛ لذلك الخطر مشروط بتسرب/معرفة المعرّف.
-- **المعالجة:** اربط إتمام الرفع برمز صادر من الخادم لجلسة محددة وبمعرّف الملف والهدف، وتحقق من بيانات Drive الفعلية وملكية الملف/مجلده قبل الحفظ. ارفض الإنهاء لملف لا يثبت أنه ناتج عن جلسة ذلك المستخدم.
+- **Severity:** Medium; actual exposure depends on deployed Supabase configuration and whether clients can access PostgREST as `authenticated`.
+- **Confidence:** 9/10 that the policies/grants exist in the repository; lower for production exploitability.
+- **Evidence:** `darc-cloud-backend/supabase_master_enterprise_suite.sql:685,788-790,830-832,856`; similar policies in `darc-cloud-backend/supabase_rls_policies.sql:92-95` and `darc-cloud-backend/supabase_fix_all_linter_issues.sql:145`.
+- **Issue and impact:** A `users` read policy and a `comments` policy use `USING (true)`, while `task_history` read access allows any authenticated Supabase user. The migration also grants CRUD permissions on all `public` tables to `authenticated`. If applied and directly reachable, this may expose user, comment, or task-history data outside project membership, potentially including sensitive user fields.
+- **Required fix:** Scope comment and task-history policies to project membership; limit user reads to safe fields or a suitable view; review and remove broad CRUD grants. Confirm compatibility with the actual auth model (internal JWT versus Supabase Auth/service role) and preserve trusted backend access. Review migration order so a later SQL file does not restore permissive access.
+- **Acceptance criteria:** SQL tests or documented verification show that a non-member cannot read project data and a member can access only their project scope. Do not claim public exposure based only on repository SQL: the application currently uses a service-role backend key, so live direct-access configuration must be checked separately.
 
-### 7. تعديل قائمة أعضاء المشروع دون فحص صلاحية إدارة الأعضاء
+### 5. Upload permission is not rechecked for every chunk request
 
-- **الخطورة:** متوسطة، إذا كان لدى الدور `edit_projects` دون `manage_project_members`.
-- **الثقة:** 8/10.
-- **المواقع:** `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/projects/projects.routes.js:233-235,299-334`، وصلاحية الإدارة المعلنة في `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/bootstrap/bootstrap.route.js:5-7`.
-- **المشكلة:** يسمح معالج تعديل المشروع لمن يملك `edit_projects` بإرسال `memberIds` أو `managerId`، ثم يحذف عضويات المشروع ويعيد بناءها أو يغير المدير من دون فحص منفصل لصلاحية `manage_project_members`.
-- **الأثر:** قد يمنح صاحب صلاحية تعديل المشروع عضويةً لحساب يختاره، أو يسحب عضوية أعضاء آخرين، بما يغير الوصول إلى بيانات المشروع. ينطبق فقط على الأدوار التي تفصل صلاحية التعديل عن إدارة الأعضاء.
-- **المعالجة:** افصل تعديل حقول المشروع عن تعديل العضوية/المدير؛ اشترط `manage_project_members` للأخيرة، وتحقق من صلاحية/حالة الحسابات المستهدفة، وأبقِ تحديث العضويات ذرياً أو عالج فشل خطواته.
+- **Severity:** Medium
+- **Confidence:** 8/10
+- **Evidence:** `darc-cloud-backend/src/features/documents/documents.routes.js:243,282-290,1363-1376`.
+- **Issue and impact:** An upload token remains valid for two hours. The chunk-upload path verifies the token and its user/project/task/Drive-session binding but does not recheck current project membership or upload permission, unlike an alternate path that calls `authorizeAndVerifyUploadTarget`. A user whose permission is revoked may be able to continue sending chunks while the token and Drive session remain valid.
+- **Required fix:** Recheck current user, project, task, and upload authorization on every chunk and finalize request, or provide reliable immediate invalidation when permission is revoked. Shorten token lifetime if appropriate without breaking legitimate chunked uploads.
+- **Acceptance criteria:** After membership or upload permission is revoked, the next upload request is rejected before any bytes are forwarded to Drive. Add negative and authorized-user regression tests.
 
-### 8. ثغرات معروفة في اعتماديات التطوير وأدوات النشر
+### 6. Document finalization trusts a client-provided Google Drive file ID
 
-- **الخطورة:** من متوسطة إلى حرجة وفقاً للثغرة وسياق استخدامها؛ الاعتماديات المتأثرة تطويرية/أدوات وليست ضمن شجرة اعتماديات الإنتاج.
-- **الثقة:** عالية؛ أكدها `npm audit` على ملفي القفل.
-- **المواقع والإصدارات المقفلة:**
-  - `/home/runner/work/Darc-design-team/Darc-design-team/package-lock.json` و`package.json`: `cross-spawn@7.0.6` (حرجة، حقن أوامر بحسب نمط الاستخدام وعلى Windows)، `vite@8.3.4` (حرجة عند تعريض خادم التطوير للشبكة)، `minimatch@10.2.6` و`semver@7.8.5` (متوسطة).
-  - `/home/runner/work/Darc-design-team/Darc-design-team/package-lock.json` و`/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/package-lock.json`: `wrangler@4.156.0` يعتمد على `miniflare@5.20261023.3-beta` و`ws@8.21.0` (عالية؛ استنزاف ذاكرة WebSocket)، كما تظهر `semver@7.8.5` ضمن اعتماديات Wrangler/Miniflare (متوسطة).
-- **معرّفات التنبيهات:** cross-spawn `GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh`, `GHSA-w3gc-668g-rf8f`; Vite `GHSA-p4f5-76q4-ffq7`; minimatch `GHSA-g3hv-75wg-m249`, `GHSA-c859-jr93-m5j4`; semver `GHSA-rfgr-cjwv-66j6`; ws `GHSA-37g9-w4hg-h9qr`.
-- **المشكلة والأثر:** أظهر الفحص الكامل 9 تنبيهات في قفل الجذر و4 في قفل backend، مع وجود تداخل في الحزم. قد تؤثر الثغرات على جهاز مطور أو عامل CI/deploy عند تشغيل الأداة/المسار المتأثر؛ مثال ذلك خادم Vite التطويري إذا عُرض على شبكة غير موثوقة. هذه ليست دليلاً على تنفيذها في خدمة الإنتاج.
-- **المعالجة:** حدّث الاعتماديات إلى إصدارات غير متأثرة في ملفي القفل، ثم أعد فحوص `npm audit` والاختبارات والبناء. لا تعرض خادم التطوير على شبكة غير موثوقة قبل التحديث.
+- **Severity:** High, conditional on an attacker learning an ID readable by the server's Drive account.
+- **Confidence:** 8/10
+- **Evidence:** Client file acceptance/registration in `darc-cloud-backend/src/features/documents/documents.routes.js:1120-1165`; project-based access in `documents.routes.js:840-849,1192-1217`; service-account file lookup in `darc-cloud-backend/src/core/gdrive.js:106-113,563-577`.
+- **Issue and impact:** `/api/documents/finalize` accepts `driveFileId` from the request and checks upload permission for the target project, but does not prove that the file came from an upload session initiated by that user. The server queries Drive using its own credentials and then registers the file. If a user authorized to upload learns an ID of a file the server can read, they may attempt to attach it to a project where they can upload. The review did not establish that Drive IDs are guessable; the risk is conditional on the ID being disclosed or otherwise known.
+- **Required fix:** Bind finalization to a server-issued upload-session proof restricted to the user, target project/task, and Drive upload/session/file ID. Verify the actual Drive file metadata and ownership/location against the intended destination before saving or serving it. Reject files not proven to originate from that user's session.
+- **Acceptance criteria:** A valid session file can be finalized; an unrelated ID and a file outside the target location cannot. A client cannot attach an arbitrary Drive file to a project and read it through the server.
 
-### 9. تجاوز صلاحيات اعتماد المهمة عند تغيير الحالة
+### 7. Project membership can be changed without the dedicated membership permission
 
-- **الخطورة:** متوسطة
-- **الثقة:** 10/10.
-- **المواقع:**
-  - قبول الحالة المرسلة عند إنشاء المهمة: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/tasks/tasks.routes.js:372-375`
-  - السماح للمكلّف/المكلّف الإضافي بالتعديل دون فحص دور الاعتماد: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/tasks/tasks.routes.js:870-890,935-939`
-  - مسار التحديث الجماعي يقرّر قابلية التعديل من دون تطبيق قاعدة المعتمد: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/tasks/tasks.routes.js:630-670,721-770`
-  - واجهة المستخدم تعرض قاعدة اعتماد عند الحالة `done`: `/home/runner/work/Darc-design-team/Darc-design-team/public/src/features/tasks/tasks.js:1040-1044`
-- **المشكلة:** تتحقق واجهات الخادم من أن قيمة الحالة ضمن القيم المسموحة، لكنها لا تطبق قيد صلاحية المراجع/المعتمد عند الانتقال إلى `done` (ولا تتأكد عند إنشاء مهمة بحالة نهائية). يمكن للمكلّف/المكلّف الإضافي أو مستخدم مخول بالتعديل تجاوز قيد الواجهة بطلب مباشر أو تحديث جماعي.
-- **الأثر:** قد تُعلّم مهمة مكتملة وتُسجل كمنجزة دون موافقة الجهة المحددة، متجاوزةً مسار الاعتماد ومؤشرات الإنجاز التابعة له.
-- **المعالجة:** طبّق تحقق انتقال الحالة على الخادم في الإنشاء والتحديث الفردي والجماعي، مع تطبيق قواعد المعتمد وصلاحيات `approve_tasks` و`edit_tasks` بما يتسق مع سياسة المنتج.
+- **Severity:** Medium; applies when a role has `edit_projects` but not `manage_project_members`.
+- **Confidence:** 8/10
+- **Evidence:** `darc-cloud-backend/src/features/projects/projects.routes.js:233-235,299-334`; permission definition in `darc-cloud-backend/src/features/bootstrap/bootstrap.route.js:5-7`.
+- **Issue and impact:** The project update handler accepts `memberIds` or `managerId` from a user with `edit_projects`, then changes memberships or the manager without separately checking `manage_project_members`. A role intended only to edit project details may therefore grant access to a selected account or revoke other members' access.
+- **Required fix:** Separate descriptive project-field updates from membership/manager changes. Require `manage_project_members` for the latter and validate the status/eligibility of target accounts. Make membership updates atomic or handle partial failures safely.
+- **Acceptance criteria:** A user with only `edit_projects` cannot alter members or manager; an authorized membership manager can. Failures must not leave the project with its membership list accidentally removed. Add tests for these cases and inactive target accounts.
 
-### 10. سجل تدقيق قابل للتزوير يُستخدم كدليل صلاحية للاستعادة
+### 8. Known vulnerabilities in development and deployment dependencies
 
-- **الخطورة:** متوسطة
-- **الثقة:** 9/10.
-- **المواقع:**
-  - يسمح endpoint التدقيق للمستخدم بإرسال `action` و`entityType` و`entityId`: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/audit/audit.routes.js:305-333`
-  - تستعمل استعادة المهمة أحدث سجل `delete` لتخويل المستخدم: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/trash/restore.routes.js:255-271`
-  - وقت إنشاء السجل الافتراضي: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/supabase_master_enterprise_suite.sql:284-292`
-- **المشكلة:** يمكن لأي مستخدم مصادق إدراج سجل تدقيق مع `action=delete` و`entityType=task` و`entityId` لمهمة محذوفة. وبعد ذلك تعتبر الاستعادة المستخدم صاحب أحدث حدث حذف مخولاً، رغم أن الحدث لم ينتج عن عملية حذف موثوقة.
-- **الأثر/الشرط:** عضو مشروع يعرف معرّف مهمة محذوفة يستطيع تزوير دليل الحذف ثم اجتياز شرط الاستعادة، وربما استعادة المهمة وما يرتبط بها من مستندات. لا يتطلب ذلك صلاحية `manage_trash` إذا كان المستخدم عضواً ويستوفي مسار التحقق العادي.
-- **المعالجة:** لا تسمح بإنشاء سجلات أحداث أمنية/حذف عامة يتحكم العميل بحقولها. أنشئ السجلات من عمليات الخادم الموثوقة فقط، ولا تستخدم بيانات قابلة للكتابة من العميل كدليل تفويض.
+- **Severity:** Ranges from Medium to Critical depending on the advisory and usage context. The affected dependencies were in development/deployment tooling, not the production dependency tree.
+- **Confidence:** High; confirmed by `npm audit` against both lockfiles.
+- **Evidence and locked versions:**
+  - Root `package-lock.json` / `package.json`: `cross-spawn@7.0.6` (Critical; command injection depending on usage and Windows), `vite@8.3.4` (Critical when the dev server is exposed to a network), `minimatch@10.2.6` and `semver@7.8.5` (Medium).
+  - Root and `darc-cloud-backend/package-lock.json`: `wrangler@4.156.0` uses `miniflare@5.20261023.3-beta` and `ws@8.21.0` (High; WebSocket memory exhaustion); `semver@7.8.5` also appears in Wrangler/Miniflare dependencies (Medium).
+  - Advisory IDs: `cross-spawn` — `GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh`, `GHSA-w3gc-668g-rf8f`; Vite — `GHSA-p4f5-76q4-ffq7`; `minimatch` — `GHSA-g3hv-75wg-m249`, `GHSA-c859-jr93-m5j4`; `semver` — `GHSA-rfgr-cjwv-66j6`; `ws` — `GHSA-37g9-w4hg-h9qr`.
+- **Issue and impact:** The full audit reported 9 findings in the root lockfile and 4 in the backend lockfile, with overlap. Affected tooling may impact a developer or CI/deployment runner when the vulnerable tool or path is used. For example, an exposed Vite development server may be at risk on an untrusted network. This does not establish that the production service is vulnerable.
+- **Required fix:** Update affected dependencies to non-vulnerable compatible versions using npm and update both lockfiles. Until updated, do not expose the development server to untrusted networks.
+- **Acceptance criteria:** Relevant advisories are cleared from both lockfiles; `npm audit`, existing tests, lint, and builds pass. Check dependency compatibility with the supported Node and Cloudflare deployment environments; do not add unnecessary packages.
 
-### 11. إشعار بمعلومات مهمة لحساب ليس عضواً في المشروع
+### 9. Backup integrity/authenticity is not sufficiently verified
 
-- **الخطورة:** متوسطة، عند تعيين مستخدم نشط من خارج المشروع.
-- **الثقة:** 9/10.
-- **المواقع:**
-  - فحص المكلّف/المراجع/المعتمد يتحقق من حالة المستخدم لا من عضوية المشروع: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/tasks/tasks.routes.js:66-85,404-410`
-  - إرسال إشعار إنشاء المهمة للمكلّف: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/tasks/tasks.routes.js:500-511`
-  - استرجاع المستخدم لإشعاراته: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/notifications/notifications.routes.js:131-140`
-- **المشكلة:** يقبل الخادم تعيين مكلّف أو مراجع أو معتمد نشط من أي مشروع؛ لا تتحقق `validateActiveUsers` من وجود علاقة عضوية بالمشروع. عند تعيين المكلّف يرسل النظام إشعاراً يتضمن عنوان المهمة ومعرّفي المهمة والمشروع إلى صندوق ذلك المستخدم.
-- **الأثر:** يمكن لمستخدم لديه صلاحية إنشاء/تعديل المهام كشف عنوان ومعلومات مرجعية لمستخدم خارج نطاق المشروع، مع أن المسارات العادية تمنعه من قراءة المهمة لعدم عضويته.
-- **المعالجة:** اشترط عضوية/صلاحية كل مكلّف ومراجع ومعتمد ضمن المشروع قبل حفظ التعيين أو إرسال الإشعار، أو أنشئ مسار وصول محدوداً مقصوداً وموثقاً للمستخدم المكلف.
+- **Severity:** Defensive hardening item; confidence 8/10 that authenticity guarantees are insufficient. Exploitation requires the ability to alter both a backup and its verification data in Drive.
+- **Evidence:** `.github/workflows/database-backup.yml:89-93`; `.github/scripts/restore-from-gdrive.mjs:283-301`.
+- **Issue and impact:** Backups use AES-CBC, which does not authenticate ciphertext. Restore proceeds when the SHA-256 file is missing, and a separate checksum does not prove authenticity if an attacker can change both the backup and checksum.
+- **Required fix:** Use authenticated encryption (AEAD), or encrypt-then-MAC/signing with a separate protected key. Fail closed if required authentication metadata is absent or invalid, before decompression or SQL execution. Plan a safe migration strategy for existing backups.
+- **Acceptance criteria:** Tampered, substituted, or unauthenticated backups are rejected before restore; missing required authentication data is a hard failure. A valid backup passes a dry-run/rehearsal. Add tests for tampering, substitution, and missing metadata; do not leak SQL contents or secrets in logs.
 
-### 12. إرسال اعتماد WhatsApp عبر HTTP غير مشفر
+### 10. Task approval rules can be bypassed through API status changes
 
-- **الخطورة:** متوسطة، مشروطة بتكوين بوابة WhatsApp بعنوان `http://` مع مفتاح API.
-- **الثقة:** 9/10.
-- **المواقع:**
-  - مدقق الروابط يقبل HTTP وHTTPS: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/core/security.js:374-376`
-  - إعداد البوابة يقبل ويخزن الرابط المسموح: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/whatsapp/whatsapp.routes.js:72-80`
-  - طلب الإرسال يضع المفتاح في `apikey` و`Authorization` ويرسل محتوى التنبيه: `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/whatsapp/whatsapp.service.js:346-354,415-439`
-- **المشكلة:** يستطيع التحقق من URL قبول نقطة نهاية عامة غير مشفرة. ثم يرسل العامل إلى العنوان المختار مفتاح البوابة ومحتوى الرسائل عبر HTTP.
-- **الأثر/الشرط:** إذا فعّل المسؤول تكاملاً بعنوان HTTP وكان المهاجم قادراً على مراقبة/تعديل مسار الشبكة، يمكن كشف مفتاح WhatsApp ومحتوى الإشعارات أو العبث بهما.
-- **المعالجة:** افرض HTTPS في الإنتاج في موضع التحقق والحفظ والإرسال، ولا تسمح بـHTTP إلا في بيئة تطوير معزولة ومفعّلة صراحةً، مع عدم إرسال أسرار عبرها.
+- **Severity:** Medium
+- **Confidence:** 10/10
+- **Evidence:** Client-supplied status during task creation in `darc-cloud-backend/src/features/tasks/tasks.routes.js:372-375`; assignee/editor updates without approval-role enforcement at `tasks.routes.js:870-890,935-939`; bulk update at `tasks.routes.js:630-670,721-770`; UI approval rule at `public/src/features/tasks/tasks.js:1040-1044`.
+- **Issue and impact:** Server routes validate that a status value is allowed but do not consistently enforce reviewer/approver authorization when transitioning to `done`, or when creating a task already in a final state. An assignee, additional assignee, or other editor may bypass the UI by calling the API directly or using bulk update. A task may be marked complete without the designated approval.
+- **Required fix:** Enforce status-transition rules on the server for task creation, individual updates, and bulk updates. Apply the intended `review_tasks`, `approve_tasks`, and `edit_tasks` permissions consistently, including the designated approver.
+- **Acceptance criteria:** No API route can reach a protected `done` state without satisfying the approval rule. Ordinary authorized transitions still work. Test creation as `done`, unauthorized individual and bulk updates, and authorized approver/editor flows.
 
-## تحسين دفاعي إضافي
+### 11. Client-forged audit entries can be used to authorize restore
 
-- **الموضوع:** سلامة نسخ قاعدة البيانات الاحتياطية؛ الثقة 8/10 بوجود ضعف في ضمان الأصالة، لكن الاستغلال مشروط بإمكانية تعديل النسخة وبيانات التحقق في Drive.
-- **المواقع:** `/home/runner/work/Darc-design-team/Darc-design-team/.github/workflows/database-backup.yml:89-93` و`/home/runner/work/Darc-design-team/Darc-design-team/.github/scripts/restore-from-gdrive.mjs:283-301`
-- **الملاحظة:** يستخدم النسخ الاحتياطي AES-CBC، وهو لا يوفر توثيقاً لسلامة النص المشفر. كذلك، يستمر الاسترجاع عند غياب ملف SHA-256، كما أن checksum المنفصل لا يثبت الأصالة إذا استطاع المهاجم تعديل الملف والـ checksum معاً.
-- **المعالجة:** استخدم تشفيراً موثقاً (AEAD) أو توقيعاً/MAC بمفتاح منفصل ومحمي، وارفض الاسترجاع إذا غابت بيانات التحقق المطلوبة.
+- **Severity:** Medium
+- **Confidence:** 9/10
+- **Evidence:** Client controls `action`, `entityType`, and `entityId` in `darc-cloud-backend/src/features/audit/audit.routes.js:305-333`; restore uses the latest task `delete` entry for authorization in `darc-cloud-backend/src/features/trash/restore.routes.js:255-271`; audit timestamp default in `darc-cloud-backend/supabase_master_enterprise_suite.sql:284-292`.
+- **Issue and impact:** An authenticated user can insert an audit record claiming `action=delete`, `entityType=task`, and the ID of a deleted task. Restore then treats the latest record as proof that the user is authorized, even though no trusted deletion operation created it. A project member who knows a deleted task ID may forge evidence and pass the restore check, potentially restoring the task and related documents.
+- **Required fix:** Do not allow clients to create security-sensitive or deletion audit events with user-controlled fields. Generate these records only from trusted server-side delete operations, and never use client-writable audit data as authorization evidence.
+- **Acceptance criteria:** Creating a client audit record cannot change restore authorization. Test a project member forging a delete record and attempting to restore another user's task/document; the operation must be rejected unless a trusted deletion record grants access.
 
-## برومبتات تنفيذ جاهزة
+### 12. Task notifications may disclose information to users outside the project
 
-البرومبتات التالية مخصصة لمرحلة التنفيذ اللاحقة؛ **هذه المراجعة لم تُصلح الشيفرة**. نفّذ كل بند على حدة، ثم أعد فحص الصلاحيات والاختبارات، ولا توسع نطاق التغيير بلا حاجة.
+- **Severity:** Medium; applies when an active user from outside the project is assigned.
+- **Confidence:** 9/10
+- **Evidence:** Assignee/reviewer/approver validation checks user status but not project membership in `darc-cloud-backend/src/features/tasks/tasks.routes.js:66-85,404-410`; task creation notification at `tasks.routes.js:500-511`; user notification retrieval at `darc-cloud-backend/src/features/notifications/notifications.routes.js:131-140`.
+- **Issue and impact:** The server permits assigning an active assignee, reviewer, or approver from any project because `validateActiveUsers` does not verify project membership. Assigning a task sends the assignee a notification containing its title and task/project IDs. The recipient may not otherwise be allowed to read that project or task.
+- **Required fix:** Before saving an assignment or sending a notification, require each assignee, reviewer, and approver to be an authorized project member, or implement an explicitly intended and documented limited-access model.
+- **Acceptance criteria:** An active user outside the project cannot receive task title or identifiers in notifications. Assignment to an authorized project member continues to work. Test project member, active non-member, and inactive user, including bulk assignment paths.
 
-### P1 — إصلاح حقن أوامر سير عمل الاستعادة
+### 13. WhatsApp credentials and messages may be sent over unencrypted HTTP
 
-> أصلح حقن أوامر shell في `/home/runner/work/Darc-design-team/Darc-design-team/.github/workflows/database-restore.yml` من دون تغيير سلوك الاستعادة المقصود. لا تضع تعبيرات `github.event.inputs.*` داخل نص `run:`؛ مرر المدخلات عبر `env`، واقرأها كقيم shell، وقصر `dry_run` على قيم boolean المتوقعة، وقارن عبارة التأكيد مطابقةً تامة. احمِ خطوات الاستعادة ذات الأسرار بموافقة بيئة محمية إذا كان ذلك متاحاً. أضف تحققاً مناسباً أو اختبارات ساكنة للمدخلات العدائية. معيار القبول: لا يمكن لقيمة dispatch تغيير بنية أوامر shell، والمسارات العادية لـdry-run والاستعادة المؤكدة تعمل كما قبل.
+- **Severity:** Medium; requires a WhatsApp gateway configured with an `http://` URL and an API key.
+- **Confidence:** 9/10
+- **Evidence:** HTTP and HTTPS accepted by `darc-cloud-backend/src/core/security.js:374-376`; gateway URL accepted/stored in `darc-cloud-backend/src/features/whatsapp/whatsapp.routes.js:72-80`; API key is sent in `apikey` and `Authorization` headers along with notification content in `darc-cloud-backend/src/features/whatsapp/whatsapp.service.js:346-354,415-439`.
+- **Issue and impact:** URL validation accepts an unencrypted public endpoint, and the worker sends the gateway key and message content to the configured URL over HTTP. If an administrator configures HTTP and an attacker can observe or modify the network path, credentials and notification content may be exposed or altered.
+- **Required fix:** Require HTTPS in production during URL validation, configuration saving, and every send/connectivity check. Permit HTTP only through an explicit, isolated development-only setting that cannot be enabled in production. Never send secrets over HTTP.
+- **Acceptance criteria:** No production request sends an API key or message to an unencrypted endpoint, including when legacy HTTP settings are stored. Test HTTP rejection in production, HTTPS acceptance, and isolated development HTTP behavior if supported.
 
-### P2 — تقييد قناة Supabase Realtime
+## Final report required from the AI agent
 
-> أمّن اشتراك وبث Realtime في `/home/runner/work/Darc-design-team/Darc-design-team/public/src/core/realtime.js` و`/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/index.js`. استبدل الاعتماد على موضوع عام بتصميم خاص ومصادق عليه، مع سياسات تفويض خادمية تربط كل مشترك بالمشاريع والسجلات المسموح بها له. لا تعتمد على مفتاح publishable أو فحوص الواجهة كحد وصول، ولا ترسل سجلاً كاملاً حين تكفي حقول محدودة. حدّث إعدادات Supabase/SQL والوثائق اللازمة إن كانت ضمن التحكم، وأضف اختبارات لمستخدم غير عضو وعضو ومستخدم مخول. معيار القبول: الاشتراك غير المصرح به مرفوض، ولا يتلقى المستخدم إلا تحديثات النطاق المسموح، مع استمرار عمل المزامنة.
+After implementation, provide:
 
-### P3 — منع كشف الحوادث من endpoint العام
+- A concise summary of fixes and changed files.
+- A finding-by-finding status: fixed, not applicable after verification, or blocked, with a reason.
+- Tests, audits, lint, and build commands run and their results.
+- Any live Supabase, GitHub, or production configuration that remains unverified.
+- Any compatibility or rollout steps required, especially for backup encryption and existing backups.
 
-> أصلح `/api/telemetry/report-error` في `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/telemetry/telemetry.routes.js` و`telemetry.service.js`. لا تثق ببصمة يرسلها العميل ولا تُرجع كائن incident موجوداً من endpoint العام؛ أعد acknowledgment محدوداً، مع إبقاء تفاصيل الحوادث متاحة فقط عبر مسارات التشخيص المصرح بها. حافظ على إزالة التكرار دون كشف وجود الحوادث أو بيانات المستخدمين. أضف اختبارات لطلب مجهول مع fingerprint مطابق وطلب مصادق. معيار القبول: لا تحتوي استجابة الإبلاغ العام على stack أو breadcrumbs أو هوية/بيانات حادثة سابقة.
-
-### P4 — تضييق سياسات Supabase RLS والمنح
-
-> راجع وأصلح سياسات RLS والمنح في ملفات SQL الثلاثة المشار إليها في التقرير: `supabase_master_enterprise_suite.sql` و`supabase_rls_policies.sql` و`supabase_fix_all_linter_issues.sql`. قيد قراءة comments وtask_history بعضوية المشروع، وامنع كشف أعمدة المستخدم الحساسة عبر قراءة عامة، وراجع الحاجة إلى منح CRUD على جميع جداول `public` لدور `authenticated`. تأكد من توافق السياسات مع نموذج المصادقة الفعلي (JWT داخلي مقابل Supabase Auth/service role) ولا تضعف وصول الخادم الموثوق. أضف/حدّث اختبارات SQL أو توثيق تحقق يثبت أن غير العضو لا يستطيع القراءة وأن العضو يصل إلى بيانات مشروعه فقط. لا تعتبر تعديل migration قديم كافياً إن كانت هناك سياسة لاحقة تعيد فتح الوصول؛ افحص ترتيب تطبيق كل ملفات SQL.
-
-### P5 — إعادة فحص صلاحيات كل خطوة رفع
-
-> أصلح مسار رمز الرفع في `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/documents/documents.routes.js`. يجب ألا يتجاوز `x-upload-token` فحص صلاحية المستخدم الحالية أو التحقق من نشاط المشروع والمهمة؛ أعد التحقق في كل طلب chunk/finalize (أو وفر إبطالاً موثوقاً فور سحب الصلاحية). قلل مدة الرمز حسب الحاجة مع الحفاظ على الرفع المجزأ. أضف اختباراً ينشئ جلسة ثم يسحب عضوية المستخدم ويحاول متابعة الرفع، واختباراً إيجابياً لعضو مخول. معيار القبول: الطلب بعد سحب الصلاحية يرفض قبل إعادة توجيه أي bytes إلى Drive.
-
-### P6 — ربط finalize بجلسة Drive التي أنشأها الخادم
-
-> أصلح `/api/documents/finalize` في `documents.routes.js` بحيث لا يكفي أن يرسل العميل `driveFileId` صالح الصيغة. استخدم إثبات جلسة صادر عن الخادم ومقيداً بالمستخدم والمشروع/المهمة ومعرّف/جلسة Drive، وتحقق عبر Drive من وجود الملف وملكيته/مجلده ومطابقة بياناته قبل حفظه أو إتاحة بثه. امنع تسجيل ملف غير ناتج عن الجلسة أو لا يملك المستخدم حق ربطه. أضف اختبارات لملف من جلسة صحيحة، ومعرّف ملف غير مرتبط، وملف خارج مجلد الهدف. معيار القبول: لا يمكن ربط ملف Drive تعسفي بمشروع ثم قراءته عبر خدمة الخادم.
-
-### P7 — فصل إدارة الأعضاء عن تعديل بيانات المشروع
-
-> عدّل `projects.routes.js` بحيث يتطلب تغيير `memberIds` أو `managerId` صلاحية `manage_project_members` المنفصلة، بينما تظل الحقول الوصفية تحت صلاحية `edit_projects`. تحقق من حالة المستخدمين وصلاحية تعيين المدير، وتجنب حذف كل العضويات قبل ضمان نجاح إعادة بنائها. أضف اختبارات لدور يملك `edit_projects` فقط، ودور يملك الصلاحيتين، ومحاولة إدراج مستخدم غير نشط. معيار القبول: لا يستطيع محرر المشروع تغيير عضويته/مديره بلا صلاحية الإدارة، ولا تؤدي أخطاء التخزين الجزئية إلى قائمة أعضاء مفقودة.
-
-### P8 — تحديث اعتماديات الأدوات المتأثرة
-
-> حدّث الاعتماديات المتأثرة في `/home/runner/work/Darc-design-team/Darc-design-team/package-lock.json` و`/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/package-lock.json` إلى إصدارات غير متأثرة بالتنبيهات المبينة في هذا التقرير، باستخدام أوامر npm وبدون إضافة حزم غير لازمة. افحص أشجار `cross-spawn`, `vite`, `minimatch`, `semver`, `wrangler`, `miniflare`, و`ws`. أعد `npm audit` في الجذر وbackend، و`npm run build`، وأي اختبارات backend موجودة. لا تكسر تثبيت Node أو نشر Cloudflare. معيار القبول: لا تبقى التنبيهات المعروفة ذات الصلة في lockfiles، وتنجح الاختبارات والـlint والبناء.
-
-### P9 — توثيق أصالة النسخ الاحتياطية والتحقق منها
-
-> حسّن تشفير/تحقق النسخ في `database-backup.yml` و`restore-from-gdrive.mjs` وسكربتات النسخ ذات الصلة. استبدل CBC غير الموثق بتشفير موثق أو encrypt-then-MAC بمفتاح تحقق منفصل ومحمي، واجعل غياب التوقيع/الـMAC فشلاً مغلقاً قبل فك الضغط أو تنفيذ SQL. صمم انتقالاً آمناً للتعامل مع النسخ القديمة مع dry-run واختبارات تلف/تبديل/نقص ملفات التحقق. معيار القبول: أي تعديل أو غياب لبيانات المصادقة يوقف الاستعادة، والنسخة الصحيحة فقط تجتاز rehearsal دون تسريب SQL أو أسرار في السجلات.
-
-### P10 — فرض صلاحيات انتقال حالة المهمة على الخادم
-
-> أصلح إنشاء المهمة والتحديث الفردي والجماعي في `/home/runner/work/Darc-design-team/Darc-design-team/darc-cloud-backend/src/features/tasks/tasks.routes.js` بحيث تطبق قواعد حالة `review` و`approval` و`done` على الخادم، وليس الواجهة فقط. امنع المكلّف/المكلّف الإضافي من تجاوز المعتمد المحدد، وطبّق الصلاحيات المقصودة `review_tasks` و`approve_tasks` و`edit_tasks` باتساق عبر جميع المسارات. أضف اختبارات للإنشاء بحالة `done`، والتحديث الفردي والجماعي لمستخدم غير مخول، وللمعتمد/المستخدم المخول. معيار القبول: لا ينجح أي مسار API في انتقال محمي إلى `done` دون استيفاء قاعدة الاعتماد، وتظل الانتقالات العادية المصرح بها ممكنة.
-
-### P11 — منع استخدام سجلات تدقيق العميل كدليل تفويض
-
-> أمّن `POST /api/audit` في `audit.routes.js` ومسارات استعادة العناصر في `trash/restore.routes.js`. أزل قدرة العميل على إنشاء أحداث `delete` أو أحداث أمنية عامة بعناصر يحددها، أو قصر endpoint على أنواع نشاط غير سلطوية بقائمة سماح. اجعل أحداث الحذف موثوقة وصادرة عن عمليات الحذف نفسها، ولا تعتمد الاستعادة على أحدث صف يمكن للمستخدم تزويره. أضف اختباراً لعضو مشروع يحاول تسجيل حذف مزيف ثم استعادة مهمة/مستند لشخص آخر. معيار القبول: إدخال audit من العميل لا يغير قرار التفويض ولا يسمح باستعادة عنصر لم يحذفه المستخدم فعلاً.
-
-### P12 — قصر تعيينات المهام على مستخدمي المشروع
-
-> أصلح تحقق `assigneeId` و`reviewerId` و`approverId` في `tasks.routes.js`. تحقق من أن كل مستخدم نشط ومخول ضمن المشروع قبل إنشاء المهمة أو تعديل التعيين، وأعد التحقق في التحديث الجماعي إن كان يغير هذه الحقول. لا ترسل إشعاراً يكشف عنوان المهمة أو معرفاتها لمستخدم لا يملك وصولاً مشروعياً. أضف اختبارات لتعيين عضو في المشروع، ومستخدم نشط من خارجه، ومستخدم غير نشط. معيار القبول: لا يمكن أن تصل بيانات مهمة في إشعارات إلى حساب غير مخول ببيانات المشروع، مع بقاء التعيين المشروع عاملاً.
-
-### P13 — فرض تشفير TLS على تكامل WhatsApp
-
-> عدّل التحقق من عناوين WhatsApp في `core/security.js` و`features/whatsapp/whatsapp.routes.js` و`features/whatsapp/whatsapp.service.js` لفرض HTTPS عند التشغيل الإنتاجي قبل حفظ الإعداد وقبل كل إرسال/فحص اتصال. اسمح بـHTTP فقط عبر إعداد تطوير صريح غير ممكن تفعيله في الإنتاج. أضف اختبارات لرفض `http://` في الإنتاج، وقبول HTTPS، واختبار تطوير HTTP المعزول إن كان مدعوماً. معيار القبول: لا يرسل أي طلب إنتاجي مفتاح API أو رسالة إلى endpoint غير مشفر، بما يشمل الإعدادات القديمة المخزنة.
-
-## حدود المراجعة
-
-- لم تُفحص إعدادات Supabase الحية، بما فيها فرض القنوات الخاصة والمنح الفعلية على الجداول؛ يجب التحقق منها مستقلاً.
-- لم تُفحص أسرار أو صلاحيات مستودع GitHub وبيئة الإنتاج، ولا إعدادات Supabase الحية (RLS والمنح وخصوصية Realtime). تتوقف بعض الآثار على هذه الإعدادات.
-- كشف `npm audit --omit=dev` في ملفي القفل **0 ثغرات معروفة في الاعتماديات الإنتاجية**؛ أما التدقيق الكامل فكشف 9 تنبيهات في الجذر و4 في backend، معظمها ضمن أدوات التطوير والنشر. الأرقام تشمل تكرار الاعتماديات بين الملفين.
-- بعد تثبيت الاعتماديات المقفلة، نجح `npm run build` بما يشمل الاختبارات الـ177 (177 نجاحاً، 0 فشل) وESLint وبناء Vite. نجاح هذه الفحوص لا ينفي الثغرات الأمنية.
-- لم تجد مراجعة مستقلة للواجهة ثغرة إضافية مؤكدة في مصادر DOM/XSS التي فُحصت؛ استخدام `innerHTML` وحده لم يُصنف كثغرة دون مسار بيانات غير موثوق قابل للوصول.
-- جرى فحص ملفات المصدر والضبط النصية؛ لم تُحلل ملفات الصور والخطوط والوثائق والوسائط الثنائية دلالياً، كما أن الملفات المولدة/المنسوخة لا تمثل مراجعة مستقلة لمصدرها.
-- هذه مراجعة ساكنة وليست ضماناً بالشمول؛ قد توجد مشكلات لم تُكتشف أو مخاطر في إعدادات خارج المستودع.
+Do not state that all project vulnerabilities have been eliminated. State only what was verified and identify remaining uncertainty.
