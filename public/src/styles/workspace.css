@@ -328,19 +328,12 @@
 .task-card.is-due-72h::before {
   content: '';
   position: absolute;
-  inset-block: 7px;
+  inset-block: 0;
   inset-inline-start: 0;
   width: 4px;
-  border-radius: 0 999px 999px 0;
+  border-radius: 0;
   pointer-events: none;
   transition: width 0.16s ease, box-shadow 0.16s ease;
-}
-[dir="rtl"] .task-card.is-overdue::before,
-[dir="rtl"] .task-card.is-due-soon::before,
-[dir="rtl"] .task-card.is-due-48h::before,
-[dir="rtl"] .task-card.is-due-24h::before,
-[dir="rtl"] .task-card.is-due-72h::before {
-  border-radius: 999px 0 0 999px;
 }
 .task-card.is-overdue::before {
   background: linear-gradient(180deg, #b91c1c 0%, #ef4444 55%, #f97316 100%);
