@@ -4,7 +4,7 @@
 import { state } from './state.js';
 import { loadData, renderView, renderApp } from './router.js';
 import { syncPendingMutations } from './offline.js';
-import { invalidateBootstrapEtag, flushPendingLogout, PENDING_LOGOUT_KEY } from './api.js';
+import { API_BASE, invalidateBootstrapEtag, flushPendingLogout, PENDING_LOGOUT_KEY } from './api.js';
 import { choose, esc, isNotificationRead, hasSessionIndicator, getTaskSortOrder, matchesTaskFilters } from './utils.js';
 import { showToast, closeModal } from '../shared/ui.js';
 import { showNotifications } from '../features/notifications/notifications.js';
@@ -1108,7 +1108,7 @@ async function fetchRealtimeAuth() {
     return _realtimeAuthCache;
   }
   try {
-    const res = await fetch('/api/auth/realtime-token', {
+    const res = await fetch(`${API_BASE}/api/auth/realtime-token`, {
       method: 'GET',
       credentials: 'include',
       headers: { Accept: 'application/json' }
