@@ -29,12 +29,14 @@ let _sharedAudioContext = null;
 let _ws = null;
 let _wsHeartbeatTimer = null;
 let _wsReconnectTimer = null;
+let _wsTokenRefreshTimer = null;
 let _socketHealthWatchdog = null;
 let _idleCheckTimer = null;
 let _hiddenStandbyTimer = null;
 let _wsMsgRef = 0;
 let _reconnectAttempts = 0;
 let _isHibernating = false;
+let _realtimeAuthCache = null; // { configured, token, expiresAt, userId, projectIds }
 let _lastActivityTimestamp = Date.now();
 let _lastActivityThrottle = 0;
 let _renderRaf = null;
@@ -1101,7 +1103,59 @@ function wakeUpFromHibernation(source = 'wake_up') {
 /**
  * Connect to Supabase Realtime WebSocket engine
  */
-function connectSupabaseRealtime() {
+async function fetchRealtimeAuth() {
+  if (_realtimeAuthCache && _realtimeAuthCache.expiresAt && Date.now() < _realtimeAuthCache.expiresAt - 60000) {
+    return _realtimeAuthCache;
+  }
+  try {
+    const res = await fetch('/api/auth/realtime-token', {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' }
+    });
+    if (!res.ok) return { configured: false };
+    const data = await res.json();
+    if (!data?.configured || !data?.token) {
+      _realtimeAuthCache = { configured: false, expiresAt: Date.now() + 60000 };
+      return _realtimeAuthCache;
+    }
+    const ttlMs = Math.max(120, Number(data.expiresIn) || 600) * 1000;
+    _realtimeAuthCache = {
+      configured: true,
+      token: data.token,
+      userId: data.userId || null,
+      projectIds: Array.isArray(data.projectIds) ? data.projectIds : [],
+      expiresAt: Date.now() + ttlMs
+    };
+    return _realtimeAuthCache;
+  } catch {
+    return { configured: false };
+  }
+}
+
+function scheduleRealtimeTokenRefresh(ttlMs) {
+  if (_wsTokenRefreshTimer) {
+    clearTimeout(_wsTokenRefreshTimer);
+    _wsTokenRefreshTimer = null;
+  }
+  const delay = Math.max(60000, ttlMs - 60000);
+  _wsTokenRefreshTimer = setTimeout(async () => {
+    if (_isExplicitlyDisconnected || _isHibernating || !isAuthenticated() || isDemoSession()) return;
+    _realtimeAuthCache = null;
+    const auth = await fetchRealtimeAuth();
+    if (auth?.configured && auth.token && _ws && _ws.readyState === WebSocket.OPEN) {
+      const topics = ['realtime:org_global'];
+      if (auth.userId) topics.push(`realtime:user:${auth.userId}`);
+      for (const pid of auth.projectIds || []) topics.push(`realtime:project:${pid}`);
+      for (const topic of topics) {
+        sendWsMessage(_ws, topic, 'access_token', { access_token: auth.token });
+      }
+      scheduleRealtimeTokenRefresh(auth.expiresAt - Date.now());
+    }
+  }, delay);
+}
+
+async function connectSupabaseRealtime() {
   if (typeof WebSocket === 'undefined') return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   if (!isAuthenticated()) return;
@@ -1113,6 +1167,9 @@ function connectSupabaseRealtime() {
   if (_ws && (_ws.readyState === WebSocket.CONNECTING || _ws.readyState === WebSocket.OPEN)) return;
 
   _isExplicitlyDisconnected = false;
+  const rtAuth = await fetchRealtimeAuth();
+  if (_isExplicitlyDisconnected || _isHibernating || !isAuthenticated() || isDemoSession()) return;
+  if (_ws && (_ws.readyState === WebSocket.CONNECTING || _ws.readyState === WebSocket.OPEN)) return;
 
   try {
     const ws = new WebSocket(SUPABASE_WS_ENDPOINT);
@@ -1122,22 +1179,38 @@ function connectSupabaseRealtime() {
       _reconnectAttempts = 0;
       startWsHeartbeat(ws);
 
-      // 1. Join Edge Worker Realtime Broadcast Channel
-      sendWsMessage(ws, 'realtime:darc_live', 'phx_join', {
-        config: { broadcast: { ack: false, self: false } }
-      });
-
-      // 2. Join PostgreSQL Change Data Capture Channels for Core Tables
-      const cdcTables = ['tasks', 'projects', 'comments', 'documents', 'notifications', 'company'];
-      cdcTables.forEach((table) => {
-        sendWsMessage(ws, `realtime:public:${table}`, 'phx_join', {
-          config: {
-            postgres_changes: [
-              { event: '*', schema: 'public', table }
-            ]
-          }
+      if (rtAuth?.configured && rtAuth.token) {
+        // Private per-project & per-user channels (zero unauthorized metadata leakage)
+        const joinConfig = { private: true, broadcast: { ack: false, self: false } };
+        const topics = ['realtime:org_global'];
+        if (rtAuth.userId) topics.push(`realtime:user:${rtAuth.userId}`);
+        for (const pid of rtAuth.projectIds || []) {
+          if (pid) topics.push(`realtime:project:${pid}`);
+        }
+        for (const topic of topics) {
+          sendWsMessage(ws, topic, 'phx_join', {
+            config: joinConfig,
+            access_token: rtAuth.token
+          });
+        }
+        scheduleRealtimeTokenRefresh(rtAuth.expiresAt - Date.now());
+      } else {
+        // Transition fallback until SUPABASE_JWT_SECRET is configured on the Worker
+        sendWsMessage(ws, 'realtime:darc_live', 'phx_join', {
+          config: { broadcast: { ack: false, self: false } }
         });
-      });
+
+        const cdcTables = ['tasks', 'projects', 'comments', 'documents', 'notifications', 'company'];
+        cdcTables.forEach((table) => {
+          sendWsMessage(ws, `realtime:public:${table}`, 'phx_join', {
+            config: {
+              postgres_changes: [
+                { event: '*', schema: 'public', table }
+              ]
+            }
+          });
+        });
+      }
     };
 
     ws.onmessage = (event) => {
@@ -1177,8 +1250,13 @@ function connectSupabaseRealtime() {
           if (deltaApplied) return;
         }
 
-        // C. Worker Edge Broadcast: Treat strictly as lightweight invalidation signal (never trust unauthenticated record payloads)
-        if (topic === 'realtime:darc_live' && (evt === 'broadcast' || evt === 'STATE_MUTATION' || evt === 'GRANULAR_DELTA')) {
+        // C. Worker Edge Broadcast (private project/user/global channels + legacy darc_live fallback):
+        // Treat strictly as lightweight invalidation signal (never trust record payloads over WebSocket)
+        const isWorkerBroadcastTopic =
+          topic === 'realtime:darc_live' ||
+          topic === 'realtime:org_global' ||
+          (typeof topic === 'string' && (topic.startsWith('realtime:project:') || topic.startsWith('realtime:user:')));
+        if (isWorkerBroadcastTopic && (evt === 'broadcast' || evt === 'STATE_MUTATION' || evt === 'GRANULAR_DELTA')) {
           const mutationPayload = payload?.payload || payload;
           const mutationId = mutationPayload?.mutationId || mutationPayload?.id || mutationPayload?.entityId;
 
@@ -1195,7 +1273,7 @@ function connectSupabaseRealtime() {
         // D. General Fallback Trigger
         if (
           evt === 'broadcast' || 
-          topic === 'realtime:darc_live' ||
+          isWorkerBroadcastTopic ||
           (typeof topic === 'string' && topic.startsWith('realtime:public:'))
         ) {
           triggerImmediateSync('supabase_ws');

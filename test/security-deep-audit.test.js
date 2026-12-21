@@ -185,9 +185,11 @@ test('--- Deep Security & Demo Isolation Regression Suite (D1-D6, S1-S9) ---', a
 
   await t.test('S1: Realtime broadcast strips full record payloads and broadcasts only invalidation signals', () => {
     const indexSrc = fs.readFileSync('darc-cloud-backend/src/index.js', 'utf8');
-    const broadcastSection = indexSrc.slice(indexSrc.indexOf("topic: 'darc_live'"), indexSrc.indexOf('runInBackground(c, broadcastPromise)'));
-    assert.strictEqual(broadcastSection.includes('delta,'), false, 'Public darc_live broadcast must NOT send full delta.record payloads');
-    assert.ok(broadcastSection.includes('entityId: resolvedEntityId') && broadcastSection.includes('projectId'), 'Public darc_live broadcast must only emit lightweight invalidation keys');
+    const broadcastSection = indexSrc.slice(indexSrc.indexOf("let topic = 'darc_live'"), indexSrc.indexOf('runInBackground(c, broadcastPromise)'));
+    assert.strictEqual(broadcastSection.includes('delta,'), false, 'Realtime broadcast must NOT send full delta.record payloads');
+    assert.ok(broadcastSection.includes('entityId: resolvedEntityId') && broadcastSection.includes('projectId'), 'Realtime broadcast must only emit lightweight invalidation keys');
+    assert.ok(broadcastSection.includes('message.private = true'), 'Private-channel broadcast mode must set private: true');
+    assert.ok(broadcastSection.includes('project:${projectId}'), 'Project mutations must route to scoped project:<id> topic');
 
     const docsSrc = fs.readFileSync('darc-cloud-backend/src/features/documents/documents.routes.js', 'utf8');
     const docBroadcast = docsSrc.slice(docsSrc.indexOf('async function broadcastDocumentDeletion'), docsSrc.indexOf('Authoritatively verifies'));

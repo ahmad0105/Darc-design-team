@@ -987,6 +987,29 @@ app.use('/api/*', async (c, next) => {
 
           const baseUrl = String(c.env.SUPABASE_URL || '').replace(/\/+$/, '');
           const cleanServiceKey = String(c.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']|["']$/g, '');
+          const usePrivateChannels = Boolean(c.env.SUPABASE_JWT_SECRET && String(c.env.SUPABASE_JWT_SECRET).trim().length >= 16);
+          const targetUserId = routeDelta?.record?.user_id || routeDelta?.record?.userId || null;
+
+          let topic = 'darc_live';
+          if (usePrivateChannels) {
+            if (projectId) topic = `project:${projectId}`;
+            else if (table === 'notifications' && targetUserId) topic = `user:${targetUserId}`;
+            else topic = 'org_global';
+          }
+
+          const message = {
+            topic,
+            event: 'STATE_MUTATION',
+            payload: {
+              table,
+              action,
+              entityId: resolvedEntityId,
+              projectId,
+              mutationId: clientMutationId,
+              timestamp: Date.now()
+            }
+          };
+          if (usePrivateChannels) message.private = true;
 
           const broadcastPromise = fetch(`${baseUrl}/realtime/v1/api/broadcast`, {
             method: 'POST',
@@ -995,20 +1018,7 @@ app.use('/api/*', async (c, next) => {
               'Authorization': `Bearer ${cleanServiceKey}`,
               'Content-Type': 'application/json'
             },
-            body: JSON.stringify({
-              messages: [{
-                topic: 'darc_live',
-                event: 'STATE_MUTATION',
-                payload: {
-                  table,
-                  action,
-                  entityId: resolvedEntityId,
-                  projectId,
-                  mutationId: clientMutationId,
-                  timestamp: Date.now()
-                }
-              }]
-            })
+            body: JSON.stringify({ messages: [message] })
           }).then(async (res) => {
             if (!res.ok) {
               console.warn('[Realtime Broadcast Error] Status:', res.status, await res.text().catch(() => ''));

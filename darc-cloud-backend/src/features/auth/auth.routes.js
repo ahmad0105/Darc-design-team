@@ -566,4 +566,81 @@ app.delete('/devices/:deviceId', async (c) => {
   return c.json(res);
 });
 
+// GET /api/auth/realtime-token — Issue short-lived HS256 JWT for Supabase Realtime private channels
+app.get('/realtime-token', async (c) => {
+  const userId = c.get('userId');
+  const roleId = c.get('roleId');
+  const isDemo = Boolean(c.get('isDemo') || userId === 'usr_demo');
+
+  c.header('Cache-Control', 'no-store');
+  if (!userId) return c.json({ error: 'غير مصرح' }, 401);
+  if (isDemo) return c.json({ error: 'الوضع التجريبي معزول ولا يتصل بالقنوات الحية' }, 403);
+
+  const realtimeSecret = c.env?.SUPABASE_JWT_SECRET;
+  if (!realtimeSecret || typeof realtimeSecret !== 'string' || realtimeSecret.trim().length < 16) {
+    return c.json({ ok: true, configured: false });
+  }
+
+  const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
+
+  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
+  const projectIdSet = new Set();
+
+  if (isAdmin) {
+    const { data: allProjects, error: projErr } = await supabase
+      .from('projects')
+      .select('id')
+      .is('deleted_at', null);
+    if (projErr) return c.json({ error: 'تعذر تحميل المشاريع المصرح بها' }, 500);
+    for (const p of allProjects || []) {
+      if (p?.id) projectIdSet.add(p.id);
+    }
+  } else {
+    const [{ data: managed }, { data: memberships }] = await Promise.all([
+      supabase.from('projects').select('id').eq('manager_id', userId).is('deleted_at', null),
+      supabase.from('project_members').select('project_id').eq('user_id', userId)
+    ]);
+    for (const p of managed || []) {
+      if (p?.id) projectIdSet.add(p.id);
+    }
+    const memberProjectIds = Array.from(new Set((memberships || []).map((m) => m?.project_id).filter(Boolean)));
+    if (memberProjectIds.length > 0) {
+      const { data: activeProjects } = await supabase
+        .from('projects')
+        .select('id')
+        .in('id', memberProjectIds)
+        .is('deleted_at', null);
+      for (const p of activeProjects || []) {
+        if (p?.id) projectIdSet.add(p.id);
+      }
+    }
+  }
+
+  const expiresIn = 600; // 10 minutes
+  const nowSec = Math.floor(Date.now() / 1000);
+  const token = await sign(
+    {
+      sub: userId,
+      role: 'authenticated',
+      aud: 'authenticated',
+      iss: 'darc-worker',
+      iat: nowSec,
+      exp: nowSec + expiresIn
+    },
+    realtimeSecret.trim(),
+    'HS256'
+  );
+
+  return c.json({
+    ok: true,
+    configured: true,
+    token,
+    expiresIn,
+    userId,
+    isAdmin,
+    projectIds: Array.from(projectIdSet)
+  });
+});
+
 export default app;
