@@ -583,21 +583,24 @@ async function broadcastDocumentDeletion(env, doc) {
     const baseUrl = String(env.SUPABASE_URL).replace(/\/+$/, '');
     const cleanServiceKey = String(env.SUPABASE_SERVICE_ROLE_KEY).trim().replace(/^["']|["']$/g, '');
     const usePrivateChannels = Boolean(env.SUPABASE_JWT_SECRET && String(env.SUPABASE_JWT_SECRET).trim().length >= 16);
-    const topic = usePrivateChannels
-      ? (doc.project_id ? `project:${doc.project_id}` : 'org_global')
-      : 'darc_live';
-    const message = {
-      topic,
-      event: 'STATE_MUTATION',
-      payload: {
-        table: 'documents',
-        action: 'DELETE',
-        entityId: doc.id,
-        projectId: doc.project_id || null,
-        timestamp: Date.now()
-      }
+    const payload = {
+      table: 'documents',
+      action: 'DELETE',
+      entityId: doc.id,
+      projectId: doc.project_id || null,
+      timestamp: Date.now()
     };
-    if (usePrivateChannels) message.private = true;
+    const messages = [];
+    if (usePrivateChannels) {
+      if (doc.project_id) {
+        messages.push({ topic: `project:${doc.project_id}`, event: 'STATE_MUTATION', private: true, payload });
+        messages.push({ topic: 'admin_all', event: 'STATE_MUTATION', private: true, payload });
+      } else {
+        messages.push({ topic: 'org_global', event: 'STATE_MUTATION', private: true, payload });
+      }
+    } else {
+      messages.push({ topic: 'darc_live', event: 'STATE_MUTATION', payload });
+    }
     await fetch(`${baseUrl}/realtime/v1/api/broadcast`, {
       method: 'POST',
       headers: {
@@ -605,7 +608,7 @@ async function broadcastDocumentDeletion(env, doc) {
         'Authorization': `Bearer ${cleanServiceKey}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ messages: [message] })
+      body: JSON.stringify({ messages })
     });
   } catch (err) {
     console.warn('[Documents] Drive sync realtime broadcast warning:', err?.message);

@@ -355,6 +355,11 @@ app.patch('/:id', async (c) => {
   if (!project) return c.json({ error: 'المشروع غير موجود' }, 404);
 
   let effectiveMemberIds = [];
+  const affectedUserIdsSet = new Set();
+  if (hasManagerChange) {
+    if (existingProj.manager_id) affectedUserIdsSet.add(existingProj.manager_id);
+    if (updates.manager_id) affectedUserIdsSet.add(updates.manager_id);
+  }
   if (validatedNewMemberIds !== null) {
     effectiveMemberIds = validatedNewMemberIds;
     const effectiveMgr = updates.manager_id || project.manager_id;
@@ -367,6 +372,11 @@ app.patch('/:id', async (c) => {
         memberRows.push({ project_id: projectId, user_id: mid, role_id: 'team_member' });
       }
     }
+    const { data: currentMembers } = await supabase
+      .from('project_members')
+      .select('user_id')
+      .eq('project_id', projectId);
+    const previousIds = new Set((currentMembers || []).map(m => m.user_id));
     // Safe non-destructive sync: upsert desired rows FIRST, then delete only removed users
     if (memberRows.length > 0) {
       const { error: upsertErr } = await supabase
@@ -375,13 +385,13 @@ app.patch('/:id', async (c) => {
       if (upsertErr) throw upsertErr;
     }
     const desiredIds = new Set(memberRows.map(m => m.user_id));
-    const { data: currentMembers } = await supabase
-      .from('project_members')
-      .select('user_id')
-      .eq('project_id', projectId);
+    for (const uid of desiredIds) {
+      if (!previousIds.has(uid)) affectedUserIdsSet.add(uid);
+    }
     const toRemove = (currentMembers || [])
       .map(m => m.user_id)
       .filter(uid => !desiredIds.has(uid));
+    for (const uid of toRemove) affectedUserIdsSet.add(uid);
     if (toRemove.length > 0) {
       const { error: delErr } = await supabase
         .from('project_members')
@@ -427,7 +437,8 @@ app.patch('/:id', async (c) => {
   c.set('mutationDelta', {
     table: 'projects',
     action: 'UPDATE',
-    record: toCamelCase(project)
+    record: toCamelCase(project),
+    affectedUserIds: Array.from(affectedUserIdsSet)
   });
 
   return c.json({

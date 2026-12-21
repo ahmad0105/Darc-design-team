@@ -632,6 +632,13 @@ app.get('/realtime-token', async (c) => {
     'HS256'
   );
 
+  const projectIds = Array.from(projectIdSet);
+  // Global admins subscribe to a single `admin_all` channel instead of N project channels
+  // so Supabase's 100-channel-per-connection cap is never exceeded as projects scale.
+  const channels = isAdmin
+    ? ['org_global', `user:${userId}`, 'admin_all']
+    : ['org_global', `user:${userId}`, ...projectIds.slice(0, 90).map((pid) => `project:${pid}`)];
+
   return c.json({
     ok: true,
     configured: true,
@@ -639,7 +646,8 @@ app.get('/realtime-token', async (c) => {
     expiresIn,
     userId,
     isAdmin,
-    projectIds: Array.from(projectIdSet)
+    projectIds,
+    channels
   });
 });
 

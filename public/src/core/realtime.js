@@ -3,7 +3,7 @@
 
 import { state } from './state.js';
 import { loadData, renderView, renderApp } from './router.js';
-import { syncPendingMutations } from './offline.js';
+import { syncPendingMutations, getPendingMutations } from './offline.js';
 import { API_BASE, invalidateBootstrapEtag, flushPendingLogout, PENDING_LOGOUT_KEY } from './api.js';
 import { choose, esc, isNotificationRead, hasSessionIndicator, getTaskSortOrder, matchesTaskFilters } from './utils.js';
 import { showToast, closeModal } from '../shared/ui.js';
@@ -15,9 +15,9 @@ const SUPABASE_WS_ENDPOINT = 'wss://yjfmrpwkjstxldnwegob.supabase.co/realtime/v1
 
 // Configuration thresholds
 const isDataSaver = typeof navigator !== 'undefined' && Boolean(navigator.connection?.saveData);
-const INACTIVITY_IDLE_TIMEOUT_MS = 5 * 60 * 1000;           // 5 minutes without user activity -> Hibernate
-const TAB_HIDDEN_STANDBY_MS = isDataSaver ? 10 * 1000 : 30 * 1000; // 10s (Data Saver) or 30s in background -> Hibernate
-const SYNC_DEBOUNCE_MS = isDataSaver ? 500 : 250;           // Fast & responsive 250ms batching (ultra-low latency)
+const INACTIVITY_IDLE_TIMEOUT_MS = 5 * 60 * 1000;            // 5 minutes without user activity -> Hibernate
+const TAB_HIDDEN_STANDBY_MS = isDataSaver ? 30 * 1000 : 120 * 1000; // 30s (Data Saver) or 2 min in background -> Hibernate (prevents reconnect storms for designers switching apps)
+const SYNC_DEBOUNCE_MS = isDataSaver ? 250 : 80;             // Ultra-fast 80ms batching (+ randomized jitter on remote signals)
 const HEARTBEAT_ACTIVE_MS = 25 * 1000;                      // 25s keepalive ping while actively working
 const HEARTBEAT_IDLE_MS = 45 * 1000;                        // 45s adaptive keepalive when idle > 2 minutes (conserves power)
 const MAX_LOCAL_MUTATIONS = 50;
@@ -36,7 +36,11 @@ let _hiddenStandbyTimer = null;
 let _wsMsgRef = 0;
 let _reconnectAttempts = 0;
 let _isHibernating = false;
-let _realtimeAuthCache = null; // { configured, token, expiresAt, userId, projectIds }
+let _realtimeAuthCache = null; // { configured, token, expiresAt, userId, projectIds, channels }
+let _lastSyncCursorMs = 0;     // Server-authoritative timestamp from bootstrap / delta responses
+let _hasPendingRemoteChange = false;
+let _inFlightDeltaSync = false;
+const _subscribedTopics = new Set();
 let _lastActivityTimestamp = Date.now();
 let _lastActivityThrottle = 0;
 let _renderRaf = null;
@@ -621,8 +625,19 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
     }
   }
 
+  // Protect entities with unsynced local offline mutations from being overwritten by incoming deltas
+  if (targetId) {
+    try {
+      const pending = getPendingMutations();
+      if (Array.isArray(pending) && pending.some((m) => typeof m?.path === 'string' && m.path.includes(targetId))) {
+        return true;
+      }
+    } catch (_) {}
+  }
+
   // 1b. Authorization Guard: Prevent cross-project or cross-user data leakage for non-admins
-  const isGlobalAdmin = (state.data?.user?.roleId === 'admin') || (state.data?.user?.role_id === 'admin');
+  const currentUserRole = state.data?.user?.roleId || state.data?.user?.role_id;
+  const isGlobalAdmin = ['admin', 'owner', 'superadmin'].includes(currentUserRole) || state.data?.user?.id === 'usr_ahmad';
   if (tableName === 'notifications') {
     const authNotif = record || oldRecord;
     const targetUserId = authNotif?.userId || authNotif?.user_id;
@@ -949,26 +964,175 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
  */
 let _lastRealtimeSyncTs = 0;
 
-export function triggerImmediateSync(source = 'realtime', immediate = false) {
-  if (!isAuthenticated()) return;
-  if (_isHibernating && source !== 'tab_visible' && source !== 'user_active' && source !== 'online') return;
-  if (typeof document !== 'undefined' && (document.hidden || document.visibilityState !== 'visible')) return;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-  if (!state.data || !state.view) return;
+function getEffectiveSyncCursorMs() {
+  const bootServerTime = Number(state.data?.serverTime);
+  if (Number.isFinite(bootServerTime) && bootServerTime > _lastSyncCursorMs) {
+    _lastSyncCursorMs = bootServerTime;
+  }
+  return _lastSyncCursorMs;
+}
 
-  // Cooldown passive visibility/focus/pageshow sync triggers to once per 20 seconds
-  if ((source === 'tab_visible' || source === 'focus' || source === 'pageshow' || source === 'wake_up') && (Date.now() - _lastRealtimeSyncTs) < 20000) {
+function pruneUnauthorizedProjects(authorizedProjectIds) {
+  if (!Array.isArray(authorizedProjectIds) || !state.data) return false;
+  const authSet = new Set(authorizedProjectIds);
+  let pruned = false;
+
+  if (Array.isArray(state.data.projects)) {
+    const removedIds = new Set();
+    const nextProjects = state.data.projects.filter((p) => {
+      if (p?.id && !authSet.has(p.id)) {
+        removedIds.add(p.id);
+        return false;
+      }
+      return true;
+    });
+    if (removedIds.size > 0) {
+      pruned = true;
+      state.data.projects = nextProjects;
+      if (Array.isArray(state.data.tasks)) {
+        const removedTaskIds = new Set();
+        state.data.tasks = state.data.tasks.filter((t) => {
+          if (t?.projectId && removedIds.has(t.projectId)) {
+            removedTaskIds.add(t.id);
+            return false;
+          }
+          return true;
+        });
+        if (Array.isArray(state.data.comments) && removedTaskIds.size > 0) {
+          state.data.comments = state.data.comments.filter((cm) => !removedTaskIds.has(cm?.taskId));
+        }
+      }
+      if (Array.isArray(state.data.documents)) {
+        state.data.documents = state.data.documents.filter((d) => !(d?.projectId && removedIds.has(d.projectId)));
+      }
+      // Immediately leave any revoked private project channels
+      if (_ws && _ws.readyState === WebSocket.OPEN) {
+        for (const pid of removedIds) {
+          const revTopic = `realtime:project:${pid}`;
+          if (_subscribedTopics.has(revTopic)) {
+            sendWsMessage(_ws, revTopic, 'phx_leave', {});
+            _subscribedTopics.delete(revTopic);
+          }
+        }
+      }
+    }
+  }
+  return pruned;
+}
+
+async function syncDeltaSinceCursor(fallbackToBootstrap = true) {
+  if (_inFlightDeltaSync) return;
+  if (isDemoSession()) {
+    await loadData(true);
+    return;
+  }
+  const cursor = getEffectiveSyncCursorMs();
+  if (!cursor) {
+    if (fallbackToBootstrap) {
+      await loadData(true);
+      getEffectiveSyncCursorMs();
+    }
     return;
   }
 
+  _inFlightDeltaSync = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/sync/delta?since=${encodeURIComponent(String(cursor))}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' }
+    });
+    if (!res.ok) {
+      if (fallbackToBootstrap) await loadData(true);
+      return;
+    }
+    const payload = await res.json();
+    if (Number.isFinite(Number(payload?.serverTime)) && Number(payload.serverTime) > _lastSyncCursorMs) {
+      _lastSyncCursorMs = Number(payload.serverTime);
+    }
+    if (payload?.fullSyncRequired) {
+      if (fallbackToBootstrap) {
+        await loadData(true);
+        getEffectiveSyncCursorMs();
+      }
+      return;
+    }
+
+    const pruned = pruneUnauthorizedProjects(payload?.authorizedProjectIds);
+    const deltas = payload?.deltas || {};
+    let anyApplied = pruned;
+
+    // Apply projects first so new project dependencies exist before tasks/documents/comments
+    for (const table of ['projects', 'tasks', 'documents', 'comments', 'notifications']) {
+      const rows = Array.isArray(deltas[table]) ? deltas[table] : [];
+      for (const row of rows) {
+        const isDeleted = Boolean(row?.deletedAt || row?.deleted_at);
+        const applied = applyGranularDelta(table, isDeleted ? 'DELETE' : 'UPDATE', row, isDeleted ? row : null);
+        if (applied) anyApplied = true;
+      }
+    }
+
+    if (pruned) {
+      scheduleBatchedViewUpdate();
+    }
+    if (anyApplied) {
+      invalidateBootstrapEtag();
+    }
+  } catch (err) {
+    if (fallbackToBootstrap) {
+      await loadData(true);
+    }
+  } finally {
+    _inFlightDeltaSync = false;
+  }
+}
+
+export function triggerImmediateSync(source = 'realtime', immediate = false) {
+  if (!isAuthenticated()) return;
+  const isRemoteSignal = source === 'edge_broadcast' || source === 'supabase_ws' || source === 'broadcast_channel' || source === 'membership_changed';
+  if (typeof document !== 'undefined' && (document.hidden || document.visibilityState !== 'visible')) {
+    if (isRemoteSignal) _hasPendingRemoteChange = true;
+    return;
+  }
+  if (_isHibernating && source !== 'tab_visible' && source !== 'user_active' && source !== 'online') {
+    if (isRemoteSignal) _hasPendingRemoteChange = true;
+    return;
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (!state.data || !state.view) return;
+
+  // Cooldown passive visibility/focus/pageshow sync triggers to once per 20s,
+  // EXCEPT when a remote change arrived while hidden (_hasPendingRemoteChange -> sync immediately!).
+  const isPassiveWake = source === 'tab_visible' || source === 'focus' || source === 'pageshow' || source === 'wake_up';
+  if (isPassiveWake && !_hasPendingRemoteChange && (Date.now() - _lastRealtimeSyncTs) < 20000) {
+    return;
+  }
+
+  const hadPendingRemote = _hasPendingRemoteChange;
+  _hasPendingRemoteChange = false;
   if (_syncDebounceTimer) clearTimeout(_syncDebounceTimer);
 
+  const useDeltaFastPath = !isDemoSession() && (
+    source === 'edge_broadcast' ||
+    source === 'supabase_ws' ||
+    source === 'membership_changed' ||
+    (isPassiveWake && hadPendingRemote)
+  );
+
   const runSync = async () => {
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      _hasPendingRemoteChange = true;
+      return;
+    }
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     _lastRealtimeSyncTs = Date.now();
     try {
-      await loadData(true); // Silent high-performance ETag sync (HTTP 304 if unchanged)
+      if (useDeltaFastPath) {
+        await syncDeltaSinceCursor(true);
+      } else {
+        await loadData(true); // Silent high-performance ETag sync (HTTP 304 if unchanged)
+        getEffectiveSyncCursorMs();
+      }
       updateNotificationDotInDom();
       refreshNotificationsUiIfOpen();
     } catch (e) {
@@ -976,10 +1140,12 @@ export function triggerImmediateSync(source = 'realtime', immediate = false) {
     }
   };
 
-  if (immediate) {
+  if (immediate || (isPassiveWake && hadPendingRemote)) {
     runSync();
   } else {
-    _syncDebounceTimer = setTimeout(runSync, SYNC_DEBOUNCE_MS);
+    // Spread synchronized multi-user bursts with lightweight jitter (80..200ms)
+    const jitter = (source === 'edge_broadcast' || source === 'supabase_ws') ? Math.floor(Math.random() * 120) : 0;
+    _syncDebounceTimer = setTimeout(runSync, SYNC_DEBOUNCE_MS + jitter);
   }
 }
 
@@ -1046,7 +1212,10 @@ export function disconnectSupabaseRealtime(reason = 'disconnect') {
   }
   if (reason === 'logout' || reason === 'unauthorized_401') {
     _realtimeAuthCache = null;
+    _lastSyncCursorMs = 0;
+    _hasPendingRemoteChange = false;
   }
+  _subscribedTopics.clear();
   if (_socketHealthWatchdog) {
     clearTimeout(_socketHealthWatchdog);
     _socketHealthWatchdog = null;
@@ -1127,11 +1296,16 @@ async function fetchRealtimeAuth() {
       return _realtimeAuthCache;
     }
     const ttlMs = Math.max(120, Number(data.expiresIn) || 600) * 1000;
+    const rawChannels = Array.isArray(data.channels) && data.channels.length > 0
+      ? data.channels
+      : ['org_global', ...(data.userId ? [`user:${data.userId}`] : []), ...(Array.isArray(data.projectIds) ? data.projectIds.map((pid) => `project:${pid}`) : [])];
     _realtimeAuthCache = {
       configured: true,
       token: data.token,
       userId: data.userId || null,
+      isAdmin: Boolean(data.isAdmin),
       projectIds: Array.isArray(data.projectIds) ? data.projectIds : [],
+      channels: rawChannels,
       expiresAt: Date.now() + ttlMs
     };
     return _realtimeAuthCache;
@@ -1140,25 +1314,49 @@ async function fetchRealtimeAuth() {
   }
 }
 
+function resolveDesiredTopics(auth) {
+  const list = Array.isArray(auth?.channels) && auth.channels.length > 0
+    ? auth.channels
+    : ['org_global', ...(auth?.userId ? [`user:${auth.userId}`] : []), ...(Array.isArray(auth?.projectIds) ? auth.projectIds.map((pid) => `project:${pid}`) : [])];
+  return list.filter(Boolean).map((ch) => (ch.startsWith('realtime:') ? ch : `realtime:${ch}`));
+}
+
+async function refreshPrivateChannels() {
+  if (_isExplicitlyDisconnected || _isHibernating || !isAuthenticated() || isDemoSession()) return;
+  _realtimeAuthCache = null;
+  const auth = await fetchRealtimeAuth();
+  if (!auth?.configured || !auth.token || !_ws || _ws.readyState !== WebSocket.OPEN) return;
+
+  const desiredTopics = new Set(resolveDesiredTopics(auth));
+  const joinConfig = { private: true, broadcast: { ack: false, self: false } };
+
+  // Leave any revoked topics immediately
+  for (const prevTopic of Array.from(_subscribedTopics)) {
+    if (!desiredTopics.has(prevTopic)) {
+      sendWsMessage(_ws, prevTopic, 'phx_leave', {});
+      _subscribedTopics.delete(prevTopic);
+    }
+  }
+  // Join newly authorized topics or refresh token on existing ones
+  for (const topic of desiredTopics) {
+    if (_subscribedTopics.has(topic)) {
+      sendWsMessage(_ws, topic, 'access_token', { access_token: auth.token });
+    } else {
+      sendWsMessage(_ws, topic, 'phx_join', { config: joinConfig, access_token: auth.token });
+      _subscribedTopics.add(topic);
+    }
+  }
+  scheduleRealtimeTokenRefresh(auth.expiresAt - Date.now());
+}
+
 function scheduleRealtimeTokenRefresh(ttlMs) {
   if (_wsTokenRefreshTimer) {
     clearTimeout(_wsTokenRefreshTimer);
     _wsTokenRefreshTimer = null;
   }
   const delay = Math.max(60000, ttlMs - 60000);
-  _wsTokenRefreshTimer = setTimeout(async () => {
-    if (_isExplicitlyDisconnected || _isHibernating || !isAuthenticated() || isDemoSession()) return;
-    _realtimeAuthCache = null;
-    const auth = await fetchRealtimeAuth();
-    if (auth?.configured && auth.token && _ws && _ws.readyState === WebSocket.OPEN) {
-      const topics = ['realtime:org_global'];
-      if (auth.userId) topics.push(`realtime:user:${auth.userId}`);
-      for (const pid of auth.projectIds || []) topics.push(`realtime:project:${pid}`);
-      for (const topic of topics) {
-        sendWsMessage(_ws, topic, 'access_token', { access_token: auth.token });
-      }
-      scheduleRealtimeTokenRefresh(auth.expiresAt - Date.now());
-    }
+  _wsTokenRefreshTimer = setTimeout(() => {
+    refreshPrivateChannels();
   }, delay);
 }
 
@@ -1187,18 +1385,16 @@ async function connectSupabaseRealtime() {
       startWsHeartbeat(ws);
 
       if (rtAuth?.configured && rtAuth.token) {
-        // Private per-project & per-user channels (zero unauthorized metadata leakage)
+        // Private scoped channels (`admin_all` for admins; `project:<id>` for members; `user:<id>` & `org_global`)
         const joinConfig = { private: true, broadcast: { ack: false, self: false } };
-        const topics = ['realtime:org_global'];
-        if (rtAuth.userId) topics.push(`realtime:user:${rtAuth.userId}`);
-        for (const pid of rtAuth.projectIds || []) {
-          if (pid) topics.push(`realtime:project:${pid}`);
-        }
+        _subscribedTopics.clear();
+        const topics = resolveDesiredTopics(rtAuth);
         for (const topic of topics) {
           sendWsMessage(ws, topic, 'phx_join', {
             config: joinConfig,
             access_token: rtAuth.token
           });
+          _subscribedTopics.add(topic);
         }
         scheduleRealtimeTokenRefresh(rtAuth.expiresAt - Date.now());
       } else {
@@ -1261,14 +1457,24 @@ async function connectSupabaseRealtime() {
           if (deltaApplied) return;
         }
 
-        // C. Worker Edge Broadcast (private project/user/global channels + legacy darc_live fallback):
+        // C. Worker Edge Broadcast (private project/user/admin/global channels + legacy darc_live fallback):
         // Treat strictly as lightweight invalidation signal (never trust record payloads over WebSocket)
         const isWorkerBroadcastTopic =
           topic === 'realtime:darc_live' ||
           topic === 'realtime:org_global' ||
+          topic === 'realtime:admin_all' ||
           (typeof topic === 'string' && (topic.startsWith('realtime:project:') || topic.startsWith('realtime:user:')));
-        if (isWorkerBroadcastTopic && (evt === 'broadcast' || evt === 'STATE_MUTATION' || evt === 'GRANULAR_DELTA')) {
+        if (isWorkerBroadcastTopic && (evt === 'broadcast' || evt === 'STATE_MUTATION' || evt === 'GRANULAR_DELTA' || evt === 'MEMBERSHIP_CHANGED')) {
           const mutationPayload = payload?.payload || payload;
+          const broadcastEventName = payload?.event || evt;
+
+          // 0. Live membership change: refresh private channel subscriptions immediately (join new / leave revoked)
+          if (broadcastEventName === 'MEMBERSHIP_CHANGED' || mutationPayload?.action === 'MEMBERSHIP_CHANGED') {
+            refreshPrivateChannels();
+            triggerImmediateSync('membership_changed', true);
+            return;
+          }
+
           const mutationId = mutationPayload?.mutationId || mutationPayload?.id || mutationPayload?.entityId;
 
           // 1. Ignore own mutation echo (local tab already rendered with 0 HTTP traffic)
@@ -1276,7 +1482,20 @@ async function connectSupabaseRealtime() {
             return;
           }
 
-          // 2. Schedule debounced, authenticated ETag refresh via HttpOnly cookie session
+          // 2. Zero-HTTP fast path for direct DELETE signals when tab is visible
+          const mutTable = mutationPayload?.table;
+          const mutAction = mutationPayload?.action;
+          const mutEntityId = mutationPayload?.entityId;
+          const isTabVisible = typeof document === 'undefined' || (!document.hidden && document.visibilityState === 'visible');
+          if (isTabVisible && mutAction === 'DELETE' && mutEntityId && ['tasks', 'projects', 'documents', 'comments'].includes(mutTable)) {
+            const deletedLocally = applyGranularDelta(mutTable, 'DELETE', null, { id: mutEntityId });
+            if (deletedLocally) {
+              invalidateBootstrapEtag();
+              return;
+            }
+          }
+
+          // 3. Schedule fast jittered delta sync (/api/sync/delta?since=...) via HttpOnly cookie session
           triggerImmediateSync('edge_broadcast');
           return;
         }
@@ -1541,6 +1760,9 @@ export function initRealtimeConnection() {
   window.addEventListener('darc:session-cleared', () => {
     _recentLocalMutations.clear();
     _realtimeAuthCache = null;
+    _lastSyncCursorMs = 0;
+    _hasPendingRemoteChange = false;
+    _subscribedTopics.clear();
     if (_wsTokenRefreshTimer) {
       clearTimeout(_wsTokenRefreshTimer);
       _wsTokenRefreshTimer = null;

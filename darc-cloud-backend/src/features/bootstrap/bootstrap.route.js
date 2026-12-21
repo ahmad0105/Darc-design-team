@@ -438,6 +438,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     }
 
     const responsePayload = {
+      serverTime: Date.now(),
       updatedAt: computedUpdatedAt,
       company: toCamelCase(exposedCompany),
       user: toCamelCase(currentUser),

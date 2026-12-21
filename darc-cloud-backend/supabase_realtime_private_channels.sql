@@ -27,6 +27,7 @@ CREATE POLICY "darc_realtime_private_select"
     realtime.messages.extension = 'broadcast'
     AND (
       realtime.topic() = 'org_global'
+      OR (realtime.topic() = 'admin_all' AND auth_helpers.is_admin())
       OR realtime.topic() = ('user:' || (SELECT auth.uid())::text)
       OR (
         realtime.topic() LIKE 'project:%'
