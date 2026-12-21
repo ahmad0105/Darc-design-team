@@ -625,7 +625,9 @@ GRANT EXECUTE ON FUNCTION auth_helpers.is_project_member(TEXT) TO authenticated,
 
 -- 9.1 COMPANY
 DROP POLICY IF EXISTS company_select_policy ON company;
-CREATE POLICY company_select_policy ON company FOR SELECT USING (true);
+CREATE POLICY company_select_policy ON company FOR SELECT USING (
+  auth_helpers.is_admin() OR (SELECT auth.role()) = 'service_role'
+);
 
 DROP POLICY IF EXISTS company_insert_policy ON company;
 CREATE POLICY company_insert_policy ON company FOR INSERT WITH CHECK (

@@ -961,7 +961,7 @@ app.use('/api/*', async (c, next) => {
         invalidateBootstrapCache();
 
         // S1: Broadcast ONLY lightweight invalidation signals to private scoped Supabase Realtime channels
-        // (project:<id>, user:<id>, org_global; legacy darc_live fallback only when SUPABASE_JWT_SECRET is unset).
+        // (project:<id>, user:<id>, admin_all, org_global). Fails closed when SUPABASE_JWT_SECRET is unset.
         // NEVER include full record payloads, titles, emails, Drive links, or notifications!
         if (c.env.SUPABASE_URL && c.env.SUPABASE_SERVICE_ROLE_KEY) {
           const clientMutationId = c.req.header('x-mutation-id') || null;
@@ -1022,26 +1022,28 @@ app.use('/api/*', async (c, next) => {
               }
             }
           } else {
-            messages.push({ topic: 'darc_live', event: 'STATE_MUTATION', payload: mutationPayload });
+            console.warn('[Realtime Broadcast Skipped] SUPABASE_JWT_SECRET is unset or too short; refusing public channel fallback (fail-closed).');
           }
 
-          const broadcastPromise = fetch(`${baseUrl}/realtime/v1/api/broadcast`, {
-            method: 'POST',
-            headers: {
-              'apikey': cleanServiceKey,
-              'Authorization': `Bearer ${cleanServiceKey}`,
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ messages })
-          }).then(async (res) => {
-            if (!res.ok) {
-              console.warn('[Realtime Broadcast Error] Status:', res.status, await res.text().catch(() => ''));
-            }
-          }).catch((err) => {
-            console.warn('[Realtime Broadcast Network Failure]', err?.message);
-          });
+          if (messages.length > 0) {
+            const broadcastPromise = fetch(`${baseUrl}/realtime/v1/api/broadcast`, {
+              method: 'POST',
+              headers: {
+                'apikey': cleanServiceKey,
+                'Authorization': `Bearer ${cleanServiceKey}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({ messages })
+            }).then(async (res) => {
+              if (!res.ok) {
+                console.warn('[Realtime Broadcast Error] Status:', res.status, await res.text().catch(() => ''));
+              }
+            }).catch((err) => {
+              console.warn('[Realtime Broadcast Network Failure]', err?.message);
+            });
 
-          runInBackground(c, broadcastPromise);
+            runInBackground(c, broadcastPromise);
+          }
         }
       }
     }

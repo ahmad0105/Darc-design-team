@@ -326,14 +326,20 @@ async function main() {
   }
   console.log(`✅ Cryptographic Checksum Verified: ${actualSha}`);
 
-  // Step 6: Decrypt Archive (AES-256-GCM preferred; dual-read legacy AES-256-CBC for 30-day transition)
+  // Step 6: Decrypt Archive (AES-256-GCM preferred; legacy AES-256-CBC allowed only until cutoff)
+  const LEGACY_CBC_CUTOFF_ISO = '2027-01-20T00:00:00Z';
+  const LEGACY_CBC_CUTOFF_MS = Date.parse(LEGACY_CBC_CUTOFF_ISO);
   const fileMagic = encryptedBuffer.subarray(0, 8).toString('utf8');
   let gzippedBuffer;
   if (fileMagic === GCM_MAGIC) {
     console.log(`🔓 Decrypting authenticated AES-256-GCM archive (DARCGCM1, PBKDF2 100k rounds)...`);
     gzippedBuffer = decryptAuthenticatedGCM(encryptedBuffer, encryptionKey);
   } else {
-    console.log(`🔓 Decrypting legacy AES-256-CBC archive with PBKDF2 (100k rounds)...`);
+    const fileCreatedMs = selectedFile.createdTime ? Date.parse(selectedFile.createdTime) : NaN;
+    if (Date.now() > LEGACY_CBC_CUTOFF_MS || (Number.isFinite(fileCreatedMs) && fileCreatedMs > LEGACY_CBC_CUTOFF_MS)) {
+      throw new Error(`[VAULT_E05] Legacy AES-256-CBC archives are rejected after transition cutoff (${LEGACY_CBC_CUTOFF_ISO}).`);
+    }
+    console.log(`🔓 Decrypting legacy AES-256-CBC archive with PBKDF2 (100k rounds, allowed until ${LEGACY_CBC_CUTOFF_ISO})...`);
     gzippedBuffer = decryptOpenSSLPBKDF2(encryptedBuffer, encryptionKey);
   }
   console.log(`✅ Decryption successful (${(gzippedBuffer.length / 1024).toFixed(2)} KB compressed payload).`);

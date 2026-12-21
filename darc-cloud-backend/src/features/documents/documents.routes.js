@@ -599,7 +599,8 @@ async function broadcastDocumentDeletion(env, doc) {
         messages.push({ topic: 'org_global', event: 'STATE_MUTATION', private: true, payload });
       }
     } else {
-      messages.push({ topic: 'darc_live', event: 'STATE_MUTATION', payload });
+      console.warn('[Documents] Realtime broadcast skipped: SUPABASE_JWT_SECRET is unset or too short (fail-closed).');
+      return;
     }
     await fetch(`${baseUrl}/realtime/v1/api/broadcast`, {
       method: 'POST',

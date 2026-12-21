@@ -113,4 +113,26 @@ test('Alert 4: SQL migration files scope users, comments, and task_history witho
   assert.match(harden, /DROP POLICY IF EXISTS "users_select_policy" ON public\.users/);
   assert.match(harden, /DROP POLICY IF EXISTS "comments_select_policy" ON public\.comments/);
   assert.match(harden, /DROP POLICY IF EXISTS "task_history_select_policy" ON public\.task_history/);
+  assert.doesNotMatch(master, /CREATE POLICY company_select_policy ON company FOR SELECT USING \(true\)/);
+  assert.match(harden, /REVOKE SELECT ON TABLE public\.company FROM anon, authenticated/);
+  assert.match(harden, /CREATE POLICY "company_select_admin_only"/);
+});
+
+test('Alert 2: Realtime fails closed without darc_live or public CDC fallbacks', () => {
+  const indexSrc = read('darc-cloud-backend/src/index.js');
+  const docsSrc = read('darc-cloud-backend/src/features/documents/documents.routes.js');
+  const rtSrc = read('public/src/core/realtime.js');
+  assert.doesNotMatch(indexSrc, /topic:\s*'darc_live'/);
+  assert.doesNotMatch(docsSrc, /topic:\s*'darc_live'/);
+  assert.doesNotMatch(rtSrc, /realtime:darc_live/);
+  assert.doesNotMatch(rtSrc, /realtime:public:/);
+  const authCheckIdx = rtSrc.indexOf('if (!rtAuth?.configured || !rtAuth.token)');
+  const wsInitIdx = rtSrc.indexOf('const ws = new WebSocket(SUPABASE_WS_ENDPOINT)');
+  assert.ok(authCheckIdx !== -1 && wsInitIdx !== -1 && authCheckIdx < wsInitIdx, 'Realtime must verify private token before opening WebSocket');
+});
+
+test('Alert 9b: restore-from-gdrive.mjs enforces explicit legacy AES-256-CBC transition cutoff', () => {
+  const restore = read('.github/scripts/restore-from-gdrive.mjs');
+  assert.match(restore, /const LEGACY_CBC_CUTOFF_ISO = '2027-01-20T00:00:00Z';/);
+  assert.match(restore, /Legacy AES-256-CBC archives are rejected after transition cutoff/);
 });

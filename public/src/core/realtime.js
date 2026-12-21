@@ -1376,6 +1376,22 @@ async function connectSupabaseRealtime() {
   if (_isExplicitlyDisconnected || _isHibernating || !isAuthenticated() || isDemoSession()) return;
   if (_ws && (_ws.readyState === WebSocket.CONNECTING || _ws.readyState === WebSocket.OPEN)) return;
 
+  // Fail closed BEFORE opening a WebSocket: never fall back to public darc_live or public CDC topics
+  if (!rtAuth?.configured || !rtAuth.token) {
+    _subscribedTopics.clear();
+    console.warn('[Realtime] Private channel token unavailable; refusing public channel fallback.');
+    if (rtAuth?.configured !== false && typeof navigator !== 'undefined' && navigator.onLine) {
+      _reconnectAttempts++;
+      const baseDelay = Math.min(30000, Math.pow(2, Math.min(_reconnectAttempts, 5)) * 1000);
+      const jitter = Math.floor(Math.random() * 800);
+      if (_wsReconnectTimer) clearTimeout(_wsReconnectTimer);
+      _wsReconnectTimer = setTimeout(() => {
+        connectSupabaseRealtime();
+      }, baseDelay + jitter);
+    }
+    return;
+  }
+
   try {
     const ws = new WebSocket(SUPABASE_WS_ENDPOINT);
     _ws = ws;
@@ -1384,36 +1400,18 @@ async function connectSupabaseRealtime() {
       _reconnectAttempts = 0;
       startWsHeartbeat(ws);
 
-      if (rtAuth?.configured && rtAuth.token) {
-        // Private scoped channels (`admin_all` for admins; `project:<id>` for members; `user:<id>` & `org_global`)
-        const joinConfig = { private: true, broadcast: { ack: false, self: false } };
-        _subscribedTopics.clear();
-        const topics = resolveDesiredTopics(rtAuth);
-        for (const topic of topics) {
-          sendWsMessage(ws, topic, 'phx_join', {
-            config: joinConfig,
-            access_token: rtAuth.token
-          });
-          _subscribedTopics.add(topic);
-        }
-        scheduleRealtimeTokenRefresh(rtAuth.expiresAt - Date.now());
-      } else {
-        // Transition fallback until SUPABASE_JWT_SECRET is configured on the Worker
-        sendWsMessage(ws, 'realtime:darc_live', 'phx_join', {
-          config: { broadcast: { ack: false, self: false } }
+      // Private scoped channels (`admin_all` for admins; `project:<id>` for members; `user:<id>` & `org_global`)
+      const joinConfig = { private: true, broadcast: { ack: false, self: false } };
+      _subscribedTopics.clear();
+      const topics = resolveDesiredTopics(rtAuth);
+      for (const topic of topics) {
+        sendWsMessage(ws, topic, 'phx_join', {
+          config: joinConfig,
+          access_token: rtAuth.token
         });
-
-        const cdcTables = ['tasks', 'projects', 'comments', 'documents', 'notifications', 'company'];
-        cdcTables.forEach((table) => {
-          sendWsMessage(ws, `realtime:public:${table}`, 'phx_join', {
-            config: {
-              postgres_changes: [
-                { event: '*', schema: 'public', table }
-              ]
-            }
-          });
-        });
+        _subscribedTopics.add(topic);
       }
+      scheduleRealtimeTokenRefresh(rtAuth.expiresAt - Date.now());
     };
 
     ws.onmessage = (event) => {
@@ -1440,27 +1438,9 @@ async function connectSupabaseRealtime() {
         if (evt === 'phx_close') return;
         if (isDemoSession()) return; // Shielded Sandbox: Demo sessions NEVER process live production CDC events
 
-        // A. Smart In-Memory Delta Patching (Postgres CDC events): 0 KB HTTP Traffic!
-        if (evt === 'postgres_changes' && payload?.data) {
-          const { table, type, record, old_record } = payload.data;
-          const deltaApplied = applyGranularDelta(table, type, record, old_record);
-          if (deltaApplied) {
-            // Delta successfully applied in memory! No HTTP fetch needed!
-            return;
-          }
-        }
-
-        // B. Standard CDC direct event framing (INSERT / UPDATE / DELETE)
-        if ((evt === 'INSERT' || evt === 'UPDATE' || evt === 'DELETE') && topic?.startsWith('realtime:public:')) {
-          const table = topic.split(':')[2];
-          const deltaApplied = applyGranularDelta(table, evt, payload?.record || payload?.new, payload?.old_record || payload?.old);
-          if (deltaApplied) return;
-        }
-
-        // C. Worker Edge Broadcast (private project/user/admin/global channels + legacy darc_live fallback):
+        // Worker Edge Broadcast (private project/user/admin/global channels only):
         // Treat strictly as lightweight invalidation signal (never trust record payloads over WebSocket)
         const isWorkerBroadcastTopic =
-          topic === 'realtime:darc_live' ||
           topic === 'realtime:org_global' ||
           topic === 'realtime:admin_all' ||
           (typeof topic === 'string' && (topic.startsWith('realtime:project:') || topic.startsWith('realtime:user:')));
@@ -1500,12 +1480,8 @@ async function connectSupabaseRealtime() {
           return;
         }
 
-        // D. General Fallback Trigger
-        if (
-          evt === 'broadcast' || 
-          isWorkerBroadcastTopic ||
-          (typeof topic === 'string' && topic.startsWith('realtime:public:'))
-        ) {
+        // General Fallback Trigger (private channels only)
+        if (evt === 'broadcast' || isWorkerBroadcastTopic) {
           triggerImmediateSync('supabase_ws');
         }
       } catch (e) {
@@ -1522,13 +1498,13 @@ async function connectSupabaseRealtime() {
       _ws = null;
 
       // Track carrier disconnects
-      if (!_isExplicitlyDisconnected && !_isHibernating && event?.reason !== 'logout' && event?.reason !== 'unauthorized_401') {
+      if (!_isExplicitlyDisconnected && !_isHibernating && event?.reason !== 'logout' && event?.reason !== 'unauthorized_401' && event?.reason !== 'private_auth_required') {
         _carrierDropsCount++;
       }
 
       // Never reconnect if disconnected intentionally or unauthenticated
       if (_isExplicitlyDisconnected || !isAuthenticated() || _isHibernating) return;
-      if (event?.reason === 'logout' || event?.reason === 'unauthorized_401') return;
+      if (event?.reason === 'logout' || event?.reason === 'unauthorized_401' || event?.reason === 'private_auth_required') return;
 
       // Only attempt reconnection if online
       if (typeof navigator !== 'undefined' && navigator.onLine) {
