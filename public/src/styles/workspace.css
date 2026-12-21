@@ -154,20 +154,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .online-indicator-pill span:not(:first-child),
-  .offline-indicator-pill span:nth-child(2) {
-    display: none !important;
-  }
   .online-indicator-pill,
   .offline-indicator-pill {
-    width: 32px !important;
-    min-width: 32px !important;
-    height: 32px !important;
-    min-height: 32px !important;
-    padding: 0 !important;
-    border-radius: 50% !important;
-    justify-content: center !important;
-    gap: 0 !important;
+    white-space: nowrap !important;
     flex-shrink: 0 !important;
   }
   .topbar-search-trigger {
