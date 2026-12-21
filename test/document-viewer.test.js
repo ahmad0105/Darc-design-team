@@ -892,7 +892,7 @@ test('--- Universal Document Viewer, Security & Cross-Layer Regression Suite ---
         body: new Uint8Array(524288)
       });
       assert.equal(chunkRes.status, 308);
-      assert.equal(dbSelectCount, beforeChunkDbCalls, 'Authenticated x-upload-token must skip DB queries on intermediate chunks');
+      assert.ok(dbSelectCount > beforeChunkDbCalls, 'Chunk upload must re-verify live project membership and upload permission (Finding #5)');
 
       // Wrong userId using same token must be rejected 403
       const otherUserServer = mountDocumentsApp({ userId: 'usr_other', roleId: 'team_member', supabase: mockDb, env });

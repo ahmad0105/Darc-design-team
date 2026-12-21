@@ -233,7 +233,11 @@ async function purgeOldBackups(accessToken, folderId, retentionDays = 30) {
     const files = data.files || [];
     const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
 
+    const BACKUP_FILE_RE = /^darc_backup_.*\.sql\.gz\.enc(\.sha256)?$/;
     for (const file of files) {
+      if (!file.name || !BACKUP_FILE_RE.test(file.name)) {
+        continue;
+      }
       if (file.createdTime && new Date(file.createdTime) < cutoff) {
         console.log(`🗑️ Purging expired backup: ${file.name} (Created: ${file.createdTime})`);
         await fetch(`https://www.googleapis.com/drive/v3/files/${file.id}`, {

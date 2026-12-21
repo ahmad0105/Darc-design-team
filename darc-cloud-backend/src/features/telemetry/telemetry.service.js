@@ -520,7 +520,8 @@ export async function recordErrorIncident(env, report = {}) {
   const cleanEndpoint = report.endpoint ? String(report.endpoint).slice(0, 180) : (cleanMethod && cleanRoute ? `${cleanMethod} ${cleanRoute}` : null);
   const cleanRequestId = report.requestId ? String(report.requestId).slice(0, 80) : null;
 
-  const fingerprint = report.fingerprint || generateErrorFingerprint(cleanErrorType, cleanErrorMessage, cleanStackTrace);
+  // Always compute fingerprint server-side so callers cannot probe or hijack existing incidents
+  const fingerprint = generateErrorFingerprint(cleanErrorType, cleanErrorMessage, cleanStackTrace);
   const suggestedSolution = report.suggestedSolution || diagnoseAutomatedSolution({
     errorType: cleanErrorType,
     errorMessage: cleanErrorMessage,

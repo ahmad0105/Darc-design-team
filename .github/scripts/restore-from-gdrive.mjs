@@ -280,21 +280,23 @@ async function main() {
   const encryptedBuffer = await downloadDriveFile(accessToken, selectedFile.id);
   console.log(`✅ Downloaded [${selectedFile.name}] successfully.`);
 
-  // Step 5: Checksum Integrity Verification
+  // Step 5: Checksum Integrity Verification (Fail Closed)
   const expectedShaFile = files.find(f => f.name === `${selectedFile.name}.sha256`);
-  if (expectedShaFile) {
-    console.log(`🛡️ Verifying SHA-256 integrity checksum...`);
-    const shaBuffer = await downloadDriveFile(accessToken, expectedShaFile.id);
-    const expectedSha = shaBuffer.toString('utf8').trim().split(/\s+/)[0].toLowerCase();
-    const actualSha = crypto.createHash('sha256').update(encryptedBuffer).digest('hex').toLowerCase();
-
-    if (expectedSha !== actualSha) {
-      throw new Error(`[VAULT_E04] Checksum mismatch! Expected: ${expectedSha}, Actual: ${actualSha}`);
-    }
-    console.log(`✅ Cryptographic Checksum Verified: ${actualSha}`);
-  } else {
-    console.warn(`⚠️ Warning: Corresponding .sha256 file not found on Drive. Proceeding with caution.`);
+  if (!expectedShaFile) {
+    throw new Error(`[VAULT_E04] Missing required .sha256 integrity file for [${selectedFile.name}]. Aborting restore (fail-closed).`);
   }
+  console.log(`🛡️ Verifying SHA-256 integrity checksum...`);
+  const shaBuffer = await downloadDriveFile(accessToken, expectedShaFile.id);
+  const expectedSha = shaBuffer.toString('utf8').trim().split(/\s+/)[0].toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(expectedSha)) {
+    throw new Error(`[VAULT_E04] Invalid .sha256 checksum format for [${selectedFile.name}]. Aborting restore.`);
+  }
+  const actualSha = crypto.createHash('sha256').update(encryptedBuffer).digest('hex').toLowerCase();
+
+  if (expectedSha !== actualSha) {
+    throw new Error(`[VAULT_E04] Checksum mismatch! Expected: ${expectedSha}, Actual: ${actualSha}`);
+  }
+  console.log(`✅ Cryptographic Checksum Verified: ${actualSha}`);
 
   // Step 6: Decrypt Archive
   console.log(`🔓 Decrypting AES-256-CBC archive with PBKDF2 (100k rounds)...`);

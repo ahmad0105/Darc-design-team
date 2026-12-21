@@ -63,7 +63,7 @@ function formatTaskForResponse(row) {
   };
 }
 
-async function validateActiveUsers(supabase, userIds = []) {
+async function validateActiveUsers(supabase, userIds = [], projectId = null) {
   const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
   if (uniqueIds.length === 0) return null;
   for (const id of uniqueIds) {
@@ -73,7 +73,7 @@ async function validateActiveUsers(supabase, userIds = []) {
   }
   const { data: users, error } = await supabase
     .from('users')
-    .select('id, status, deleted_at')
+    .select('id, role_id, status, deleted_at')
     .in('id', uniqueIds);
   if (error) throw error;
   const userMap = new Map((users || []).map(u => [u.id, u]));
@@ -83,7 +83,30 @@ async function validateActiveUsers(supabase, userIds = []) {
       return 'المستخدم المحدد غير موجود أو غير نشط';
     }
   }
+
+  // Finding #12: Ensure assigned/reviewer/approver users belong to the target project (or are project manager / global admin)
+  if (projectId) {
+    const [{ data: proj }, { data: members }] = await Promise.all([
+      supabase.from('projects').select('manager_id').eq('id', projectId).maybeSingle(),
+      supabase.from('project_members').select('user_id').eq('project_id', projectId).in('user_id', uniqueIds)
+    ]);
+    const memberSet = new Set((members || []).map(m => m.user_id));
+    if (proj?.manager_id) memberSet.add(proj.manager_id);
+    for (const id of uniqueIds) {
+      const u = userMap.get(id);
+      const isGlobalAdmin = u && (['admin', 'owner', 'superadmin'].includes(u.role_id) || u.id === 'usr_ahmad');
+      if (!isGlobalAdmin && !memberSet.has(id)) {
+        return 'لا يمكن تعيين مستخدم غير عضو في هذا المشروع';
+      }
+    }
+  }
   return null;
+}
+
+async function canApproveTaskCompletion(supabase, userId, roleId, projectId, taskApproverId = null) {
+  if (roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad') return true;
+  if (taskApproverId && taskApproverId === userId) return true;
+  return await hasPermission(supabase, userId, roleId, 'approve_tasks', projectId);
 }
 
 async function dispatchTaskStatusNotifications(supabase, actorId, entries = []) {
@@ -373,6 +396,12 @@ app.post('/', async (c) => {
     return c.json({ error: 'حالة المهمة غير صالحة' }, 400);
   }
   const status = VALID_TASK_STATUSES.includes(body.status) ? body.status : 'not_started';
+  if (status === 'done') {
+    const canApprove = await canApproveTaskCompletion(supabase, userId, roleId, projectId);
+    if (!canApprove) {
+      return c.json({ error: 'لا تملك صلاحية اعتماد المهمة وإنهائها مباشرة (approve_tasks)' }, 403);
+    }
+  }
 
   if (body.priority !== undefined && body.priority !== null && !VALID_TASK_PRIORITIES.includes(body.priority)) {
     return c.json({ error: 'أولوية المهمة غير صالحة' }, 400);
@@ -406,7 +435,7 @@ app.post('/', async (c) => {
   const approverId = cleanFk(body.approverId || body.approver_id);
   const parentTaskId = cleanFk(body.parentTaskId || body.parent_task_id);
 
-  const userFkErr = await validateActiveUsers(supabase, [assigneeId, reviewerId, approverId].filter(Boolean));
+  const userFkErr = await validateActiveUsers(supabase, [assigneeId, reviewerId, approverId].filter(Boolean), projectId);
   if (userFkErr) return c.json({ error: userFkErr }, 400);
 
   if (parentTaskId) {
@@ -669,6 +698,13 @@ app.patch('/reorder', async (c) => {
     }
 
     const effectiveStatus = item.status || existing.status;
+    if (effectiveStatus === 'done' && existing.status !== 'done') {
+      const canApprove = await canApproveTaskCompletion(supabase, userId, roleId, existing.project_id, existing.approver_id);
+      if (!canApprove) {
+        unauthorizedIds.push(item.id);
+        continue;
+      }
+    }
     plannedStatusMap.set(item.id, effectiveStatus);
     if (effectiveStatus === 'done' && existing.status !== 'done' && Array.isArray(existingCF.dependencies)) {
       for (const depId of existingCF.dependencies) {
@@ -959,13 +995,20 @@ app.patch('/:id', async (c) => {
     }
   }
 
+  if (updates.status === 'done' && task.status !== 'done') {
+    const canApprove = await canApproveTaskCompletion(supabase, userId, roleId, task.project_id, task.approver_id);
+    if (!canApprove) {
+      return c.json({ error: 'لا تملك صلاحية اعتماد المهمة ونقلها إلى مكتملة (approve_tasks)' }, 403);
+    }
+  }
+
   // Validate modified active user FKs, parent_task_id, and template_id
   const changedUserFks = [];
   if (updates.assignee_id && updates.assignee_id !== task.assignee_id) changedUserFks.push(updates.assignee_id);
   if (updates.reviewer_id && updates.reviewer_id !== task.reviewer_id) changedUserFks.push(updates.reviewer_id);
   if (updates.approver_id && updates.approver_id !== task.approver_id) changedUserFks.push(updates.approver_id);
   if (changedUserFks.length > 0) {
-    const userFkErr = await validateActiveUsers(supabase, changedUserFks);
+    const userFkErr = await validateActiveUsers(supabase, changedUserFks, task.project_id);
     if (userFkErr) return c.json({ error: userFkErr }, 400);
   }
 

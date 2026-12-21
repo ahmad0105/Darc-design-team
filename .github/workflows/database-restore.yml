@@ -24,16 +24,20 @@ jobs:
   restore:
     name: Disaster Recovery & Atomic Database Injection
     runs-on: ubuntu-24.04
+    environment: production-restore
     timeout-minutes: 20
 
     steps:
       - name: Verify Dual-Authorization Safety Latch
+        env:
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
+          CONFIRMATION: ${{ github.event.inputs.confirmation_phrase }}
         run: |
-          DRY_RUN="${{ github.event.inputs.dry_run }}"
-          CONFIRMATION="${{ github.event.inputs.confirmation_phrase }}"
-
           if [ "$DRY_RUN" = "true" ]; then
             echo "🧪 [DRY RUN MODE ENABLED] Safety verification mode active. Production database will NOT be modified."
+          elif [ "$DRY_RUN" != "false" ] && [ -n "$DRY_RUN" ]; then
+            echo "❌ [SAFETY ABORT] Invalid dry_run input value."
+            exit 1
           elif [ "$CONFIRMATION" != "RESTORE_PRODUCTION_DATABASE" ]; then
             echo "❌ [SAFETY ABORT] Invalid confirmation phrase."
             echo "To protect your database from accidental overwrites, you must enter exactly: RESTORE_PRODUCTION_DATABASE"

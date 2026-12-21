@@ -457,7 +457,7 @@ test('--- Drag & Drop, Task Views, Realtime, Offline & Reorder API Regression Su
     invalidateRolesCache();
     const makeFixtures = (extra = {}) => createTasksBackendMockSupabase({
       roles: [
-        { id: 'project_manager', permissions: ['view_projects', 'edit_projects', 'edit_tasks', 'manage_reminders'] },
+        { id: 'project_manager', permissions: ['view_projects', 'edit_projects', 'edit_tasks', 'approve_tasks', 'manage_reminders'] },
         { id: 'viewer', permissions: ['view_projects'] }
       ],
       projects: [{ id: 'prj_1', manager_id: 'usr_pm', deleted_at: null }],
@@ -578,7 +578,7 @@ test('--- Drag & Drop, Task Views, Realtime, Offline & Reorder API Regression Su
     invalidateRolesCache();
     const { db } = createTasksBackendMockSupabase({
       roles: [
-        { id: 'project_manager', permissions: ['view_projects', 'create_tasks', 'edit_tasks', 'manage_reminders'] },
+        { id: 'project_manager', permissions: ['view_projects', 'create_tasks', 'edit_tasks', 'approve_tasks', 'manage_reminders'] },
         { id: 'viewer', permissions: ['view_projects'] }
       ],
       projects: [{ id: 'prj_1', manager_id: 'usr_pm', deleted_at: null }],

@@ -1429,7 +1429,10 @@ app.put('/chunk', async (c) => {
     if (!tokenCheck.ok) {
       return c.json({ error: tokenCheck.error }, tokenCheck.status);
     }
-    resolvedProjectId = tokenCheck.projectId;
+    // Finding #5: Always re-verify current project membership and upload permission on every chunk
+    const authTarget = await authorizeAndVerifyUploadTarget(supabase, userId, roleId, tokenCheck.projectId, taskId);
+    if (authTarget.error) return c.json({ error: authTarget.error }, authTarget.status);
+    resolvedProjectId = authTarget.projectId;
   } else {
     const authTarget = await authorizeAndVerifyUploadTarget(supabase, userId, roleId, projectId, taskId);
     if (authTarget.error) return c.json({ error: authTarget.error }, authTarget.status);

@@ -222,12 +222,12 @@ app.post('/report-error', async (c) => {
     // D1 & D6: Short-circuit Demo error reports strictly into sandbox (zero production DB/email/latency pollution)
     if (isDemoReport) {
       c.set('isDemo', true);
-      const demoRes = await recordErrorIncident(null, {
+      await recordErrorIncident(null, {
         ...body,
         userId: String(userId).startsWith('usr_demo') ? userId : 'usr_demo',
         isDemo: true
       });
-      return c.json({ ok: true, isDemo: true, message: 'تم تسجيل تفاصيل المشكلة في بيئة العرض التجريبية.', ...demoRes });
+      return c.json({ ok: true, isDemo: true, message: 'تم تسجيل تفاصيل المشكلة في بيئة العرض التجريبية.' });
     }
 
     const errKey = `${userId}:${String(body.errorType || body.errorName || 'err').slice(0, 40)}:${String(body.errorMessage || body.message || '').slice(0, 80)}`;
@@ -243,25 +243,27 @@ app.post('/report-error', async (c) => {
     const userAgent = c.req.header('user-agent') || '';
     const { deviceType, browser, os } = parseClientInfo(userAgent);
 
-    const result = await recordErrorIncident(c.env, {
-      ...body,
+    const { fingerprint: _ignoredFingerprint, suggestedSolution: _ignoredSolution, ...safeBody } = body || {};
+    await recordErrorIncident(c.env, {
+      ...safeBody,
       userId,
       isDemo: isDemoReport,
-      service: typeof body.service === 'string' ? sanitizeString(body.service).slice(0, 40) : 'frontend',
-      route: typeof body.route === 'string' ? sanitizeString(body.route).slice(0, 160) : (typeof body.currentView === 'string' ? sanitizeString(body.currentView).slice(0, 80) : null),
-      method: typeof body.method === 'string' ? sanitizeString(body.method).slice(0, 12).toUpperCase() : null,
-      httpStatus: Number.isFinite(Number(body.httpStatus)) ? Number(body.httpStatus) : null,
-      endpoint: typeof body.endpoint === 'string' ? sanitizeString(body.endpoint).slice(0, 180) : null,
-      requestId: typeof body.requestId === 'string' ? sanitizeString(body.requestId).slice(0, 80) : (c.get('requestId') || null),
+      service: typeof safeBody.service === 'string' ? sanitizeString(safeBody.service).slice(0, 40) : 'frontend',
+      route: typeof safeBody.route === 'string' ? sanitizeString(safeBody.route).slice(0, 160) : (typeof safeBody.currentView === 'string' ? sanitizeString(safeBody.currentView).slice(0, 80) : null),
+      method: typeof safeBody.method === 'string' ? sanitizeString(safeBody.method).slice(0, 12).toUpperCase() : null,
+      httpStatus: Number.isFinite(Number(safeBody.httpStatus)) ? Number(safeBody.httpStatus) : null,
+      endpoint: typeof safeBody.endpoint === 'string' ? sanitizeString(safeBody.endpoint).slice(0, 180) : null,
+      requestId: typeof safeBody.requestId === 'string' ? sanitizeString(safeBody.requestId).slice(0, 80) : (c.get('requestId') || null),
       country,
       city,
       ip,
-      deviceType: body.deviceType || deviceType,
-      browser: body.browser || browser,
-      os: body.os || os
+      deviceType: safeBody.deviceType || deviceType,
+      browser: safeBody.browser || browser,
+      os: safeBody.os || os
     });
 
-    return c.json({ ok: true, message: 'تم تسجيل تفاصيل المشكلة بنجاح وتحديث السجل الفني.', ...result });
+    // Minimal acknowledgment only: never leak prior incident stacks, breadcrumbs, or user data on unauthenticated route
+    return c.json({ ok: true, message: 'تم تسجيل تفاصيل المشكلة بنجاح وتحديث السجل الفني.' });
   } catch (err) {
     return c.json({ ok: false, error: err.message }, 500);
   }
