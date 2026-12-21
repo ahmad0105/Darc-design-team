@@ -3,7 +3,7 @@ import { state } from './state.js';
 import { api, API_BASE, invalidateBootstrapEtag, markPendingLogout, clearPendingLogout, flushPendingLogout, PENDING_LOGOUT_KEY, clearAllClientSessionData } from './api.js';
 import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
-import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
+import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, docDiskCache, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
 import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows, buildAssigneeChipsHtml, renderCollaboratorDropdownHtml, renderLibraryDropdownHtml, renderPrimaryAssigneeDropdownHtml } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
@@ -2365,6 +2365,7 @@ export async function handleClick(event) {
       await api(`/api/users/${target.dataset.userId}/impersonate`, { method: 'POST' });
       setSessionIndicator(true);
       docBlobManager.clear();
+      try { await docDiskCache.clear(); } catch (e) {}
       invalidateBootstrapEtag();
       try { await clearOfflineBootstrap(); } catch (e) {}
       window.location.reload();

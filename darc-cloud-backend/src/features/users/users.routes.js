@@ -64,6 +64,9 @@ const requireManageUsers = async (c, next) => {
 
 
 app.use('*', async (c, next) => {
+  if (c.get('isDemo')) {
+    return c.json({ error: 'غير متاح في بيئة العرض التجريبية.' }, 403);
+  }
   const supabase = getDB(c.env);
   if (!supabase) {
     return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
@@ -495,6 +498,8 @@ app.post('/:id/deactivate', requireManageUsers, async (c) => {
   if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام تعطيل حسابات مدراء النظام.' }, 403);
   }
+  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id);
+  if (!roleScopeErr.ok) return c.json({ error: roleScopeErr.error }, roleScopeErr.status);
   const currentVer = Number(user.custom_fields?.tokenVersion || 1);
   const nextVer = currentVer + 1;
   const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
@@ -522,6 +527,8 @@ app.delete('/:id', requireManageUsers, async (c) => {
   if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام تعطيل أو حذف حسابات مدراء النظام.' }, 403);
   }
+  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id);
+  if (!roleScopeErr.ok) return c.json({ error: roleScopeErr.error }, roleScopeErr.status);
   const incRes = await incrementUserTokenVersion(supabase, targetId, user.custom_fields || {}, 1);
   const newFields = incRes.nextFields || { ...(user.custom_fields || {}), tokenVersion: incRes.nextVer };
   const { error } = await supabase.from('users').update({ status: 'inactive', custom_fields: newFields, updated_at: new Date().toISOString() }).eq('id', targetId);
@@ -552,6 +559,8 @@ app.post('/:id/force-password', requireManageUsers, async (c) => {
   if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام تغيير كلمة مرور حسابات مدراء النظام.' }, 403);
   }
+  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id);
+  if (!roleScopeErr.ok) return c.json({ error: roleScopeErr.error }, roleScopeErr.status);
   const incRes = await incrementUserTokenVersion(supabase, targetId, user.custom_fields || {}, 1);
   const newFields = { ...(incRes.nextFields || user.custom_fields || {}), tokenVersion: incRes.nextVer };
   delete newFields.resetToken;
@@ -582,6 +591,8 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
   if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
     return c.json({ error: 'لا يمكن لغير مدير النظام دعوة حسابات برتبة مدير النظام.' }, 403);
   }
+  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id);
+  if (!roleScopeErr.ok) return c.json({ error: roleScopeErr.error }, roleScopeErr.status);
   // B4: Invites are strictly restricted to pending (unactivated) accounts to prevent overwriting active accounts or bypassing 2FA
   if (user.status !== 'pending') {
     return c.json({ error: 'لا يمكن إرسال رابط تفعيل لحساب مفعل بالفعل. استخدم إعادة تعيين كلمة المرور بدلاً من ذلك.' }, 400);

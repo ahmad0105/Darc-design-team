@@ -225,6 +225,10 @@ export function generatePrefixedId(prefix) {
  */
 export function enqueueOfflineMutation({ path, method = 'POST', body = null, description = '' }) {
   if (typeof localStorage === 'undefined') return null;
+  const activeUserId = state.data?.user?.id || null;
+  const isDemo = Boolean(state.data?.isDemo || activeUserId === 'usr_demo');
+  // Demo sandbox sessions NEVER persist mutations into the offline replay queue
+  if (isDemo) return null;
   try {
     const raw = localStorage.getItem(STORAGE_QUEUE_KEY);
     const queue = raw ? JSON.parse(raw) : [];
@@ -353,6 +357,8 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
       method,
       body,
       description,
+      userId: activeUserId,
+      isDemo: false,
       createdAt: new Date().toISOString()
     };
     queue.push(item);
@@ -695,6 +701,8 @@ async function _internalSyncPendingMutations(apiFunction) {
 
   const ALLOWED_MUTATION_PATHS = /^\/api\/(tasks|projects|documents|reminders|comments|notifications)(\/|$)/;
   const ALLOWED_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
+  const activeUserId = state.data?.user?.id || null;
+  const activeIsDemo = Boolean(state.data?.isDemo || activeUserId === 'usr_demo');
 
   try {
     for (let i = 0; i < queue.length; i++) {
@@ -702,6 +710,12 @@ async function _internalSyncPendingMutations(apiFunction) {
       if (!item || !item.path || typeof item.path !== 'string' || !ALLOWED_MUTATION_PATHS.test(item.path) || !ALLOWED_METHODS.has(item.method)) {
         console.warn('[Offline Sync] Dropping unauthorized/malformed queue mutation:', item?.id, item?.path);
         recordDeadLetterMutation(item, 'Unauthorized or malformed path', 400);
+        deadLetteredCount++;
+        continue;
+      }
+      // Strict cross-account & Demo isolation: drop mutations belonging to another account or demo mode
+      if (activeIsDemo || item.isDemo === true || (item.userId && activeUserId && item.userId !== activeUserId)) {
+        console.warn('[Offline Sync] Dropping cross-account or demo mutation:', item?.id, item?.userId);
         deadLetteredCount++;
         continue;
       }

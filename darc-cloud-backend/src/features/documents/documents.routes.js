@@ -34,7 +34,8 @@ const VALID_DOC_STATUSES = ['draft', 'review', 'approved', 'superseded'];
 const DANGEROUS_EXTENSIONS = new Set([
   'exe', 'bat', 'cmd', 'sh', 'bash', 'ps1', 'vbs', 'js', 'mjs', 'cjs',
   'py', 'php', 'phtml', 'php3', 'php4', 'php5', 'phps', 'html', 'htm',
-  'xhtml', 'jar', 'msi', 'dll', 'com', 'scr', 'hta', 'svg', 'apk', 'app',
+  'xhtml', 'xml', 'xsl', 'xslt', 'svgz', 'mhtml', 'mht',
+  'jar', 'msi', 'dll', 'com', 'scr', 'hta', 'svg', 'apk', 'app',
   'deb', 'rpm', 'vbe', 'wsf', 'wsh', 'jsp', 'asp', 'aspx', 'cgi', 'pl',
   'elf', 'bin', 'reg', 'gadget', 'docm', 'xlsm', 'pptm', 'dotm', 'xltm',
   'inf', 'ins', 'sct', 'wsc', 'cpl', 'msc', 'msp', 'mst', 'pif', 'application'
@@ -44,8 +45,8 @@ export function isDangerousFile(filename, mimeType = '') {
   if (!filename || typeof filename !== 'string') return true;
   const trimmed = filename.trim();
 
-  // 1. Block Unicode BiDi / RTLO override attacks & control characters
-  if (/[\u202A-\u202E\u2066-\u2069\x00-\x1f\x7f-\x9f]/.test(trimmed)) return true;
+  // 1. Block Unicode BiDi / RTLO override attacks, control characters & HTML/attribute quote chars
+  if (/[\u202A-\u202E\u2066-\u2069\x00-\x1f\x7f-\x9f<>"']/.test(trimmed)) return true;
 
   // 2. Block Directory Traversal, encoded separators & null bytes
   if (trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\') || /%2e%2e|%2f|%5c|%00/i.test(trimmed)) return true;
@@ -61,7 +62,7 @@ export function isDangerousFile(filename, mimeType = '') {
     }
   }
 
-  // 5. Block dangerous executable and scripting MIME types
+  // 5. Block dangerous executable, scripting, and XML/SVG MIME types
   const lowMime = (mimeType || '').toLowerCase();
   if (
     lowMime.includes('javascript') ||
@@ -69,6 +70,7 @@ export function isDangerousFile(filename, mimeType = '') {
     lowMime.includes('vbscript') ||
     lowMime.includes('html') ||
     lowMime.includes('svg+xml') ||
+    /(^|\/|\+)xml\b|text\/xml|application\/xml|xhtml\+xml/i.test(lowMime) ||
     lowMime.includes('x-msdownload') ||
     lowMime.includes('x-sh') ||
     lowMime.includes('x-php') ||
@@ -203,9 +205,25 @@ const EXTENSION_MIME_MAP = {
 
 const WEB_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
 
+const STRICT_INLINE_MIME_ALLOWLIST = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/wav',
+  'audio/ogg',
+  'audio/webm',
+  'text/plain'
+]);
+
 export function inferSafeMimeType(filename, docMime = '', upstreamMime = '', { isStream = false, isDownload = false } = {}) {
   const isGeneric = (m) => !m || /^(application|binary)\/octet-stream$/i.test(m.trim());
-  const neutralize = (m) => (/(html|javascript|ecmascript|vbscript|svg\+xml)/i.test(m) ? 'application/octet-stream' : m);
 
   let resolved = '';
   if (!isGeneric(docMime)) {
@@ -223,12 +241,17 @@ export function inferSafeMimeType(filename, docMime = '', upstreamMime = '', { i
     }
   }
 
-  let safe = neutralize(resolved);
+  let baseMime = resolved.split(';')[0].trim().toLowerCase();
   // Chrome/Edge/Firefox often reject video/quicktime MIME even for playable H.264 .mov streams
-  if (isStream && !isDownload && /^video\/quicktime$/i.test(safe)) {
-    safe = 'video/mp4';
+  if (isStream && !isDownload && baseMime === 'video/quicktime') {
+    baseMime = 'video/mp4';
   }
-  return safe;
+
+  // S2: Strict inline MIME allowlist — anything outside is neutralized to application/octet-stream
+  if (!STRICT_INLINE_MIME_ALLOWLIST.has(baseMime)) {
+    return 'application/octet-stream';
+  }
+  return baseMime === 'text/plain' ? 'text/plain; charset=utf-8' : baseMime;
 }
 
 function buildContentDisposition(isDownload, filename) {
@@ -571,14 +594,10 @@ async function broadcastDocumentDeletion(env, doc) {
           topic: 'darc_live',
           event: 'STATE_MUTATION',
           payload: {
-            path: `/api/documents/${doc.id}`,
-            method: 'DELETE',
+            table: 'documents',
+            action: 'DELETE',
             entityId: doc.id,
-            delta: {
-              table: 'documents',
-              action: 'DELETE',
-              record: { id: doc.id, projectId: doc.project_id || null, taskId: doc.task_id || null }
-            },
+            projectId: doc.project_id || null,
             timestamp: Date.now()
           }
         }]
@@ -990,9 +1009,10 @@ app.get('/:id', async (c) => {
           { isStream, isDownload }
         );
 
+        const forceAttachment = isDownload || safeMime === 'application/octet-stream';
         const headers = new Headers();
         headers.set('Content-Type', safeMime);
-        headers.set('Content-Disposition', buildContentDisposition(isDownload, doc.original_name));
+        headers.set('Content-Disposition', buildContentDisposition(forceAttachment, doc.original_name));
         headers.set('X-Content-Type-Options', 'nosniff');
         headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
         headers.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
@@ -1184,7 +1204,45 @@ app.post('/finalize', async (c) => {
     existingByDrive = legacyDedupe.data || null;
   }
   if (existingByDrive) {
+    // S6: Never return or adopt another user's/project's existing Drive file
+    const visibleExisting = existingByDrive.project_id
+      ? await isProjectVisible(supabase, userId, roleId, existingByDrive.project_id)
+      : true;
+    const isOwnerOrAdmin = existingByDrive.uploader_id === userId || roleId === 'admin' || userId === 'usr_ahmad';
+    if (!visibleExisting || !isOwnerOrAdmin) {
+      return c.json({ error: 'تعارض: هذا الملف مرتبط مسبقاً بمستند آخر ولا تملك صلاحية تعديله.' }, 409);
+    }
     return c.json({ ok: true, idempotent: true, document: toCamelCase(existingByDrive) }, 200);
+  }
+
+  // S6: Require either a valid uploadToken or verified Drive parent folder matching authorized project/root
+  const uploadToken = c.req.header('x-upload-token') || body.uploadToken || '';
+  let hasVerifiedUploadToken = false;
+  if (uploadToken && c.env?.JWT_SECRET) {
+    const tokenCheck = await verifyUploadSessionToken(c.env.JWT_SECRET, uploadToken, {
+      userId,
+      sessionUrl: body.sessionUrl || '',
+      projectId: resolvedProjectId,
+      taskId: taskId || null
+    });
+    if (tokenCheck.ok) {
+      hasVerifiedUploadToken = true;
+    }
+  }
+  if (!hasVerifiedUploadToken && roleId !== 'admin' && userId !== 'usr_ahmad') {
+    const [driveStatus, expectedFolderId] = await Promise.all([
+      getDriveFileStatus(c.env, driveFileId).catch(() => null),
+      resolveTargetFolder(c.env, supabase, { projectId: resolvedProjectId, taskId }).catch(() => null)
+    ]);
+    const rootFolderId = String(c.env?.GDRIVE_ROOT_FOLDER_ID || '').split('?')[0].trim();
+    const parents = Array.isArray(driveStatus?.meta?.parents) ? driveStatus.meta.parents : [];
+    const fileExists = driveStatus?.status === 'exists' && !driveStatus.trashed;
+    const parentMatches = expectedFolderId
+      ? parents.includes(expectedFolderId)
+      : Boolean(rootFolderId && parents.includes(rootFolderId));
+    if (!fileExists || !parentMatches) {
+      return c.json({ error: 'تعذر التحقق من ملكية جلسة الرفع لهذا الملف (مطلوب رمز رفع صالح).' }, 403);
+    }
   }
 
   try {

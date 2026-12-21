@@ -767,7 +767,7 @@ export async function openDocumentPreviewModal(docId) {
       <div class="doc-modal-header" style="display:flex;justify-content:space-between;align-items:center;padding:10px 18px;border-bottom:1px solid var(--line, #e2e8f0);background:var(--surface, #ffffff);flex-wrap:wrap;gap:8px;z-index:20;">
         <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 220px;">
           <span style="background:${fmt.bg};color:${fmt.color};border:1px solid ${fmt.border};font-size:11px;font-weight:900;padding:4px 8px;border-radius:6px;flex-shrink:0;">
-            ${fmt.ext}
+            ${esc(fmt.ext)}
           </span>
           <div style="min-width:0;flex:1;">
             <h3 style="margin:0;font-size:14px;font-weight:800;color:var(--ink, #0f172a);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(doc.originalName)}">
@@ -3041,7 +3041,7 @@ export async function openDocumentPreviewModal(docId) {
   viewport.innerHTML = `
     <div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px;text-align:center;background:var(--surface, #ffffff);">
       <div style="width:80px;height:80px;border-radius:20px;background:${fmt.bg};color:${fmt.color};display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:900;margin-bottom:20px;border:2px solid ${fmt.border};">
-        ${fmt.ext}
+        ${esc(fmt.ext)}
       </div>
       <h2 style="font-size:22px;font-weight:900;margin:0 0 8px 0;color:var(--ink);">${esc(doc.originalName)}</h2>
       <p style="color:var(--ink-soft);font-size:14px;max-width:480px;line-height:1.6;margin:0 0 24px 0;">

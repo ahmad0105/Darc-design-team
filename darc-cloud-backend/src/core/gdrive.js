@@ -341,7 +341,7 @@ export async function getDriveFileStatus(env, fileId) {
   if (!fileId || typeof fileId !== 'string') {
     return { status: 'error', httpStatus: 400 };
   }
-  const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,trashed,name,mimeType,size&supportsAllDrives=true`;
+  const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,trashed,name,mimeType,size,parents&supportsAllDrives=true`;
   try {
     let token = await getAccessToken(env);
     let res = await fetch(url, {

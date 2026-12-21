@@ -59,7 +59,8 @@ test('--- Cross-Layer Audit Regression Guard Suite ---', async (t) => {
   await t.test('1. Origin & CSRF Guards: strict HTTPS/hostname matching & no Authorization header bypass', async () => {
     assert.equal(isAllowedOrigin('https://panel.darc-design.bond'), true);
     assert.equal(isAllowedOrigin('https://darc-design.bond'), true);
-    assert.equal(isAllowedOrigin('http://localhost:4318'), true);
+    assert.equal(isAllowedOrigin('http://localhost:4318', { ENVIRONMENT: 'development' }), true);
+    assert.equal(isAllowedOrigin('http://localhost:4318', { ENVIRONMENT: 'production' }), false);
     assert.equal(isAllowedOrigin('http://panel.darc-design.bond'), false);
     assert.equal(isAllowedOrigin('https://localhost@evil.com'), false);
     assert.equal(isAllowedOrigin('https://evil-darc-design.bond'), false);

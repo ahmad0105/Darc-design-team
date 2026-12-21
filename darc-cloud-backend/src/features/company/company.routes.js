@@ -7,6 +7,9 @@ import { hasPermission } from '../../utils/permissions.js';
 const app = new Hono();
 
 app.use('*', async (c, next) => {
+  if (c.get('isDemo')) {
+    return c.json({ error: 'غير متاح في بيئة العرض التجريبية.' }, 403);
+  }
   const supabase = getDB(c.env);
   if (!supabase) {
     return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);

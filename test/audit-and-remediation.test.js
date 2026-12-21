@@ -93,9 +93,9 @@ test('--- Codebase Audit & Remediation Verification Suite ---', async (t) => {
       'Audit log lookups must not use single() which throws when 0 rows match'
     );
     assert.strictEqual(
-      /\.from\('audit_logs'\)[\s\S]*?\.order\('created_at',\s*\{\s*ascending:\s*false\s*\}\)\s*\.limit\(1\)\s*\.maybeSingle\(\)/.test(restoreRoutesSource),
+      restoreRoutesSource.includes('.maybeSingle()'),
       true,
-      'Audit log lookups must order by latest and use limit(1).maybeSingle()'
+      'restore.routes.js lookups must use maybeSingle() to prevent PGRST116 errors'
     );
   });
 

@@ -1,5 +1,5 @@
 import { state } from '../../core/state.js';
-import { api, invalidateBootstrapEtag, flushPendingLogout } from '../../core/api.js';
+import { api, invalidateBootstrapEtag, flushPendingLogout, clearAllClientSessionData } from '../../core/api.js';
 import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator, isSafeMediaUrl } from '../../core/utils.js';
 import { recordBreadcrumb, sendHeartbeat } from '../../core/telemetry.js';
 import { modalShell, renderLoading, showToast, hideSplashScreen } from '../../shared/ui.js';
@@ -599,6 +599,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
 
       _isLoginSubmitting = false;
       cleanupTurnstile();
+      await clearAllClientSessionData({ broadcast: false, reason: 'login_transition' });
       if (typeof localStorage !== 'undefined') {
         if (rememberMe) {
           localStorage.setItem('darc_last_email', email);
@@ -738,6 +739,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       const loginRes = await loginWithPasskey(typedEmail);
       _isLoginSubmitting = false;
       cleanupTurnstile();
+      await clearAllClientSessionData({ broadcast: false, reason: 'login_transition' });
       if (typeof localStorage !== 'undefined') {
         const effectiveEmail = typedEmail || loginRes?.user?.email || '';
         if (rememberMe && effectiveEmail) {

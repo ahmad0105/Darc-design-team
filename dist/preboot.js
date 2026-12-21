@@ -61,6 +61,9 @@
         localStorage.removeItem('darc_offline_bootstrap');
         localStorage.removeItem('darc_offline_queue');
         localStorage.removeItem('darc_offline_mutations_queue');
+        localStorage.removeItem('darc_doc_disk_lru_v1');
+        localStorage.removeItem('darc_offline_dead_letter_queue');
+        localStorage.removeItem('darc_demo_company_logo');
         if (typeof sessionStorage !== 'undefined') {
           sessionStorage.removeItem('darc_bootstrap_etag');
           sessionStorage.removeItem('darc_trash_cache');
@@ -69,6 +72,12 @@
           sessionStorage.removeItem('darc_analytics_cache_v2');
           sessionStorage.removeItem('darc_notif_channels_cache');
           sessionStorage.removeItem('darc_sid');
+        }
+        if (typeof caches !== 'undefined' && typeof caches.delete === 'function') {
+          caches.delete('darc-doc-disk-cache-v1').catch(() => {});
+        }
+        if (typeof indexedDB !== 'undefined' && typeof indexedDB.deleteDatabase === 'function') {
+          try { indexedDB.deleteDatabase('darc_offline_db'); } catch (_) {}
         }
       } catch (e) {}
     } else {

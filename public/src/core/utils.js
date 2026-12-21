@@ -365,7 +365,7 @@ function resolveFileExtension(filename, mimeType = '') {
   const rawName = String(filename || '').trim();
   const lastDot = rawName.lastIndexOf('.');
   const parsedExt = lastDot > 0 && lastDot < rawName.length - 1 ? rawName.slice(lastDot + 1).toLowerCase() : '';
-  if (parsedExt) return parsedExt;
+  if (parsedExt) return /^[a-z0-9]{1,12}$/i.test(parsedExt) ? parsedExt : '';
   const mime = String(mimeType || '').toLowerCase();
   if (!mime) return '';
   if (mime.includes('pdf')) return 'pdf';
@@ -1396,7 +1396,9 @@ class DocumentDiskCache {
     const id = String(doc.id || doc.originalName || '').trim();
     if (!id) return '';
     const ver = String(doc.version || doc.updatedAt || doc.updated_at || doc.createdAt || 'v1').trim();
-    return `https://darc-disk-cache.local/doc/${encodeURIComponent(id)}?v=${encodeURIComponent(ver)}`;
+    const isDemo = Boolean(state.data?.isDemo || state.data?.user?.id === 'usr_demo');
+    const scope = isDemo ? 'demo' : (state.data?.user?.id || 'anon');
+    return `https://darc-disk-cache.local/doc/${encodeURIComponent(scope)}/${encodeURIComponent(id)}?v=${encodeURIComponent(ver)}`;
   }
 
   _readIndex() {

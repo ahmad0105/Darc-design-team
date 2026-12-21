@@ -36,15 +36,18 @@ app.get('/config', async (c) => {
   }
 
   const canManage = canManageWhatsApp(c);
+  if (!canManage) {
+    return c.json({ error: 'صلاحية غير كافية لعرض إعدادات الواتساب' }, 403);
+  }
 
   const supabase = getDB(c.env);
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const config = await getWhatsAppConfig(supabase);
 
   // Sensitive Information Disclosure Prevention (CWE-200 / CWE-319):
-  // Plain-text API keys must NEVER be exposed to non-administrative roles.
+  // Always mask API keys even for administrators in GET responses
   const safeConfig = { ...config };
-  if (!canManage && safeConfig.apiKey) {
+  if (safeConfig.apiKey) {
     safeConfig.apiKey = '••••••••';
   }
 
@@ -174,11 +177,6 @@ app.post('/test', async (c) => {
     config = { ...savedConfig };
   } else {
     config = { ...config };
-    // Password Preservation: If apiKey is masked bullets or omitted in form, resolve from savedConfig
-    const rawKey = String(config.apiKey || '').trim();
-    if (!rawKey || rawKey === '••••••••' || rawKey === '••••••••••••••••') {
-      config.apiKey = savedConfig.apiKey || '';
-    }
     if (!config.instanceName) {
       config.instanceName = savedConfig.instanceName || 'darc-workspace';
     }
@@ -201,10 +199,17 @@ app.post('/test', async (c) => {
     return c.json({ error: 'يرجى إدخال رابط الخادم ورقم الهاتف أو كود القروب (أو تسجيل رقمك في ملفك الشخصي) لإجراء الاختبار' }, 400);
   }
 
-  // SSRF Protection (CWE-918): Strictly validate outbound serverUrl
+  // SSRF Protection (CWE-918): Strictly validate outbound serverUrl BEFORE key reuse
   const urlValidation = validateSafeExternalUrl(config.serverUrl);
   if (!urlValidation.ok) {
     return c.json({ error: urlValidation.error }, 400);
+  }
+  const cleanTestUrl = (urlValidation.cleanUrl || config.serverUrl).replace(/\/+$/, '');
+  const savedCleanUrl = String(savedConfig.serverUrl || '').trim().replace(/\/+$/, '');
+  const rawKey = String(config.apiKey || '').trim();
+  if (!rawKey || rawKey === '••••••••' || rawKey === '••••••••••••••••') {
+    // S8: Only reuse savedConfig.apiKey when target serverUrl matches savedConfig.serverUrl (prevent key exfiltration to attacker host)
+    config.apiKey = (savedCleanUrl && cleanTestUrl === savedCleanUrl) ? (savedConfig.apiKey || '') : '';
   }
 
   const res = await sendWhatsAppAlert(

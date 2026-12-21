@@ -355,7 +355,7 @@ test('--- Universal Document Viewer, Security & Cross-Layer Regression Suite ---
       assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
       assert.equal(res.headers.get('content-type'), 'application/octet-stream', 'Unsafe HTML MIME must be neutralized');
       const disp = res.headers.get('content-disposition') || '';
-      assert.ok(disp.startsWith('inline;'), 'stream=1 must use inline disposition');
+      assert.ok(disp.startsWith('attachment;'), 'Neutralized non-allowlisted MIME must force attachment disposition');
       assert.equal(/[\r\n]/.test(disp), false, 'CRLF must be stripped from Content-Disposition');
       assert.equal(await res.text(), 'PDF_CHUNK_BYTES');
 
@@ -516,8 +516,8 @@ test('--- Universal Document Viewer, Security & Cross-Layer Regression Suite ---
     // 8a. Extension-based MIME inference for generic/missing MIME types
     assert.equal(inferSafeMimeType('plan.pdf', 'application/octet-stream', ''), 'application/pdf');
     assert.equal(inferSafeMimeType('walkthrough.mov', 'video/quicktime', '', { isStream: true, isDownload: false }), 'video/mp4');
-    assert.equal(inferSafeMimeType('walkthrough.mov', 'video/quicktime', '', { isStream: false, isDownload: true }), 'video/quicktime');
-    assert.equal(inferSafeMimeType('site_photo.heic', 'application/octet-stream', ''), 'image/heic');
+    assert.equal(inferSafeMimeType('walkthrough.mov', 'video/quicktime', '', { isStream: false, isDownload: true }), 'application/octet-stream');
+    assert.equal(inferSafeMimeType('site_photo.heic', 'application/octet-stream', ''), 'application/octet-stream');
     assert.equal(inferSafeMimeType('invite.ics', '', ''), 'text/plain; charset=utf-8');
     assert.equal(inferSafeMimeType('bad.html', 'text/html', ''), 'application/octet-stream');
     assert.equal(inferSafeMimeType('vector.svg', 'image/svg+xml', ''), 'application/octet-stream');

@@ -301,7 +301,9 @@ auditApp.get('/export', async (c) => {
   });
 });
 
-// POST /api/audit - Insert an audit entry
+const CLIENT_ALLOWED_AUDIT_ACTIONS = new Set(['export_report', 'print_report', 'view_report']);
+
+// POST /api/audit - Insert a client-side audit entry (strictly allowlisted)
 auditApp.post('/', async (c) => {
   const userId = c.get('userId');
   if (!userId) return c.json({ error: 'غير مصرح' }, 401);
@@ -317,8 +319,11 @@ auditApp.post('/', async (c) => {
     return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
   }
 
-  const action = String(body.action || 'activity').trim().slice(0, 100);
-  const entityType = String(body.entityType || 'system').trim().slice(0, 100);
+  const action = String(body.action || '').trim().slice(0, 100);
+  if (!CLIENT_ALLOWED_AUDIT_ACTIONS.has(action)) {
+    return c.json({ error: 'إجراء التدقيق غير مسموح من العميل' }, 403);
+  }
+  const entityType = String(body.entityType || 'report').trim().slice(0, 100);
   const entityId = body.entityId ? String(body.entityId).trim().slice(0, 100) : null;
   const rawDetails = (body.details && typeof body.details === 'object' && !Array.isArray(body.details)) ? body.details : {};
   const detailsStr = JSON.stringify(rawDetails);

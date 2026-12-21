@@ -1016,12 +1016,20 @@ app.patch('/:id', async (c) => {
     completedAtPatch = { completedAt: null };
   }
 
-  if (body.customFields !== undefined || body.custom_fields !== undefined || body.dependencies !== undefined || hasIncomingSort || Object.keys(completedAtPatch).length > 0) {
-    const incomingCF = body.customFields !== undefined ? body.customFields : (body.custom_fields || {});
-    const depUpdate = Array.isArray(body.dependencies) ? { dependencies: body.dependencies } : {};
+  if (body.customFields !== undefined || body.custom_fields !== undefined || (hasManagerEdit && body.dependencies !== undefined) || hasIncomingSort || Object.keys(completedAtPatch).length > 0) {
+    const rawIncomingCF = body.customFields !== undefined ? body.customFields : (body.custom_fields || {});
+    const incomingCF = (rawIncomingCF && typeof rawIncomingCF === 'object' && !Array.isArray(rawIncomingCF)) ? { ...rawIncomingCF } : {};
+    if (!hasManagerEdit) {
+      delete incomingCF.additional_assignees;
+      delete incomingCF.additionalAssignees;
+      delete incomingCF.external_assignees;
+      delete incomingCF.externalAssignees;
+      delete incomingCF.dependencies;
+    }
+    const depUpdate = (hasManagerEdit && Array.isArray(body.dependencies)) ? { dependencies: body.dependencies } : {};
     updates.custom_fields = sanitizeCustomFields({
       ...existingCF,
-      ...(incomingCF && typeof incomingCF === 'object' ? incomingCF : {}),
+      ...incomingCF,
       ...depUpdate,
       ...explicitSortUpdate,
       ...completedAtPatch

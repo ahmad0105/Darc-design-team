@@ -435,6 +435,7 @@ export async function api(path, options = {}) {
             window._darcBroadcastChannel.postMessage({
               type: deltaPayload ? 'GRANULAR_DELTA' : 'STATE_MUTATION',
               delta: deltaPayload,
+              isDemo: Boolean(state.data?.isDemo || state.data?.user?.id === 'usr_demo'),
               timestamp: Date.now()
             });
           } catch (e) {}

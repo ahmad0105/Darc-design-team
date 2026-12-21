@@ -159,6 +159,20 @@ function makeHardeningDb(seedUsers = {}) {
       };
     }
 
+    if (table === 'roles') {
+      const rolesMap = new Map([
+        ['admin', { id: 'admin', permissions: ['*'] }],
+        ['team_member', { id: 'team_member', permissions: ['view_dashboard', 'view_projects', 'edit_tasks'] }]
+      ]);
+      return {
+        select: () => ({
+          eq: (_c, v) => ({
+            maybeSingle: async () => ({ data: rolesMap.get(v) || null, error: null })
+          })
+        })
+      };
+    }
+
     return {
       select: () => ({ maybeSingle: async () => ({ data: null, error: null }), limit: async () => ({ data: [], error: null }) }),
       insert: async () => ({ data: null, error: null })

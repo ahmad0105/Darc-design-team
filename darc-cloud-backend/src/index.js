@@ -244,8 +244,9 @@ app.post('/api/auth/login', async (c) => {
 
   // 2. Dedicated Isolated Demo Sandbox Login (100% Shielded from Production DB)
   if (cleanEmail === 'demo@darc-design.bond' || cleanEmail === 'demo@darc.local') {
+    c.set('isDemo', true);
     if (cleanPassword === 'demo123456') {
-      clearAuthFailure(ip);
+      // D2: Never call clearAuthFailure(ip) on Demo login so Demo cannot reset shared-IP brute-force lockouts
       const demoData = getDemoPayload();
       const payload = {
         userId: 'usr_demo',
@@ -428,7 +429,9 @@ app.post('/api/auth/logout', async (c) => {
   if (token && c.env?.JWT_SECRET) {
     try {
       const payload = await verify(token, c.env.JWT_SECRET, 'HS256');
-      if (payload?.userId && payload.userId !== 'usr_demo' && (payload?.jti || payload?.sid)) {
+      if (payload?.isDemo || payload?.userId === 'usr_demo') {
+        c.set('isDemo', true);
+      } else if (payload?.userId && (payload?.jti || payload?.sid)) {
         const supabase = getDB(c.env);
         // B6: Await durable revocation BEFORE responding so logout is immediately effective across isolates
         await persistSessionRevocation(supabase, {
@@ -468,7 +471,27 @@ app.use('/api/*', async (c, next) => {
     '/api/telemetry/heartbeat',
     '/api/telemetry/report-error'
   ];
-  if (publicApiPaths.includes(c.req.path)) return next();
+  if (publicApiPaths.includes(c.req.path)) {
+    // D1 & D6: On public telemetry endpoints, verify session cookie if present so Demo sessions
+    // are strictly tagged isDemo=true BEFORE the handler runs (never polluting production telemetry/audit_logs)
+    if (c.req.path === '/api/telemetry/heartbeat' || c.req.path === '/api/telemetry/report-error') {
+      const tok = getSessionToken(c);
+      if (tok && c.env?.JWT_SECRET) {
+        try {
+          const p = await verify(tok, c.env.JWT_SECRET, 'HS256');
+          if (p?.isDemo || p?.userId === 'usr_demo') {
+            c.set('isDemo', true);
+            c.set('userId', 'usr_demo');
+            c.set('roleId', 'admin');
+          } else if (p?.userId) {
+            c.set('userId', p.userId);
+            c.set('roleId', p.roleId || 'team_member');
+          }
+        } catch (_) {}
+      }
+    }
+    return next();
+  }
   const token = getSessionToken(c);
   if (!token) {
     clearSessionCookie(c);
@@ -644,8 +667,8 @@ app.use('/api/*', async (c, next) => {
 
   const demoData = getDemoPayload();
 
-  // 2. Read requests (GET) -> return high-fidelity demo showcase slices
-  if (method === 'GET') {
+  // 2. Read requests (GET / HEAD) -> return high-fidelity demo showcase slices
+  if (method === 'GET' || method === 'HEAD') {
     if (path === '/api/projects' || path === '/api/projects/') return c.json({ projects: demoData.projects });
     if (path.startsWith('/api/projects/')) {
       const id = path.split('/')[3];
@@ -888,7 +911,8 @@ app.use('/api/*', async (c, next) => {
     });
   }
 
-  await next();
+  // D3: Fail-closed for any other HTTP method in Demo mode (never fall through to production DB)
+  return c.json({ error: 'Method not allowed in demo mode' }, 405);
 });
 
 // Admin-only global protection
@@ -935,54 +959,31 @@ app.use('/api/*', async (c, next) => {
       if (status !== 308) {
         invalidateBootstrapCache();
 
-        // Broadcast mutation event asynchronously to Supabase Realtime WebSocket subscribers
+        // S1: Broadcast ONLY lightweight invalidation signals to public Supabase Realtime channel (darc_live).
+        // NEVER include full record payloads, titles, emails, Drive links, or notifications!
         if (c.env.SUPABASE_URL && c.env.SUPABASE_SERVICE_ROLE_KEY) {
           const clientMutationId = c.req.header('x-mutation-id') || null;
           const reqPath = c.req.path;
           const pathParts = reqPath.split('/').filter(Boolean); // e.g. ['api', 'tasks', 'tsk_01']
           const entityId = (pathParts.length >= 3 && pathParts[2] && !pathParts[2].includes('?') && pathParts[2] !== 'reorder') ? pathParts[2] : null;
 
-          // Extract and sanitize granular delta if provided by route handler (Security Shielding)
-          let delta = c.get('mutationDelta') || null;
-          if (!delta) {
-            // Automatic Delta Synthesizer: Infer table and action from route path
-            let inferredTable = null;
-            if (reqPath.startsWith('/api/projects')) inferredTable = 'projects';
-            else if (reqPath.includes('/comments')) inferredTable = 'comments';
-            else if (reqPath.startsWith('/api/tasks')) inferredTable = 'tasks';
-            else if (reqPath.startsWith('/api/documents')) inferredTable = 'documents';
-            else if (reqPath.startsWith('/api/users')) inferredTable = 'users';
-            else if (reqPath.startsWith('/api/roles')) inferredTable = 'roles';
-            else if (reqPath.startsWith('/api/reminders')) inferredTable = 'reminders';
-            else if (reqPath.startsWith('/api/templates')) inferredTable = 'templates';
-
-            if (inferredTable) {
-              const action = method === 'POST' ? 'INSERT' : (method === 'DELETE' ? 'DELETE' : 'UPDATE');
-              delta = {
-                table: inferredTable,
-                action,
-                record: entityId ? { id: entityId } : null
-              };
-            }
+          const routeDelta = c.get('mutationDelta') || null;
+          let table = routeDelta?.table || null;
+          if (!table) {
+            if (reqPath.startsWith('/api/projects')) table = 'projects';
+            else if (reqPath.includes('/comments')) table = 'comments';
+            else if (reqPath.startsWith('/api/tasks')) table = 'tasks';
+            else if (reqPath.startsWith('/api/documents')) table = 'documents';
+            else if (reqPath.startsWith('/api/users')) table = 'users';
+            else if (reqPath.startsWith('/api/roles')) table = 'roles';
+            else if (reqPath.startsWith('/api/reminders')) table = 'reminders';
+            else if (reqPath.startsWith('/api/templates')) table = 'templates';
+            else if (reqPath.startsWith('/api/notifications')) table = 'notifications';
+            else if (reqPath.startsWith('/api/company')) table = 'company';
           }
-
-          if (delta && delta.record && typeof delta.record === 'object') {
-            const sanitized = { ...delta.record };
-            delete sanitized.password;
-            delete sanitized.password_hash;
-            delete sanitized.token;
-            delete sanitized.invite_token;
-            delete sanitized.inviteToken;
-            delete sanitized.apiKey;
-            delete sanitized.secret;
-            if (sanitized.custom_fields) {
-              sanitized.custom_fields = sanitizeUserCustomFields(sanitized.custom_fields);
-            }
-            if (sanitized.customFields) {
-              sanitized.customFields = sanitizeUserCustomFields(sanitized.customFields);
-            }
-            delta = { ...delta, record: sanitized };
-          }
+          const action = routeDelta?.action || (method === 'POST' ? 'INSERT' : (method === 'DELETE' ? 'DELETE' : 'UPDATE'));
+          const projectId = routeDelta?.record?.projectId || routeDelta?.record?.project_id || null;
+          const resolvedEntityId = entityId || routeDelta?.record?.id || null;
 
           const baseUrl = String(c.env.SUPABASE_URL || '').replace(/\/+$/, '');
           const cleanServiceKey = String(c.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']|["']$/g, '');
@@ -999,11 +1000,11 @@ app.use('/api/*', async (c, next) => {
                 topic: 'darc_live',
                 event: 'STATE_MUTATION',
                 payload: {
-                  path: reqPath,
-                  method,
+                  table,
+                  action,
+                  entityId: resolvedEntityId,
+                  projectId,
                   mutationId: clientMutationId,
-                  entityId,
-                  delta,
                   timestamp: Date.now()
                 }
               }]

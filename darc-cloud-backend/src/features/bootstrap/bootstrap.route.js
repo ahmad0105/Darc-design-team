@@ -405,12 +405,24 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     const computedUpdatedAt = maxUpdatedAt ? new Date(maxUpdatedAt).toISOString() : new Date().toISOString();
 
     // Sensitive Information Disclosure Prevention (CWE-200 / CWE-319):
-    // Mask sensitive integration secrets (like WhatsApp API keys) for non-administrative roles
+    // Always strip internal whatsapp_queue / whatsappQueue from exposed company payload,
+    // and mask sensitive integration secrets (like WhatsApp API keys) for non-administrative roles.
     const canManageSettings = isGlobalAdmin ||
       userRole?.permissions?.includes('manage_settings') ||
       userRole?.permissions?.includes('manage_company') ||
       userRole?.permissions?.includes('*');
-    let exposedCompany = company || { name: 'DARC Design Team', nameAr: 'فريق دارك للتصميم', nameEn: 'DARC Design Team' };
+    const stripCompanyQueue = (obj) => {
+      if (!obj || typeof obj !== 'object') return obj;
+      const copy = { ...obj };
+      delete copy.whatsapp_queue;
+      delete copy.whatsappQueue;
+      return copy;
+    };
+    let exposedCompany = company ? {
+      ...company,
+      settings: company.settings ? stripCompanyQueue(company.settings) : undefined,
+      custom_fields: company.custom_fields ? stripCompanyQueue(company.custom_fields) : undefined
+    } : { name: 'DARC Design Team', nameAr: 'فريق دارك للتصميم', nameEn: 'DARC Design Team' };
     if (!canManageSettings && exposedCompany) {
       exposedCompany = {
         ...exposedCompany,

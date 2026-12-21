@@ -104,8 +104,8 @@ app.get('/', async (c) => {
     hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
   }
 
-  // 1. Fetch soft-deleted records and deletion audit logs in parallel
-  const [projRes, taskRes, docRes, auditRes] = await Promise.all([
+  // 1. Fetch soft-deleted records in parallel
+  const [projRes, taskRes, docRes] = await Promise.all([
     supabase.from('projects')
       .select('id, name_ar, name_en, code, lifecycle, client_ar, client_en, manager_id, deleted_at, created_at')
       .not('deleted_at', 'is', null)
@@ -117,18 +117,8 @@ app.get('/', async (c) => {
     supabase.from('documents')
       .select('id, original_name, mime_type, size, project_id, task_id, uploader_id, disk_filename, status, deleted_at, created_at')
       .not('deleted_at', 'is', null)
-      .order('deleted_at', { ascending: false }),
-    supabase.from('audit_logs')
-      .select('entity_id, entity_type, user_id')
-      .eq('action', 'delete')
-      .order('created_at', { ascending: false })
-      .limit(200)
+      .order('deleted_at', { ascending: false })
   ]);
-
-  const auditMap = new Map(); // entity_id -> most recent userId who deleted it
-  (auditRes.data || []).forEach(a => {
-    if (a.entity_id && a.user_id && !auditMap.has(a.entity_id)) auditMap.set(a.entity_id, a.user_id);
-  });
 
   // 2. Fetch project metadata for display
   const allProjectIds = new Set();
@@ -178,8 +168,7 @@ app.get('/', async (c) => {
     rawProjects = rawProjects.filter(p => {
       const isMember = userProjectIds.has(p.id);
       const isManager = p.manager_id === userId;
-      const isDeleter = auditMap.get(p.id) === userId;
-      return isMember || isManager || isDeleter;
+      return isMember || isManager;
     });
   }
 
@@ -233,11 +222,10 @@ app.get('/', async (c) => {
   if (!hasManageTrash) {
     rawDocs = rawDocs.filter(d => {
       const isUploader = d.uploader_id === userId;
-      const isDeleter = auditMap.get(d.id) === userId;
-      if (!d.project_id) return isUploader || isDeleter;
+      if (!d.project_id) return isUploader;
       if (!userProjectIds.has(d.project_id)) return false;
       const isManager = managedProjectIds.has(d.project_id);
-      return isUploader || isDeleter || isManager;
+      return isUploader || isManager;
     });
   }
 
@@ -408,17 +396,13 @@ app.delete('/:type/:id', async (c) => {
       }
 
       if (!isGlobalAdmin && doc.uploader_id !== userId) {
-        // Check if user is manager of the project or the one who deleted it
-        const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').order('created_at', { ascending: false }).limit(1).maybeSingle();
-        if (audit?.user_id !== userId) {
-          let proj = null;
-          if (doc.project_id) {
-            const res = await supabase.from('projects').select('manager_id').eq('id', doc.project_id).maybeSingle();
-            proj = res.data;
-          }
-          if (proj?.manager_id !== userId) {
-            return c.json({ error: 'غير مصرح لك بالحذف النهائي لهذا المستند' }, 403);
-          }
+        let proj = null;
+        if (doc.project_id) {
+          const res = await supabase.from('projects').select('manager_id').eq('id', doc.project_id).maybeSingle();
+          proj = res.data;
+        }
+        if (proj?.manager_id !== userId) {
+          return c.json({ error: 'غير مصرح لك بالحذف النهائي لهذا المستند' }, 403);
         }
       }
 
@@ -436,13 +420,12 @@ app.delete('/:type/:id', async (c) => {
       }
 
       if (!isGlobalAdmin) {
-        const { data: audit } = await supabase.from('audit_logs').select('user_id').eq('entity_id', id).eq('action', 'delete').order('created_at', { ascending: false }).limit(1).maybeSingle();
         let proj = null;
         if (task.project_id) {
           const res = await supabase.from('projects').select('manager_id').eq('id', task.project_id).maybeSingle();
           proj = res.data;
         }
-        if (audit?.user_id !== userId && proj?.manager_id !== userId && task.assignee_id !== userId) {
+        if (proj?.manager_id !== userId && task.assignee_id !== userId) {
           return c.json({ error: 'غير مصرح لك بالحذف النهائي لهذه المهمة' }, 403);
         }
       }
@@ -567,6 +550,9 @@ export async function purgeExpiredTrash(supabase, env, daysThreshold = 30) {
 
 // POST /api/trash/cleanup — Permanently deletes soft-deleted items older than TTL threshold (default 30 days)
 app.post('/cleanup', async (c) => {
+  if (c.get('isDemo')) {
+    return c.json({ ok: true, isDemo: true, deletedDocsCount: 0, deletedTasksCount: 0, deletedProjectsCount: 0 });
+  }
   const roleId = c.get('roleId');
   if (roleId !== 'admin') {
     return c.json({ error: 'غير مصرح لك بتنفيذ عملية تنظيف سلة المهملات، الصلاحية للمشرفين فقط' }, 403);

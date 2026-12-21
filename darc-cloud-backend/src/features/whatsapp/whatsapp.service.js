@@ -228,12 +228,26 @@ export async function enqueueWhatsAppAlert(supabase, item) {
     const existingSettings = comp.settings || comp.custom_fields || {};
     const existingQueue = Array.isArray(existingSettings.whatsapp_queue) ? existingSettings.whatsapp_queue : [];
 
+    // S5: Never persist apiKey inside whatsapp_queue items; live config is resolved on drain
+    const safeConfig = item?.config ? {
+      serverUrl: item.config.serverUrl || '',
+      instanceName: item.config.instanceName || 'darc-workspace',
+      provider: item.config.provider || 'evolution',
+      enabled: Boolean(item.config.enabled)
+    } : undefined;
+    const { apiKey: _droppedKey, ...restConfig } = item?.config || {};
+    const sanitizedItem = {
+      ...item,
+      ...(safeConfig ? { config: { ...restConfig, ...safeConfig } } : {})
+    };
+    if (sanitizedItem.config) delete sanitizedItem.config.apiKey;
+
     // Keep queue bounded to max 30 alerts (FIFO)
     const newQueue = [
       ...existingQueue.slice(-29),
       {
         id: 'waq_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        ...item,
+        ...sanitizedItem,
         queuedAt: new Date().toISOString()
       }
     ];
@@ -280,6 +294,8 @@ export async function processWhatsAppQueue(supabase) {
     const queue = Array.isArray(settings.whatsapp_queue) ? [...settings.whatsapp_queue] : [];
     if (queue.length === 0) return { processed: 0 };
 
+    const liveConfig = await getWhatsAppConfig(supabase);
+
     // Anti-burst: process at most 3 messages per tick to prevent sudden activity spike
     const batchSize = Math.min(queue.length, 3);
     const toProcess = queue.slice(0, batchSize);
@@ -290,8 +306,15 @@ export async function processWhatsAppQueue(supabase) {
 
     for (const item of toProcess) {
       if (item.config && item.recipient && item.type) {
+        const mergedConfig = {
+          ...item.config,
+          apiKey: liveConfig?.apiKey || item.config.apiKey || '',
+          serverUrl: liveConfig?.serverUrl || item.config.serverUrl || '',
+          enabled: liveConfig?.enabled ?? item.config.enabled,
+          recipient: item.recipient
+        };
         const sendRes = await sendWhatsAppAlert(
-          { ...item.config, recipient: item.recipient },
+          mergedConfig,
           item.type,
           item.payload,
           supabase,
@@ -368,7 +391,6 @@ export async function sendWhatsAppAlert(config, type, payload, supabase = null, 
       await enqueueWhatsAppAlert(supabase, {
         config: {
           serverUrl: cleanServerUrl,
-          apiKey: config.apiKey,
           instanceName: instance,
           provider: config.provider,
           enabled: true
@@ -435,6 +457,7 @@ export async function sendWhatsAppAlert(config, type, payload, supabase = null, 
         method: 'POST',
         headers,
         body: JSON.stringify(requestBody),
+        redirect: 'error',
         signal: AbortSignal.timeout(12000)
       });
 
@@ -580,6 +603,7 @@ export async function checkWhatsAppHealth(supabase, { force = false } = {}) {
     const res = await fetch(probeUrl, {
       method: 'GET',
       headers,
+      redirect: 'error',
       signal: AbortSignal.timeout(2500)
     });
     if (!res.ok) {

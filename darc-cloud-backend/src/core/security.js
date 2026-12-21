@@ -33,9 +33,12 @@ export function securityHeadersMiddleware() {
     );
 
     if (isMediaStream) {
+      const frameAncestors = (c.env?.ENVIRONMENT === 'production' || c.env?.NODE_ENV === 'production')
+        ? "frame-ancestors 'self' https://panel.darc-design.bond https://darc-design.bond"
+        : "frame-ancestors 'self' https://panel.darc-design.bond https://darc-design.bond http://localhost:* http://127.0.0.1:*";
       c.res.headers.set(
         'Content-Security-Policy',
-        "frame-ancestors 'self' https://panel.darc-design.bond https://darc-design.bond http://localhost:* http://127.0.0.1:*"
+        `default-src 'none'; script-src 'none'; object-src 'none'; sandbox; ${frameAncestors}`
       );
       c.res.headers.set('X-Content-Type-Options', 'nosniff');
       c.res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');

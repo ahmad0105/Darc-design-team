@@ -111,15 +111,6 @@ app.post('/:type/:id', async (c) => {
     }
 
     if (!isGlobalAdmin && !hasManageTrash) {
-      // Must belong to the project (or be standalone), and be uploader, latest deleter, or project manager
-      const { data: audit } = await supabase
-        .from('audit_logs')
-        .select('user_id')
-        .eq('entity_id', id)
-        .eq('action', 'delete')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
       let isMember = false;
       if (doc.project_id) {
         const { data: memberData } = await supabase
@@ -130,9 +121,9 @@ app.post('/:type/:id', async (c) => {
           .maybeSingle();
         isMember = !!memberData || proj?.manager_id === userId;
       } else {
-        isMember = doc.uploader_id === userId || audit?.user_id === userId;
+        isMember = doc.uploader_id === userId;
       }
-      const isAuthorized = doc.uploader_id === userId || audit?.user_id === userId || proj?.manager_id === userId;
+      const isAuthorized = doc.uploader_id === userId || proj?.manager_id === userId;
 
       if (!isMember || !isAuthorized) {
         return c.json({ error: 'غير مصرح لك باستعادة هذا المستند' }, 403);
@@ -157,17 +148,7 @@ app.post('/:type/:id', async (c) => {
         .maybeSingle();
       if (task && task.deleted_at) {
         if (!isGlobalAdmin && !hasManageTrash) {
-          const { data: taskAudit } = await supabase
-            .from('audit_logs')
-            .select('user_id')
-            .eq('entity_id', task.id)
-            .eq('action', 'delete')
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-          const canRestoreParentTask = task.assignee_id === userId ||
-            proj?.manager_id === userId ||
-            taskAudit?.user_id === userId;
+          const canRestoreParentTask = task.assignee_id === userId || proj?.manager_id === userId;
           if (!canRestoreParentTask) {
             return c.json({ error: 'المهمة المرتبطة بهذا المستند محذوفة حالياً ولا تملك صلاحية استعادتها.' }, 403);
           }
@@ -255,17 +236,9 @@ app.post('/:type/:id', async (c) => {
     if (!isGlobalAdmin && !hasManageTrash) {
       const { data: member } = await supabase.from('project_members').select('project_id').eq('project_id', task.project_id).eq('user_id', userId).maybeSingle();
       const { data: proj } = await supabase.from('projects').select('manager_id').eq('id', task.project_id).maybeSingle();
-      const { data: audit } = await supabase
-        .from('audit_logs')
-        .select('user_id')
-        .eq('entity_id', id)
-        .eq('action', 'delete')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
 
       const isMember = !!member || proj?.manager_id === userId;
-      const isAuthorized = task.assignee_id === userId || audit?.user_id === userId || proj?.manager_id === userId;
+      const isAuthorized = task.assignee_id === userId || proj?.manager_id === userId;
 
       if (!isMember || !isAuthorized) {
         return c.json({ error: 'غير مصرح لك باستعادة هذه المهمة' }, 403);

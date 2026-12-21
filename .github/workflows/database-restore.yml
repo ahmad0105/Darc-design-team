@@ -60,7 +60,8 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends postgresql-client-17
-          pg_dump --version
+          /usr/lib/postgresql/17/bin/pg_dump --version
+          /usr/lib/postgresql/17/bin/psql --version
 
       - name: "Pre-Restore Safety Snapshot (Rollback Insurance)"
         if: ${{ !github.event.inputs.dry_run }}
@@ -73,7 +74,18 @@ jobs:
           PRE_BACKUP="pre_restore_safety_snapshot_${PRE_TIMESTAMP}"
           echo "PRE_BACKUP=${PRE_BACKUP}" >> "$GITHUB_ENV"
 
-          pg_dump --clean --if-exists --no-owner --no-privileges --schema=public -d "$SUPABASE_DB_URL" -f "${PRE_BACKUP}.sql"
+          CLEAN_DB_URL=$(node -e "
+            const raw = process.env.SUPABASE_DB_URL || '';
+            const trimmed = raw.replace(/[\r\n]+/g, '').trim();
+            const encoded = trimmed.replace(/ /g, '%20');
+            if (!/^postgres(ql)?:\/\//i.test(encoded)) {
+              console.error('ERROR: SUPABASE_DB_URL must start with postgres:// or postgresql://');
+              process.exit(1);
+            }
+            process.stdout.write(encoded);
+          ")
+
+          /usr/lib/postgresql/17/bin/pg_dump --clean --if-exists --no-owner --no-privileges --schema=public -d "$CLEAN_DB_URL" -f "${PRE_BACKUP}.sql"
           PRE_SIZE=$(stat -c%s "${PRE_BACKUP}.sql" 2>/dev/null || wc -c < "${PRE_BACKUP}.sql")
           if [ "${PRE_SIZE}" -lt 1024 ]; then
             echo "ERROR: Pre-restore safety snapshot is too small (${PRE_SIZE} bytes). Aborting restore."
@@ -114,7 +126,17 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           echo "🚀 Injecting verified restoration payload into Supabase PostgreSQL..."
-          psql -v ON_ERROR_STOP=1 "$SUPABASE_DB_URL" -f restore_payload.sql
+          CLEAN_DB_URL=$(node -e "
+            const raw = process.env.SUPABASE_DB_URL || '';
+            const trimmed = raw.replace(/[\r\n]+/g, '').trim();
+            const encoded = trimmed.replace(/ /g, '%20');
+            if (!/^postgres(ql)?:\/\//i.test(encoded)) {
+              console.error('ERROR: SUPABASE_DB_URL must start with postgres:// or postgresql://');
+              process.exit(1);
+            }
+            process.stdout.write(encoded);
+          ")
+          /usr/lib/postgresql/17/bin/psql -v ON_ERROR_STOP=1 "$CLEAN_DB_URL" -f restore_payload.sql
           echo "✨ Atomic database injection completed successfully!"
 
       - name: "Dry-Run Integrity Verification Summary"

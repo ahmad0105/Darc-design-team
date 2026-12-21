@@ -1177,7 +1177,7 @@ function connectSupabaseRealtime() {
           if (deltaApplied) return;
         }
 
-        // C. Worker Edge Broadcast: Smart granular delta or fallback reconciliation
+        // C. Worker Edge Broadcast: Treat strictly as lightweight invalidation signal (never trust unauthenticated record payloads)
         if (topic === 'realtime:darc_live' && (evt === 'broadcast' || evt === 'STATE_MUTATION' || evt === 'GRANULAR_DELTA')) {
           const mutationPayload = payload?.payload || payload;
           const mutationId = mutationPayload?.mutationId || mutationPayload?.id || mutationPayload?.entityId;
@@ -1187,14 +1187,7 @@ function connectSupabaseRealtime() {
             return;
           }
 
-          // 2. Direct granular delta patch from Cloudflare Worker
-          if (mutationPayload?.delta) {
-            const { table, action, record, oldRecord } = mutationPayload.delta;
-            const deltaApplied = applyGranularDelta(table, action, record, oldRecord);
-            if (deltaApplied) return;
-          }
-
-          // 3. Fallback reconciliation via ETag (only if granular patch was not applicable)
+          // 2. Schedule debounced, authenticated ETag refresh via HttpOnly cookie session
           triggerImmediateSync('edge_broadcast');
           return;
         }

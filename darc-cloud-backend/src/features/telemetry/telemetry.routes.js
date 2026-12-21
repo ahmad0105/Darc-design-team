@@ -103,6 +103,7 @@ app.post('/heartbeat', async (c) => {
 
     // Shield: Demo heartbeats must never pollute real production visitors or live sessions
     if (isDemo || userId === 'usr_demo' || body.isDemo) {
+      c.set('isDemo', true);
       return c.json({ ok: true, isDemo: true, skipped: true, message: 'Demo heartbeat does not mutate production analytics' });
     }
     
@@ -216,7 +217,18 @@ app.post('/report-error', async (c) => {
     // Anti-Spoofing: Unauthenticated clients cannot impersonate arbitrary registered users
     const authenticatedUserId = c.get('userId');
     const userId = authenticatedUserId || (body.userId === 'usr_demo' ? 'usr_demo' : 'anonymous');
-    const isDemoReport = Boolean(c.get('isDemo') || userId === 'usr_demo' || body.isDemo);
+    const isDemoReport = Boolean(c.get('isDemo') || userId === 'usr_demo' || String(userId).startsWith('usr_demo') || body.isDemo);
+
+    // D1 & D6: Short-circuit Demo error reports strictly into sandbox (zero production DB/email/latency pollution)
+    if (isDemoReport) {
+      c.set('isDemo', true);
+      const demoRes = await recordErrorIncident(null, {
+        ...body,
+        userId: String(userId).startsWith('usr_demo') ? userId : 'usr_demo',
+        isDemo: true
+      });
+      return c.json({ ok: true, isDemo: true, message: 'تم تسجيل تفاصيل المشكلة في بيئة العرض التجريبية.', ...demoRes });
+    }
 
     const errKey = `${userId}:${String(body.errorType || body.errorName || 'err').slice(0, 40)}:${String(body.errorMessage || body.message || '').slice(0, 80)}`;
     if (isDuplicateErrorReport(ip, errKey)) {
