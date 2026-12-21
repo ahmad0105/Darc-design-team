@@ -185,13 +185,23 @@ test('--- Deep Security & Demo Isolation Regression Suite (D1-D6, S1-S9) ---', a
 
   await t.test('S1: Realtime broadcast strips full record payloads and broadcasts only invalidation signals', () => {
     const indexSrc = fs.readFileSync('darc-cloud-backend/src/index.js', 'utf8');
-    const broadcastSection = indexSrc.slice(indexSrc.indexOf("topic: 'darc_live'"), indexSrc.indexOf('runInBackground(c, broadcastPromise)'));
-    assert.strictEqual(broadcastSection.includes('delta,'), false, 'Public darc_live broadcast must NOT send full delta.record payloads');
-    assert.ok(broadcastSection.includes('entityId: resolvedEntityId') && broadcastSection.includes('projectId'), 'Public darc_live broadcast must only emit lightweight invalidation keys');
+    const broadcastSection = indexSrc.slice(indexSrc.indexOf('const mutationPayload = {'), indexSrc.indexOf('runInBackground(c, broadcastPromise)'));
+    assert.strictEqual(broadcastSection.includes('delta,'), false, 'Realtime broadcast must NOT send full delta.record payloads');
+    assert.ok(broadcastSection.includes('entityId: resolvedEntityId') && broadcastSection.includes('projectId'), 'Realtime broadcast must only emit lightweight invalidation keys');
+    assert.ok(broadcastSection.includes('private: true'), 'Private-channel broadcast mode must set private: true');
+    assert.ok(broadcastSection.includes('project:${projectId}') && broadcastSection.includes("topic: 'admin_all'"), 'Project mutations must route to scoped project:<id> and admin_all');
 
     const docsSrc = fs.readFileSync('darc-cloud-backend/src/features/documents/documents.routes.js', 'utf8');
     const docBroadcast = docsSrc.slice(docsSrc.indexOf('async function broadcastDocumentDeletion'), docsSrc.indexOf('Authoritatively verifies'));
     assert.strictEqual(docBroadcast.includes('delta:'), false, 'Document deletion broadcast must not emit full delta record');
+    assert.ok(docBroadcast.includes('private: true'), 'Document deletion broadcast must set private: true');
+    assert.ok(docBroadcast.includes('project:${doc.project_id}') && docBroadcast.includes("topic: 'admin_all'"), 'Document deletion broadcast must route to scoped project:<id> and admin_all');
+
+    const rtSrc = fs.readFileSync('public/src/core/realtime.js', 'utf8');
+    const disconnectIdx = rtSrc.indexOf('export function disconnectSupabaseRealtime');
+    const disconnectBlock = rtSrc.slice(disconnectIdx, disconnectIdx + 700);
+    assert.ok(disconnectBlock.includes('_realtimeAuthCache = null') && disconnectBlock.includes('_wsTokenRefreshTimer'), 'Disconnect must clear auth cache and token refresh timer');
+    assert.ok(rtSrc.includes("window.addEventListener('darc:session-cleared', () => {\n    _recentLocalMutations.clear();\n    _realtimeAuthCache = null;"), 'Session clear must wipe cached Realtime JWT');
   });
 
   await t.test('S2: Documents block XML/XSL/SVGZ/MHTML & angle brackets, enforce MIME allowlist & sandbox media CSP', async () => {

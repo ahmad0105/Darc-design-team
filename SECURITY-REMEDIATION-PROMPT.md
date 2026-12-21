@@ -8,7 +8,7 @@ Copy this prompt into a coding agent working on the `ahmad0105/Darc-design-team`
 
 Review the current branch and code before making any changes, then address the findings below with focused fixes in the relevant server code or configuration. Do not rely on the recorded status alone: verify whether each issue still exists in the current code, and do not consider an item fixed merely because it is documented as fixed.
 
-When this prompt was prepared, the recorded repository state was `main` at commit `14f43a4`. The branch may have changed since then; inspect HEAD and the diff first, and base your work on the current state.
+When this prompt was updated, the recorded repository state was `origin/main` at commit `e872597`. The branch may have changed since then; inspect HEAD and the diff first, and base your work on the current state.
 
 ## Implementation Rules
 
@@ -25,85 +25,87 @@ When this prompt was prepared, the recorded repository state was `main` at commi
 
 ### 1. Shell injection in the database restore workflow
 
-- **Recorded status:** Not fixed.
+- **Recorded status:** Fixed in workflow code; live environment approval is unverified.
 - **File:** `.github/workflows/database-restore.yml`, especially lines 32-33.
-- **Remaining issue:** The `dry_run` and `confirmation_phrase` inputs are inserted directly into shell text. An input value may affect how the runner interprets commands.
-- **Required change:** Pass `workflow_dispatch` values through step-level environment variables and consume them as quoted data. Validate the allowed values and compare the confirmation phrase exactly. Also review protection for steps that receive production secrets and require approval through a protected environment where supported.
-- **Tests/acceptance:** Show that values containing shell metacharacters cannot alter command structure or execute commands. Verify the normal dry-run and explicitly confirmed flows without performing a destructive restore.
+- **Improvement already made:** Inputs are passed through `env:` and validated as quoted shell variables; the job uses the `production-restore` GitHub Environment.
+- **Remaining issue:** The repository cannot verify whether that environment actually requires approval from the intended reviewer.
+- **Required change:** Verify the live environment's required reviewers and protection rules. Change workflow code only if current inspection finds unsafe input handling or missing protection.
+- **Tests/acceptance:** Hostile input values cannot alter command structure. Verify dry-run and explicitly confirmed flows without performing a destructive restore.
 
 ### 2. Public Supabase Realtime channel
 
 - **Recorded status:** Partially fixed.
 - **Files:** `public/src/core/realtime.js` and `darc-cloud-backend/src/index.js`.
 - **Improvement already made:** Broadcast payloads were reduced to invalidation/update metadata rather than full records; the client then retrieves data over HTTP.
-- **Remaining issue:** The client still joins `realtime:darc_live` as a public topic. The repository does not show subscriber identity or project-membership checks at join time. The deployed Supabase channel configuration cannot be verified from source alone.
-- **Required change:** Use a private channel with authenticated user identity and authorize subscriptions and broadcasts against project permissions. Keep event payloads to the minimum required. Add repository SQL or configuration if those settings are controlled here.
+- **Remaining issue:** If `SUPABASE_JWT_SECRET` is absent, the Worker falls back to public `darc_live`; the client also joins public CDC topics. Live secret configuration and Supabase's public-channel setting have not been independently verified.
+- **Required change:** Remove public-topic subscriptions and fail closed in production when private-channel signing is unavailable. Verify deployed secrets and disable public channel access in Supabase; keep event payloads minimal.
 - **Tests/acceptance:** Test that unauthenticated users and non-members are denied, while authorized project members can subscribe. Document any live Supabase configuration check that cannot be resolved from the repository.
 
 ### 3. Incident data disclosure through public telemetry
 
-- **Recorded status:** Not fixed.
+- **Recorded status:** Fixed in the reviewed route/service code.
 - **Files:** `darc-cloud-backend/src/features/telemetry/telemetry.routes.js` and `darc-cloud-backend/src/features/telemetry/telemetry.service.js`.
-- **Remaining issue:** A public endpoint accepts a client-supplied fingerprint; on a match it may return the existing incident object, including stack traces, breadcrumbs, or user/device data.
-- **Required change:** Do not use a client-supplied fingerprint to retrieve and return an existing incident. Return only a minimal acknowledgment from the public endpoint, and restrict incident details to an authorized diagnostic route. Preserve required ingestion and aggregation without exposing incident data.
-- **Tests/acceptance:** An anonymous report using the fingerprint of an existing incident must not return that incident or any of its details. Test new and duplicate reports and confirm normal telemetry ingestion still works.
+- **Improvement already made:** Client-supplied fingerprints/solutions are ignored, the server computes fingerprints, and public reporting returns a minimal acknowledgment.
+- **Required change:** Verify this behavior remains true on the current branch; do not duplicate the fix. Only change code if a regression reintroduces incident disclosure.
+- **Tests/acceptance:** An anonymous report with a matching incident fingerprint never returns incident details; test new and duplicate reports while preserving telemetry ingestion.
 
 ### 4. Broad Supabase grants and RLS policies
 
-- **Recorded status:** Not fixed; production exploitability depends on live access settings.
+- **Recorded status:** Partially fixed; production exposure depends on deployed grants and policies.
 - **Files:** `darc-cloud-backend/supabase_master_enterprise_suite.sql`; also review `supabase_rls_policies.sql` and `supabase_fix_all_linter_issues.sql`.
-- **Remaining issue:** Policies such as `USING (true)` and tables readable by any authenticated user remain, along with broad CRUD grants to `authenticated`. If direct access is enabled, user-table policies may expose sensitive fields.
-- **Required change:** Scope comment and task-history reads to project membership; prevent exposure of sensitive user fields through a view or limited grants; remove unnecessary broad grants. Review migration order so a later migration does not restore permissive access. Preserve trusted backend access according to the actual authentication model.
-- **Tests/acceptance:** Verify that a non-member cannot read project data and that a member can access only their project scope. Explicitly state that deployed policies and PostgREST access have not been verified unless a live check was performed.
+- **Improvement already made:** A hardening migration scopes users, comments, and task-history policies and revokes authenticated write privileges.
+- **Remaining issue:** `company_select_policy` still uses `USING (true)` and authenticated `SELECT` was not revoked. Company settings/custom fields may contain WhatsApp API keys. Live policy changes claimed by the report were not independently verified.
+- **Required change:** Restrict company reads and prevent client roles from reading secrets; verify deployed policies, grants, and direct PostgREST access. Review migration order and preserve trusted backend access.
+- **Tests/acceptance:** A non-member cannot read company/project data or credentials; a member can access only authorized scope. Record the limits of any live verification.
 
 ### 5. Upload permission is not rechecked for every chunk
 
-- **Recorded status:** Partially fixed.
+- **Recorded status:** Fixed in the reviewed chunk path.
 - **File:** `darc-cloud-backend/src/features/documents/documents.routes.js`, `/chunk` route near lines 1421-1437.
-- **Improvement already made:** A signed upload token exists and is checked against the user and session information.
-- **Remaining issue:** The token branch does not recheck current project membership or upload permission for the project/task. The token may remain valid after access is revoked.
-- **Required change:** Recheck the user, project, task, and upload permission before forwarding every chunk to Drive, or reliably invalidate all active sessions immediately when permission is revoked. Do not rely on token expiration alone.
+- **Improvement already made:** A signed upload token is checked against the user/session, and every chunk request now performs `authorizeAndVerifyUploadTarget(...)`, including requests carrying a valid token.
+- **Required change:** Verify the check occurs before forwarding bytes and is not bypassed by any alternate chunk path. Do not duplicate the fix unless current code regressed.
 - **Tests/acceptance:** After membership or upload permission is revoked, the next chunk must be rejected before any bytes are sent to Drive; authorized users must still be able to upload.
 
 ### 6. Bind the finalized Drive file to its upload session
 
 - **Recorded status:** Partially fixed.
 - **Files:** `darc-cloud-backend/src/features/documents/documents.routes.js` and `darc-cloud-backend/src/core/gdrive.js`.
-- **Improvement already made:** Finalization checks an upload-session token in some cases, and other paths check the Drive parent folder.
-- **Remaining issue:** `driveFileId` remains client-supplied and is not bound to the token contents; with a valid token, a finalization path may skip checking the file location. A user may attempt to register another file readable by the service account.
-- **Required change:** Bind the session proof to the final file ID or use a server-side session record identifying the file created by the upload. Verify metadata, parent folder, ownership/location before registering the file or changing permissions.
+- **Improvement already made:** Finalization checks the Drive file's existence, non-trashed state, and expected parent folder; some paths also check an upload-session token.
+- **Remaining issue:** A valid upload-session token is not required when a folder is known and does not bind `driveFileId`; a caller who knows another file ID in that folder may still attempt to register it.
+- **Required change:** Bind finalization to a server-side upload-session record containing the expected Drive file ID. Reject unrelated IDs even when the file is in a readable folder.
 - **Tests/acceptance:** The session's actual file is accepted; an unrelated file ID, a file outside the project folder, or a file not matching the session is rejected before registration or permission changes.
 
 ### 7. Project membership can be changed without membership-management permission
 
-- **Recorded status:** Not fixed.
+- **Recorded status:** Fixed in the reviewed project-update path.
 - **File:** `darc-cloud-backend/src/features/projects/projects.routes.js`.
-- **Remaining issue:** The update route checks `edit_projects`, then accepts `memberIds` or `managerId` without separately checking `manage_project_members`.
-- **Required change:** Separate descriptive project-field changes from member/manager changes, and require the dedicated membership-management permission for the latter. Validate target-account eligibility and make membership updates atomic or otherwise safe against partial failure.
+- **Improvement already made:** Member/manager changes require `manage_project_members` (or admin); target users are validated, desired memberships are upserted before removals.
+- **Required change:** Verify the current checks and failure behavior; do not duplicate the fix unless review or tests reveal a regression.
 - **Tests/acceptance:** A role with only `edit_projects` cannot change members or manager; an authorized membership manager can; ineligible accounts are rejected; a write failure does not corrupt the existing membership list.
 
 ### 8. Vulnerable development and deployment dependencies
 
-- **Recorded status:** Not fixed.
+- **Recorded status:** Fixed in the reviewed lockfiles; rerun audits before release.
 - **Files:** `package-lock.json`, `darc-cloud-backend/package-lock.json`, and their corresponding manifests.
-- **Remaining issue:** The review found affected locked versions, including Vite and dependencies/tooling related to cross-spawn, Wrangler/Miniflare, ws, semver, and minimatch. Recheck current versions and advisory ranges before updating, as lockfiles may have changed.
-- **Required change:** Update affected dependencies to safe versions compatible with Node and Cloudflare environments; update lockfiles with npm and avoid unnecessary new packages. Until Vite is fixed, do not expose its development server to untrusted networks.
-- **Tests/acceptance:** Run `npm audit` at the repository root and backend, plus relevant tests and builds. Explain any remaining advisory or environment-specific exception.
+- **Improvement already made:** The cited dependencies were updated; `npm audit` reported zero vulnerabilities for root and backend lockfiles at review time.
+- **Required change:** Re-run audits against current lockfiles and update only if advisories remain. Avoid unnecessary dependency changes.
+- **Tests/acceptance:** Root and backend audits report no applicable vulnerabilities; relevant builds/tests pass. Explain any remaining advisory or environment-specific exception.
 
 ### 9. Backup authenticity and integrity
 
-- **Recorded status:** Not fixed.
+- **Recorded status:** Partially fixed.
 - **Files:** `.github/workflows/database-backup.yml` and `.github/scripts/restore-from-gdrive.mjs`.
-- **Remaining issue:** AES-CBC does not authenticate ciphertext, and restore proceeds when the checksum file is missing. A checksum stored beside the backup does not prove authenticity if both can be replaced.
-- **Required change:** Use AEAD or authenticated encryption with a MAC/signature key protected separately. Reject backups missing authentication data or failing verification before decompression or SQL execution. Plan a safe transition for existing backups that does not bypass fail-closed behavior.
-- **Tests/acceptance:** A valid backup is accepted; tampering, substitution, or missing authentication data is rejected before restore. Test dry-run/rehearsal without logging SQL contents or secrets.
+- **Improvement already made:** New backups use AES-256-GCM; restore rejects missing/malformed checksums and verifies GCM tags.
+- **Remaining issue:** Restore still accepts legacy AES-CBC archives, and the claimed 30-day transition is not enforced. A sidecar checksum does not authenticate a CBC archive if both files can be replaced.
+- **Required change:** Stop accepting unauthenticated legacy archives after a defined migration window, or require independently authenticated provenance for them.
+- **Tests/acceptance:** Valid GCM archives are accepted; tampered, substituted, expired, or unauthenticated legacy archives are rejected before restore. Test without logging SQL contents or secrets.
 
 ### 10. Task approval can be bypassed by changing status
 
-- **Recorded status:** Not fixed.
+- **Recorded status:** Fixed on the reviewed API paths.
 - **File:** `darc-cloud-backend/src/features/tasks/tasks.routes.js`.
-- **Remaining issue:** Create, individual-update, and bulk-update routes can accept `done` through the API without consistently enforcing the designated reviewer or approver's authority.
-- **Required change:** Enforce status-transition rules server-side in creation, individual updates, and bulk updates. Do not allow bypass of `approve_tasks`, `review_tasks`, or the designated approver/reviewer rules. Frontend checks are not sufficient.
+- **Improvement already made:** `canApproveTaskCompletion(...)` is enforced during creation, bulk updates, and single-task PATCH when setting `status = 'done'`.
+- **Required change:** Verify each path remains covered and preserve the tests; do not duplicate the fix unless a bypass is found.
 - **Tests/acceptance:** Creating a final-state task without permission is rejected; unauthorized individual and bulk transitions are rejected; authorized approver transitions continue to work under the current policy.
 
 ### 11. Client-forged audit entries used to authorize restore — preserve the existing fix
@@ -116,19 +118,27 @@ When this prompt was prepared, the recorded repository state was `main` at commi
 
 ### 12. Task information disclosed through assignments to non-members
 
-- **Recorded status:** Not fixed.
+- **Recorded status:** Fixed on reviewed create/update assignment paths.
 - **Files:** `darc-cloud-backend/src/features/tasks/tasks.routes.js` and `darc-cloud-backend/src/features/notifications/notifications.routes.js`.
-- **Remaining issue:** `validateActiveUsers` checks account activity but not project membership; notifications may include task titles and identifiers.
-- **Required change:** Verify that every assignee, reviewer, and approver is a member or otherwise authorized for the project before saving the assignment or sending a notification. Apply this to bulk assignment as well, unless a documented and enforced limited-access model exists.
+- **Improvement already made:** `validateActiveUsers(..., projectId)` requires assignees, reviewers, and approvers to be active project members, the project manager, or a global admin.
+- **Required change:** Verify create/update and bulk paths use this check before notification delivery; do not duplicate the fix unless a bypass is found.
 - **Tests/acceptance:** An active project member is accepted; an active non-member and an inactive user are rejected; no title or identifier is sent to an unauthorized recipient.
 
 ### 13. WhatsApp credentials sent over HTTP
 
-- **Recorded status:** Not fixed.
+- **Recorded status:** Fixed on the examined WhatsApp paths.
 - **Files:** `darc-cloud-backend/src/core/security.js`, `darc-cloud-backend/src/features/whatsapp/whatsapp.routes.js`, and `darc-cloud-backend/src/features/whatsapp/whatsapp.service.js`.
-- **Remaining issue:** URL validation accepts `http://`; the WhatsApp send path may send an API key and message content to that address.
-- **Required change:** Reject HTTP for production and for legacy stored settings at send time. Revalidate the URL before every connection. Preserve existing SSRF protections; do not broaden allowed destinations without justification.
+- **Improvement already made:** `validateSafeExternalUrl` rejects HTTP by default, and save/test/send/health-probe paths use it without the insecure-HTTP opt-in.
+- **Required change:** Verify every current path still uses HTTPS-only validation, including legacy stored settings. Preserve SSRF protections.
 - **Tests/acceptance:** HTTP is rejected before sending headers or body; permitted HTTPS works; unsafe URLs and invalid legacy settings fail with a clear, safe error.
+
+### 14. Backup retention purge could delete unrelated Drive files
+
+- **Recorded status:** Fixed in the reviewed script.
+- **File:** `.github/scripts/upload-to-gdrive.mjs`.
+- **Improvement already made:** `purgeOldBackups` only deletes names matching the anchored `darc_backup_*.sql.gz.enc` archive/checksum pattern.
+- **Required change:** Verify the strict filename match remains in place and preserve it; do not broaden the purge matcher.
+- **Tests/acceptance:** Matching backup/archive sidecars are eligible for retention cleanup; unrelated Drive files are never deleted.
 
 ## Required Handoff
 

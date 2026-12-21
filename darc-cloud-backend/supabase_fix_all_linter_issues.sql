@@ -142,7 +142,18 @@ CREATE POLICY documents_delete_policy ON documents FOR DELETE USING (
 
 -- 5.4 COMMENTS
 DROP POLICY IF EXISTS comments_select_policy ON comments;
-CREATE POLICY comments_select_policy ON comments FOR SELECT USING (true);
+CREATE POLICY comments_select_policy ON comments FOR SELECT TO authenticated USING (
+  is_admin() OR (SELECT auth.role()) = 'service_role' OR EXISTS (
+    SELECT 1
+    FROM public.tasks t
+    LEFT JOIN public.project_members pm
+      ON pm.project_id = t.project_id AND pm.user_id = (SELECT auth.uid())::text
+    LEFT JOIN public.projects p
+      ON p.id = t.project_id
+    WHERE t.id = comments.task_id
+      AND (pm.user_id IS NOT NULL OR p.manager_id = (SELECT auth.uid())::text)
+  )
+);
 
 DROP POLICY IF EXISTS comments_update_policy ON comments;
 CREATE POLICY comments_update_policy ON comments FOR UPDATE USING (
@@ -167,7 +178,9 @@ CREATE POLICY audit_logs_insert_policy ON audit_logs FOR INSERT WITH CHECK (
 
 -- 5.6 USERS
 DROP POLICY IF EXISTS users_select_policy ON users;
-CREATE POLICY users_select_policy ON users FOR SELECT USING (true);
+CREATE POLICY users_select_policy ON users FOR SELECT TO authenticated USING (
+  is_admin() OR id = (SELECT auth.uid())::text OR (SELECT auth.role()) = 'service_role'
+);
 
 DROP POLICY IF EXISTS users_update_self_policy ON users;
 CREATE POLICY users_update_self_policy ON users FOR UPDATE USING (

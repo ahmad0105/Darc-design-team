@@ -582,6 +582,25 @@ async function broadcastDocumentDeletion(env, doc) {
   try {
     const baseUrl = String(env.SUPABASE_URL).replace(/\/+$/, '');
     const cleanServiceKey = String(env.SUPABASE_SERVICE_ROLE_KEY).trim().replace(/^["']|["']$/g, '');
+    const usePrivateChannels = Boolean(env.SUPABASE_JWT_SECRET && String(env.SUPABASE_JWT_SECRET).trim().length >= 16);
+    const payload = {
+      table: 'documents',
+      action: 'DELETE',
+      entityId: doc.id,
+      projectId: doc.project_id || null,
+      timestamp: Date.now()
+    };
+    const messages = [];
+    if (usePrivateChannels) {
+      if (doc.project_id) {
+        messages.push({ topic: `project:${doc.project_id}`, event: 'STATE_MUTATION', private: true, payload });
+        messages.push({ topic: 'admin_all', event: 'STATE_MUTATION', private: true, payload });
+      } else {
+        messages.push({ topic: 'org_global', event: 'STATE_MUTATION', private: true, payload });
+      }
+    } else {
+      messages.push({ topic: 'darc_live', event: 'STATE_MUTATION', payload });
+    }
     await fetch(`${baseUrl}/realtime/v1/api/broadcast`, {
       method: 'POST',
       headers: {
@@ -589,19 +608,7 @@ async function broadcastDocumentDeletion(env, doc) {
         'Authorization': `Bearer ${cleanServiceKey}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({
-        messages: [{
-          topic: 'darc_live',
-          event: 'STATE_MUTATION',
-          payload: {
-            table: 'documents',
-            action: 'DELETE',
-            entityId: doc.id,
-            projectId: doc.project_id || null,
-            timestamp: Date.now()
-          }
-        }]
-      })
+      body: JSON.stringify({ messages })
     });
   } catch (err) {
     console.warn('[Documents] Drive sync realtime broadcast warning:', err?.message);
@@ -1215,7 +1222,8 @@ app.post('/finalize', async (c) => {
     return c.json({ ok: true, idempotent: true, document: toCamelCase(existingByDrive) }, 200);
   }
 
-  // S6: Require either a valid uploadToken or verified Drive parent folder matching authorized project/root
+  // S6: Require verified Drive location (exists, not trashed, parent matches project/root folder) for ALL callers including admins
+  // and bind finalize to an upload session proof when available (no admin/token bypass of Drive parent verification).
   const uploadToken = c.req.header('x-upload-token') || body.uploadToken || '';
   let hasVerifiedUploadToken = false;
   if (uploadToken && c.env?.JWT_SECRET) {
@@ -1229,20 +1237,21 @@ app.post('/finalize', async (c) => {
       hasVerifiedUploadToken = true;
     }
   }
-  if (!hasVerifiedUploadToken && roleId !== 'admin' && userId !== 'usr_ahmad') {
-    const [driveStatus, expectedFolderId] = await Promise.all([
-      getDriveFileStatus(c.env, driveFileId).catch(() => null),
-      resolveTargetFolder(c.env, supabase, { projectId: resolvedProjectId, taskId }).catch(() => null)
-    ]);
-    const rootFolderId = String(c.env?.GDRIVE_ROOT_FOLDER_ID || '').split('?')[0].trim();
-    const parents = Array.isArray(driveStatus?.meta?.parents) ? driveStatus.meta.parents : [];
-    const fileExists = driveStatus?.status === 'exists' && !driveStatus.trashed;
-    const parentMatches = expectedFolderId
-      ? parents.includes(expectedFolderId)
-      : Boolean(rootFolderId && parents.includes(rootFolderId));
-    if (!fileExists || !parentMatches) {
-      return c.json({ error: 'تعذر التحقق من ملكية جلسة الرفع لهذا الملف (مطلوب رمز رفع صالح).' }, 403);
-    }
+  const [driveStatus, expectedFolderId] = await Promise.all([
+    getDriveFileStatus(c.env, driveFileId).catch(() => null),
+    resolveTargetFolder(c.env, supabase, { projectId: resolvedProjectId, taskId }).catch(() => null)
+  ]);
+  const rootFolderId = String(c.env?.GDRIVE_ROOT_FOLDER_ID || '').split('?')[0].trim();
+  const parents = Array.isArray(driveStatus?.meta?.parents) ? driveStatus.meta.parents : [];
+  const fileExists = driveStatus?.status === 'exists' && !driveStatus.trashed;
+  const parentMatches = expectedFolderId
+    ? parents.includes(expectedFolderId)
+    : Boolean(rootFolderId && parents.includes(rootFolderId));
+  if (!fileExists || !parentMatches) {
+    return c.json({ error: 'تعذر التحقق من ملكية جلسة الرفع لهذا الملف أو موقعه داخل مجلد المشروع.' }, 403);
+  }
+  if (!hasVerifiedUploadToken && roleId !== 'admin' && userId !== 'usr_ahmad' && !expectedFolderId && !rootFolderId) {
+    return c.json({ error: 'تعذر التحقق من ملكية جلسة الرفع لهذا الملف (مطلوب رمز رفع صالح).' }, 403);
   }
 
   try {
@@ -1429,7 +1438,10 @@ app.put('/chunk', async (c) => {
     if (!tokenCheck.ok) {
       return c.json({ error: tokenCheck.error }, tokenCheck.status);
     }
-    resolvedProjectId = tokenCheck.projectId;
+    // Finding #5: Always re-verify current project membership and upload permission on every chunk
+    const authTarget = await authorizeAndVerifyUploadTarget(supabase, userId, roleId, tokenCheck.projectId, taskId);
+    if (authTarget.error) return c.json({ error: authTarget.error }, authTarget.status);
+    resolvedProjectId = authTarget.projectId;
   } else {
     const authTarget = await authorizeAndVerifyUploadTarget(supabase, userId, roleId, projectId, taskId);
     if (authTarget.error) return c.json({ error: authTarget.error }, authTarget.status);

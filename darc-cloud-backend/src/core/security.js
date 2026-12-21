@@ -362,7 +362,7 @@ export function csrfGuardMiddleware() {
  * Validates that a user-provided or config-provided outbound URL points strictly to a public HTTPS/HTTP server
  * and NEVER to internal infrastructure, link-local addresses, loopback, AWS/GCP/Cloud metadata services, or private RFC1918 subnets.
  */
-export function validateSafeExternalUrl(urlStr) {
+export function validateSafeExternalUrl(urlStr, options = {}) {
   if (!urlStr || typeof urlStr !== 'string') {
     return { ok: false, error: 'الرابط غير صالح أو فارغ.' };
   }
@@ -374,9 +374,15 @@ export function validateSafeExternalUrl(urlStr) {
     return { ok: false, error: 'صيغة الرابط غير صالحة.' };
   }
 
-  // 1. Only allow HTTP and HTTPS protocols, and disallow embedded credentials
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    return { ok: false, error: 'بروتوكول الرابط غير مدعوم، يجب أن يكون http أو https.' };
+  // 1. Require HTTPS by default (Finding #13). Permit HTTP only when explicitly enabled outside production.
+  const allowInsecureHttp = Boolean(options?.allowInsecureHttp === true);
+  if (parsed.protocol !== 'https:' && !(allowInsecureHttp && parsed.protocol === 'http:')) {
+    return {
+      ok: false,
+      error: allowInsecureHttp
+        ? 'بروتوكول الرابط غير مدعوم، يجب أن يكون http أو https.'
+        : 'يجب أن يستخدم الرابط بروتوكول HTTPS الآمن لحماية بيانات الاعتماد.'
+    };
   }
   if (parsed.username || parsed.password) {
     return { ok: false, error: 'لا يُسمح بتضمين بيانات اعتماد داخل الرابط (SSRF Protection).' };

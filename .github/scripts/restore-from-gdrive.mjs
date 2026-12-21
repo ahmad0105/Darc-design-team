@@ -198,7 +198,35 @@ async function downloadDriveFile(accessToken, fileId) {
   return Buffer.from(arrayBuffer);
 }
 
-// 6. Decrypt OpenSSL AES-256-CBC Payload
+// 6a. Decrypt Authenticated AES-256-GCM Payload (DARCGCM1 format)
+const GCM_MAGIC = 'DARCGCM1';
+function decryptAuthenticatedGCM(encryptedBuffer, password) {
+  if (encryptedBuffer.length < 8 + 16 + 12 + 16 + 1) {
+    throw new Error('[VAULT_E05] Truncated DARCGCM1 archive payload.');
+  }
+  const magic = encryptedBuffer.subarray(0, 8);
+  const salt = encryptedBuffer.subarray(8, 24);
+  const iv = encryptedBuffer.subarray(24, 36);
+  const tag = encryptedBuffer.subarray(36, 52);
+  const ciphertext = encryptedBuffer.subarray(52);
+  const key = crypto.pbkdf2Sync(
+    Buffer.from(password, 'utf8'),
+    salt,
+    VAULT_CONFIG.PBKDF2_ITERATIONS,
+    32,
+    VAULT_CONFIG.DIGEST
+  );
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(Buffer.concat([magic, salt, iv]));
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  } catch {
+    throw new Error('[VAULT_E05] Authenticated decryption failed (invalid key or tampered backup).');
+  }
+}
+
+// 6b. Legacy Decrypt OpenSSL AES-256-CBC Payload (for existing 30-day archives)
 function decryptOpenSSLPBKDF2(encryptedBuffer, password) {
   const header = encryptedBuffer.subarray(0, 8).toString('utf8');
   if (header !== VAULT_CONFIG.OPENSSL_HEADER) {
@@ -280,25 +308,34 @@ async function main() {
   const encryptedBuffer = await downloadDriveFile(accessToken, selectedFile.id);
   console.log(`✅ Downloaded [${selectedFile.name}] successfully.`);
 
-  // Step 5: Checksum Integrity Verification
+  // Step 5: Checksum Integrity Verification (Fail Closed)
   const expectedShaFile = files.find(f => f.name === `${selectedFile.name}.sha256`);
-  if (expectedShaFile) {
-    console.log(`🛡️ Verifying SHA-256 integrity checksum...`);
-    const shaBuffer = await downloadDriveFile(accessToken, expectedShaFile.id);
-    const expectedSha = shaBuffer.toString('utf8').trim().split(/\s+/)[0].toLowerCase();
-    const actualSha = crypto.createHash('sha256').update(encryptedBuffer).digest('hex').toLowerCase();
-
-    if (expectedSha !== actualSha) {
-      throw new Error(`[VAULT_E04] Checksum mismatch! Expected: ${expectedSha}, Actual: ${actualSha}`);
-    }
-    console.log(`✅ Cryptographic Checksum Verified: ${actualSha}`);
-  } else {
-    console.warn(`⚠️ Warning: Corresponding .sha256 file not found on Drive. Proceeding with caution.`);
+  if (!expectedShaFile) {
+    throw new Error(`[VAULT_E04] Missing required .sha256 integrity file for [${selectedFile.name}]. Aborting restore (fail-closed).`);
   }
+  console.log(`🛡️ Verifying SHA-256 integrity checksum...`);
+  const shaBuffer = await downloadDriveFile(accessToken, expectedShaFile.id);
+  const expectedSha = shaBuffer.toString('utf8').trim().split(/\s+/)[0].toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(expectedSha)) {
+    throw new Error(`[VAULT_E04] Invalid .sha256 checksum format for [${selectedFile.name}]. Aborting restore.`);
+  }
+  const actualSha = crypto.createHash('sha256').update(encryptedBuffer).digest('hex').toLowerCase();
 
-  // Step 6: Decrypt Archive
-  console.log(`🔓 Decrypting AES-256-CBC archive with PBKDF2 (100k rounds)...`);
-  const gzippedBuffer = decryptOpenSSLPBKDF2(encryptedBuffer, encryptionKey);
+  if (expectedSha !== actualSha) {
+    throw new Error(`[VAULT_E04] Checksum mismatch! Expected: ${expectedSha}, Actual: ${actualSha}`);
+  }
+  console.log(`✅ Cryptographic Checksum Verified: ${actualSha}`);
+
+  // Step 6: Decrypt Archive (AES-256-GCM preferred; dual-read legacy AES-256-CBC for 30-day transition)
+  const fileMagic = encryptedBuffer.subarray(0, 8).toString('utf8');
+  let gzippedBuffer;
+  if (fileMagic === GCM_MAGIC) {
+    console.log(`🔓 Decrypting authenticated AES-256-GCM archive (DARCGCM1, PBKDF2 100k rounds)...`);
+    gzippedBuffer = decryptAuthenticatedGCM(encryptedBuffer, encryptionKey);
+  } else {
+    console.log(`🔓 Decrypting legacy AES-256-CBC archive with PBKDF2 (100k rounds)...`);
+    gzippedBuffer = decryptOpenSSLPBKDF2(encryptedBuffer, encryptionKey);
+  }
   console.log(`✅ Decryption successful (${(gzippedBuffer.length / 1024).toFixed(2)} KB compressed payload).`);
 
   // Step 7: Decompress GZIP

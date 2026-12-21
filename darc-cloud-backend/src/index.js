@@ -25,6 +25,7 @@ import auditApp         from './features/audit/audit.routes.js';
 import telemetryApp     from './features/telemetry/telemetry.routes.js';
 import whatsappApp      from './features/whatsapp/whatsapp.routes.js';
 import vaultApp         from './features/vault/vault.routes.js';
+import syncApp          from './features/sync/sync.routes.js';
 import { processWhatsAppQueue } from './features/whatsapp/whatsapp.service.js';
 import { processDueReminders } from './features/reminders/reminders.service.js';
 import { recordLoginDevice, updateDeviceSessionOnRefresh, maskClientIp } from './features/auth/devices.service.js';
@@ -959,7 +960,8 @@ app.use('/api/*', async (c, next) => {
       if (status !== 308) {
         invalidateBootstrapCache();
 
-        // S1: Broadcast ONLY lightweight invalidation signals to public Supabase Realtime channel (darc_live).
+        // S1: Broadcast ONLY lightweight invalidation signals to private scoped Supabase Realtime channels
+        // (project:<id>, user:<id>, org_global; legacy darc_live fallback only when SUPABASE_JWT_SECRET is unset).
         // NEVER include full record payloads, titles, emails, Drive links, or notifications!
         if (c.env.SUPABASE_URL && c.env.SUPABASE_SERVICE_ROLE_KEY) {
           const clientMutationId = c.req.header('x-mutation-id') || null;
@@ -987,6 +989,41 @@ app.use('/api/*', async (c, next) => {
 
           const baseUrl = String(c.env.SUPABASE_URL || '').replace(/\/+$/, '');
           const cleanServiceKey = String(c.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']|["']$/g, '');
+          const usePrivateChannels = Boolean(c.env.SUPABASE_JWT_SECRET && String(c.env.SUPABASE_JWT_SECRET).trim().length >= 16);
+          const targetUserId = routeDelta?.record?.user_id || routeDelta?.record?.userId || null;
+          const affectedUserIds = Array.isArray(routeDelta?.affectedUserIds) ? routeDelta.affectedUserIds : [];
+          const mutationPayload = {
+            table,
+            action,
+            entityId: resolvedEntityId,
+            projectId,
+            mutationId: clientMutationId,
+            timestamp: Date.now()
+          };
+
+          const messages = [];
+          if (usePrivateChannels) {
+            if (projectId) {
+              messages.push({ topic: `project:${projectId}`, event: 'STATE_MUTATION', private: true, payload: mutationPayload });
+              messages.push({ topic: 'admin_all', event: 'STATE_MUTATION', private: true, payload: mutationPayload });
+            } else if (table === 'notifications' && targetUserId) {
+              messages.push({ topic: `user:${targetUserId}`, event: 'STATE_MUTATION', private: true, payload: mutationPayload });
+            } else {
+              messages.push({ topic: 'org_global', event: 'STATE_MUTATION', private: true, payload: mutationPayload });
+            }
+            for (const uid of affectedUserIds) {
+              if (uid) {
+                messages.push({
+                  topic: `user:${uid}`,
+                  event: 'MEMBERSHIP_CHANGED',
+                  private: true,
+                  payload: { table: 'projects', action: 'MEMBERSHIP_CHANGED', projectId: resolvedEntityId || projectId, timestamp: Date.now() }
+                });
+              }
+            }
+          } else {
+            messages.push({ topic: 'darc_live', event: 'STATE_MUTATION', payload: mutationPayload });
+          }
 
           const broadcastPromise = fetch(`${baseUrl}/realtime/v1/api/broadcast`, {
             method: 'POST',
@@ -995,20 +1032,7 @@ app.use('/api/*', async (c, next) => {
               'Authorization': `Bearer ${cleanServiceKey}`,
               'Content-Type': 'application/json'
             },
-            body: JSON.stringify({
-              messages: [{
-                topic: 'darc_live',
-                event: 'STATE_MUTATION',
-                payload: {
-                  table,
-                  action,
-                  entityId: resolvedEntityId,
-                  projectId,
-                  mutationId: clientMutationId,
-                  timestamp: Date.now()
-                }
-              }]
-            })
+            body: JSON.stringify({ messages })
           }).then(async (res) => {
             if (!res.ok) {
               console.warn('[Realtime Broadcast Error] Status:', res.status, await res.text().catch(() => ''));
@@ -1057,6 +1081,7 @@ app.route('/api/reminders',     remindersApp);
 app.route('/api/restore',       restoreApp);
 app.route('/api/templates',     templatesApp);
 app.route('/api/trash',         trashApp);
+app.route('/api/sync',          syncApp);
 app.route('/api/bootstrap',     bootstrapApp);
 app.route('/api/telemetry',     telemetryApp);
 app.route('/api/whatsapp',      whatsappApp);

@@ -235,6 +235,19 @@ app.patch('/:id', async (c) => {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لهذه العملية' }, 403);
   }
 
+  const incomingMemberIds = Array.isArray(body.memberIds) ? body.memberIds : null;
+  const incomingManagerIdRaw = body.managerId !== undefined ? body.managerId : body.manager_id;
+  const hasManagerChange = incomingManagerIdRaw !== undefined && ((typeof incomingManagerIdRaw === 'string' && incomingManagerIdRaw.trim() ? incomingManagerIdRaw.trim() : null) !== (existingProj.manager_id || null));
+  const isMembershipChange = incomingMemberIds !== null || hasManagerChange;
+
+  if (isMembershipChange) {
+    const canManageMembers = (roleId === 'admin' || userId === 'usr_ahmad') ||
+      (await hasPermission(supabase, userId, roleId, 'manage_project_members', projectId));
+    if (!canManageMembers) {
+      return c.json({ error: 'لا تملك صلاحية إدارة أعضاء أو مدير المشروع (manage_project_members)' }, 403);
+    }
+  }
+
   const updates = {};
   
   const fieldMap = { code: 'code', nameAr: 'name_ar', nameEn: 'name_en', clientAr: 'client_ar', clientEn: 'client_en', descriptionAr: 'description_ar', descriptionEn: 'description_en', startDate: 'start_date', dueDate: 'due_date', managerId: 'manager_id', lifecycle: 'lifecycle', health: 'health' };
@@ -292,14 +305,11 @@ app.patch('/:id', async (c) => {
     }
   }
 
-  const { data: project, error } = await supabase.from('projects').update(updates).eq('id', projectId).is('deleted_at', null).select().maybeSingle();
-  if (error) throw error;
-  if (!project) return c.json({ error: 'المشروع غير موجود' }, 404);
-
-  let effectiveMemberIds = [];
-  if (Array.isArray(body.memberIds)) {
+  // Validate memberIds and manager_id BEFORE mutating the projects row (no partial writes on 400)
+  let validatedNewMemberIds = null;
+  if (incomingMemberIds !== null) {
     const candidateIds = Array.from(new Set(
-      body.memberIds
+      incomingMemberIds
         .map(mid => typeof mid === 'string' ? mid.trim() : '')
         .filter(mid =>
           /^usr_[a-zA-Z0-9_-]{3,64}$/.test(mid) ||
@@ -307,31 +317,94 @@ app.patch('/:id', async (c) => {
           /^[a-zA-Z0-9_-]{3,64}$/.test(mid)
         )
     ));
-    let newMemberIds = candidateIds;
+    let newMemberIds = [];
     if (candidateIds.length > 0) {
-      const { data: validUsers } = await supabase.from('users').select('id').in('id', candidateIds);
-      if (Array.isArray(validUsers)) {
-        const validSet = new Set(validUsers.map(u => u.id));
-        newMemberIds = candidateIds.filter(id => validSet.has(id));
+      const { data: validUsers, error: validErr } = await supabase
+        .from('users')
+        .select('id, status, deleted_at')
+        .in('id', candidateIds);
+      if (validErr) throw validErr;
+      const activeSet = new Set(
+        (validUsers || [])
+          .filter(u => !u.deleted_at && u.status === 'active')
+          .map(u => u.id)
+      );
+      const invalidIds = candidateIds.filter(id => !activeSet.has(id));
+      if (invalidIds.length > 0) {
+        return c.json({ error: 'بعض الأعضاء المحددين غير موجودين أو غير نشطين' }, 400);
       }
+      newMemberIds = candidateIds;
     }
-    effectiveMemberIds = newMemberIds;
+    validatedNewMemberIds = newMemberIds;
+  }
+
+  if (updates.manager_id) {
+    const { data: mgrUser, error: mgrErr } = await supabase
+      .from('users')
+      .select('id, status, deleted_at')
+      .eq('id', updates.manager_id)
+      .maybeSingle();
+    if (mgrErr) throw mgrErr;
+    if (!mgrUser || mgrUser.deleted_at || mgrUser.status !== 'active') {
+      return c.json({ error: 'مدير المشروع المحدد غير موجود أو غير نشط' }, 400);
+    }
+  }
+
+  const { data: project, error } = await supabase.from('projects').update(updates).eq('id', projectId).is('deleted_at', null).select().maybeSingle();
+  if (error) throw error;
+  if (!project) return c.json({ error: 'المشروع غير موجود' }, 404);
+
+  let effectiveMemberIds = [];
+  const affectedUserIdsSet = new Set();
+  if (hasManagerChange) {
+    if (existingProj.manager_id) affectedUserIdsSet.add(existingProj.manager_id);
+    if (updates.manager_id) affectedUserIdsSet.add(updates.manager_id);
+  }
+  if (validatedNewMemberIds !== null) {
+    effectiveMemberIds = validatedNewMemberIds;
     const effectiveMgr = updates.manager_id || project.manager_id;
     const memberRows = [];
     if (effectiveMgr) {
       memberRows.push({ project_id: projectId, user_id: effectiveMgr, role_id: 'project_manager' });
     }
-    for (const mid of newMemberIds) {
+    for (const mid of validatedNewMemberIds) {
       if (!memberRows.some(m => m.user_id === mid)) {
         memberRows.push({ project_id: projectId, user_id: mid, role_id: 'team_member' });
       }
     }
-    await supabase.from('project_members').delete().eq('project_id', projectId);
+    const { data: currentMembers } = await supabase
+      .from('project_members')
+      .select('user_id')
+      .eq('project_id', projectId);
+    const previousIds = new Set((currentMembers || []).map(m => m.user_id));
+    // Safe non-destructive sync: upsert desired rows FIRST, then delete only removed users
     if (memberRows.length > 0) {
-      await supabase.from('project_members').upsert(memberRows, { onConflict: 'project_id,user_id' });
+      const { error: upsertErr } = await supabase
+        .from('project_members')
+        .upsert(memberRows, { onConflict: 'project_id,user_id' });
+      if (upsertErr) throw upsertErr;
+    }
+    const desiredIds = new Set(memberRows.map(m => m.user_id));
+    for (const uid of desiredIds) {
+      if (!previousIds.has(uid)) affectedUserIdsSet.add(uid);
+    }
+    const toRemove = (currentMembers || [])
+      .map(m => m.user_id)
+      .filter(uid => !desiredIds.has(uid));
+    for (const uid of toRemove) affectedUserIdsSet.add(uid);
+    if (toRemove.length > 0) {
+      const { error: delErr } = await supabase
+        .from('project_members')
+        .delete()
+        .eq('project_id', projectId)
+        .in('user_id', toRemove);
+      if (delErr) throw delErr;
     }
   } else if (updates.manager_id) {
-    await supabase.from('project_members').upsert([{ project_id: projectId, user_id: updates.manager_id, role_id: 'project_manager' }], { onConflict: 'project_id,user_id' });
+    const { error: upsertMgrErr } = await supabase
+      .from('project_members')
+      .upsert([{ project_id: projectId, user_id: updates.manager_id, role_id: 'project_manager' }], { onConflict: 'project_id,user_id' });
+    if (upsertMgrErr) throw upsertMgrErr;
   }
 
   // Sanitize audit details to prevent any sensitive fields from leaking into logs
@@ -364,7 +437,8 @@ app.patch('/:id', async (c) => {
   c.set('mutationDelta', {
     table: 'projects',
     action: 'UPDATE',
-    record: toCamelCase(project)
+    record: toCamelCase(project),
+    affectedUserIds: Array.from(affectedUserIdsSet)
   });
 
   return c.json({
