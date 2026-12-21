@@ -959,7 +959,8 @@ app.use('/api/*', async (c, next) => {
       if (status !== 308) {
         invalidateBootstrapCache();
 
-        // S1: Broadcast ONLY lightweight invalidation signals to public Supabase Realtime channel (darc_live).
+        // S1: Broadcast ONLY lightweight invalidation signals to private scoped Supabase Realtime channels
+        // (project:<id>, user:<id>, org_global; legacy darc_live fallback only when SUPABASE_JWT_SECRET is unset).
         // NEVER include full record payloads, titles, emails, Drive links, or notifications!
         if (c.env.SUPABASE_URL && c.env.SUPABASE_SERVICE_ROLE_KEY) {
           const clientMutationId = c.req.header('x-mutation-id') || null;

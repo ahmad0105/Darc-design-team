@@ -1040,6 +1040,13 @@ function stopWsHeartbeat() {
 export function disconnectSupabaseRealtime(reason = 'disconnect') {
   _isExplicitlyDisconnected = true;
   stopWsHeartbeat();
+  if (_wsTokenRefreshTimer) {
+    clearTimeout(_wsTokenRefreshTimer);
+    _wsTokenRefreshTimer = null;
+  }
+  if (reason === 'logout' || reason === 'unauthorized_401') {
+    _realtimeAuthCache = null;
+  }
   if (_socketHealthWatchdog) {
     clearTimeout(_socketHealthWatchdog);
     _socketHealthWatchdog = null;
@@ -1223,10 +1230,14 @@ async function connectSupabaseRealtime() {
         const msg = JSON.parse(event.data);
         const { event: evt, topic, payload } = msg;
 
-        // Ignore internal protocol acknowledgments and heartbeats, but compute latency
+        // Ignore internal protocol acknowledgments and heartbeats, but compute latency & detect rejected private joins
         if (evt === 'phx_reply') {
           if (_lastHeartbeatSentAt) {
             _lastPongLatencyMs = Math.max(1, Date.now() - _lastHeartbeatSentAt);
+          }
+          if (payload?.status === 'error' && typeof topic === 'string' && topic !== 'phoenix') {
+            _realtimeAuthCache = null;
+            console.warn('[Realtime] Channel join rejected:', topic, payload?.response?.reason || 'unauthorized');
           }
           return;
         }
@@ -1529,6 +1540,11 @@ export function initRealtimeConnection() {
 
   window.addEventListener('darc:session-cleared', () => {
     _recentLocalMutations.clear();
+    _realtimeAuthCache = null;
+    if (_wsTokenRefreshTimer) {
+      clearTimeout(_wsTokenRefreshTimer);
+      _wsTokenRefreshTimer = null;
+    }
   });
 }
 

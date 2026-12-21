@@ -194,6 +194,14 @@ test('--- Deep Security & Demo Isolation Regression Suite (D1-D6, S1-S9) ---', a
     const docsSrc = fs.readFileSync('darc-cloud-backend/src/features/documents/documents.routes.js', 'utf8');
     const docBroadcast = docsSrc.slice(docsSrc.indexOf('async function broadcastDocumentDeletion'), docsSrc.indexOf('Authoritatively verifies'));
     assert.strictEqual(docBroadcast.includes('delta:'), false, 'Document deletion broadcast must not emit full delta record');
+    assert.ok(docBroadcast.includes('message.private = true'), 'Document deletion broadcast must set private: true');
+    assert.ok(docBroadcast.includes('project:${doc.project_id}'), 'Document deletion broadcast must route to scoped project:<id>');
+
+    const rtSrc = fs.readFileSync('public/src/core/realtime.js', 'utf8');
+    const disconnectIdx = rtSrc.indexOf('export function disconnectSupabaseRealtime');
+    const disconnectBlock = rtSrc.slice(disconnectIdx, disconnectIdx + 700);
+    assert.ok(disconnectBlock.includes('_realtimeAuthCache = null') && disconnectBlock.includes('_wsTokenRefreshTimer'), 'Disconnect must clear auth cache and token refresh timer');
+    assert.ok(rtSrc.includes("window.addEventListener('darc:session-cleared', () => {\n    _recentLocalMutations.clear();\n    _realtimeAuthCache = null;"), 'Session clear must wipe cached Realtime JWT');
   });
 
   await t.test('S2: Documents block XML/XSL/SVGZ/MHTML & angle brackets, enforce MIME allowlist & sandbox media CSP', async () => {

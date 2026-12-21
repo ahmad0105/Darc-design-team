@@ -602,7 +602,7 @@ BEGIN
   RETURN EXISTS (
     SELECT 1 FROM public.users 
     WHERE id = (SELECT auth.uid())::text 
-      AND (role_id = 'admin' OR id = 'usr_ahmad')
+      AND (role_id IN ('admin', 'owner', 'superadmin') OR id = 'usr_ahmad')
   );
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER
