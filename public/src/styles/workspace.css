@@ -121,6 +121,62 @@
   .segmented-control {
     width: 100%;
   }
+  .tasks-toolbar-row-bottom {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .tasks-toolbar-filters {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .tasks-project-select {
+    min-width: 135px;
+    max-width: 210px;
+    flex: 1 1 135px;
+  }
+  .tasks-priority-select {
+    min-width: 115px;
+    max-width: 170px;
+    flex: 1 1 115px;
+  }
+  .topbar-left {
+    min-width: 0;
+    flex: 1 1 auto;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .topbar-right {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .topbar-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .online-indicator-pill span:not(:first-child),
+  .offline-indicator-pill span:nth-child(2) {
+    display: none !important;
+  }
+  .online-indicator-pill,
+  .offline-indicator-pill {
+    width: 32px !important;
+    min-width: 32px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    justify-content: center !important;
+    gap: 0 !important;
+    flex-shrink: 0 !important;
+  }
+  .topbar-search-trigger {
+    max-width: 165px;
+    min-width: 120px;
+  }
+  .topbar-search-trigger .shortcut-kbd {
+    display: none !important;
+  }
 }
 
 .project-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
@@ -208,15 +264,23 @@
 }
 @media (max-width: 1279px) and (min-width: 881px) {
   .board {
-    display: grid !important;
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    min-width: 0;
-    gap: 14px;
-    padding-bottom: 6px;
+    display: flex !important;
+    grid-template-columns: none !important;
+    min-width: 0 !important;
     width: 100% !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x mandatory;
+    gap: 12px;
+    padding-bottom: 12px;
     box-sizing: border-box !important;
   }
   .board-column {
+    flex: 0 0 clamp(248px, 31vw, 300px) !important;
+    min-width: 248px !important;
+    max-width: 300px !important;
+    width: auto !important;
+    scroll-snap-align: start;
     min-height: 280px;
   }
 }
