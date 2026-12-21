@@ -872,129 +872,208 @@ export function openProjectModal(project = null) {
   const defaultCode = project?.code || getNextAvailableProjectCode();
   const existingTeam = project ? getProjectTeamData(project).internalMembers.map(m => m.id) : [];
   const currentMemberIds = existingTeam.length > 0 ? existingTeam : [state.data?.user?.id].filter(Boolean);
+  const activeLifecycle = project?.lifecycle || 'active';
+  const activePriority = project?.priority || project?.customFields?.priority || 'medium';
+  const lifecycleOptions = [
+    { key: 'active', label: choose('نشط', 'Active') },
+    { key: 'planning', label: choose('تخطيط', 'Planning') },
+    { key: 'on_hold', label: choose('معلّق', 'On Hold') },
+    { key: 'completed', label: choose('مكتمل', 'Completed') },
+    { key: 'archived', label: choose('مؤرشف', 'Archived') }
+  ];
+  const priorityOptions = [
+    { key: 'low', label: choose('منخفضة', 'Low') },
+    { key: 'medium', label: choose('متوسطة', 'Medium') },
+    { key: 'high', label: choose('عالية', 'High') },
+    { key: 'urgent', label: choose('عاجلة', 'Urgent') }
+  ];
+
+  const stickyHeader = `
+    <header class="task-modal-sticky-header">
+      <div class="task-modal-header-top">
+        <div class="task-modal-header-title-wrap">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+            <span class="mini-badge" style="font-family:monospace;font-weight:700;letter-spacing:0.03em;color:var(--teal);">${esc(defaultCode)}</span>
+            <span style="font-size:11px;color:var(--muted);font-weight:600;">${choose('تلقائي · Auto ISO', 'Auto ISO')}</span>
+          </div>
+          <h2 style="margin:0;font-size:18px;font-weight:800;">${project ? choose('تعديل بيانات المشروع', 'Edit Project') : t('addProject')}</h2>
+          <p style="margin:4px 0 0;font-size:12px;color:var(--ink-soft);">${choose('إدارة البيانات الأساسية وحالة متابعة المشروع والجدول الزمني.', 'Manage project details, schedule, and workflow health.')}</p>
+        </div>
+        <button class="modal-close" type="button" data-action="close-modal" aria-label="${choose('إغلاق', 'Close')}">${icon('close', 15)}</button>
+      </div>
+
+      <div class="task-modal-decision-bar">
+        <div class="task-pill-group" role="group" aria-label="${choose('حالة المشروع', 'Project Status')}">
+          ${lifecycleOptions.map(opt => `
+            <button type="button" class="task-seg-pill ${activeLifecycle === opt.key ? 'is-active' : ''}" data-project-set-lifecycle="${esc(opt.key)}">
+              ${esc(opt.label)}
+            </button>
+          `).join('')}
+        </div>
+        <div class="task-decision-right">
+          <div class="task-pill-group task-priority-pills" role="group" aria-label="${choose('أولوية المشروع', 'Project Priority')}">
+            ${priorityOptions.map(opt => `
+              <button type="button" class="task-seg-pill priority-${esc(opt.key)} ${activePriority === opt.key ? 'is-active' : ''}" data-project-set-priority="${esc(opt.key)}">
+                ${esc(opt.label)}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    </header>
+  `;
 
   const form = `
     <form id="project-form" data-project-id="${esc(project?.id || '')}">
       <input type="hidden" name="memberIds" id="project-members-input" value="${esc(JSON.stringify(currentMemberIds))}" />
+      <input type="hidden" name="code" id="project-code-input" value="${esc(defaultCode)}" />
+      <input type="hidden" name="lifecycle" id="project-lifecycle-input" value="${esc(activeLifecycle)}" />
+      <input type="hidden" name="priority" id="project-priority-input" value="${esc(activePriority)}" />
 
-      <div class="form-grid">
-        <!-- Section 1: Core Project Information -->
-        <div style="font-size:12px;font-weight:700;color:var(--teal);margin:4px 0 6px;grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:4px;display:flex;align-items:center;gap:6px;">
+      <!-- Card 1: Core Project Information -->
+      <section class="task-modal-card">
+        <div class="task-modal-card-title">
           ${icon('building', 14)} <span>${choose('البيانات الأساسية للمشروع', 'Core Project Information')}</span>
         </div>
-
-        <div class="field full">
-          <label>${t('nameAr')} *</label>
-          <input name="nameAr" value="${esc(project?.nameAr || '')}" placeholder="${choose('مثال: فيلا النخيل — التصميم الداخلي', 'e.g. Al Nakheel Villa — Interior Design')}" required />
-        </div>
-        <div class="field">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <label style="margin:0;">${t('projectCode')}</label>
-            <span style="font-size:11px;color:var(--teal);font-weight:600;">${choose('تلقائي · Auto ISO', 'Auto ISO')}</span>
+        <div class="form-grid">
+          <div class="field full">
+            <label>${t('nameAr')} *</label>
+            <input name="nameAr" value="${esc(project?.nameAr || '')}" placeholder="${choose('مثال: فيلا النخيل — التصميم الداخلي', 'e.g. Al Nakheel Villa — Interior Design')}" required />
           </div>
-          <input name="code" id="project-code-input" value="${esc(defaultCode)}" readonly style="font-family:monospace;font-weight:700;text-transform:uppercase;background:var(--surface-soft);cursor:default;color:var(--ink-soft);" />
+          <div class="field full">
+            <label>${t('client')}</label>
+            <input name="clientAr" value="${esc(project?.clientAr || '')}" placeholder="${choose('اسم العميل أو الجهة المالكة', 'Client or owning entity')}" />
+          </div>
+          <div class="field full" style="margin-bottom:0;">
+            <label>${choose('وصف ونطاق المشروع', 'Project Scope & Description')}</label>
+            <textarea name="descriptionAr" rows="2" placeholder="${choose('وصف مختصر لنطاق العمل، المعايير المعتمدة، وأي ملاحظات خاصة...', 'Brief description of scope, design criteria, and special notes...')}">${esc(project?.descriptionAr || '')}</textarea>
+          </div>
         </div>
-        <div class="field">
-          <label>${t('client')}</label>
-          <input name="clientAr" value="${esc(project?.clientAr || '')}" placeholder="${choose('اسم العميل أو الجهة المالكة', 'Client or owning entity')}" />
-        </div>
+      </section>
 
-        <!-- Section 2: Management & Schedule -->
-        <div style="font-size:12px;font-weight:700;color:var(--teal);margin:16px 0 6px;grid-column:1/-1;padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:center;gap:6px;">
-          ${icon('calendar', 14)} <span>${choose('الجدولة والإدارة', 'Management & Schedule')}</span>
+      <!-- Card 2: Management & Team -->
+      <section class="task-modal-card">
+        <div class="task-modal-card-title" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
+          <span style="display:inline-flex;align-items:center;gap:6px;">${icon('users', 14)} <span>${choose('مدير المشروع والفريق', 'Manager & Project Team')}</span></span>
+          <span style="font-size:10px;color:var(--muted);font-weight:500;">${choose('اختر من الفريق لإعطائهم حق الوصول للمشروع', 'Select team members who can access this project')}</span>
         </div>
-
-        <div class="field full">
+        <div class="field" style="margin-bottom:10px;">
           <label>${t('manager')}</label>
           <select name="managerId" id="project-manager-select">
             <option value="">${choose('بدون تحديد', 'Unassigned')}</option>
             ${(state.data?.users || []).map((user) => `<option value="${esc(user.id)}" ${(project ? project.managerId === user.id : state.data?.user?.id === user.id) ? 'selected' : ''}>${esc(choose(user.name, user.nameEn || user.name))}</option>`).join('')}
           </select>
         </div>
-        <div class="field">
-          <label>${choose('أولوية المشروع', 'Project Priority')}</label>
-          <select name="priority">
-            <option value="low" ${(project?.priority === 'low' || project?.customFields?.priority === 'low') ? 'selected' : ''}>${choose('منخفضة', 'Low')}</option>
-            <option value="medium" ${(!project || project?.priority === 'medium' || project?.customFields?.priority === 'medium' || !project?.priority) ? 'selected' : ''}>${choose('متوسطة', 'Medium')}</option>
-            <option value="high" ${(project?.priority === 'high' || project?.customFields?.priority === 'high') ? 'selected' : ''}>${choose('عالية', 'High')}</option>
-            <option value="urgent" ${(project?.priority === 'urgent' || project?.customFields?.priority === 'urgent') ? 'selected' : ''}>${choose('حرجة / عاجلة', 'Urgent')}</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>${choose('حالة المشروع', 'Project Status')}</label>
-          <select name="lifecycle">
-            <option value="active" ${(!project || project.lifecycle === 'active') ? 'selected' : ''}>${choose('نشط (قيد التنفيذ)', 'Active (In Progress)')}</option>
-            <option value="planning" ${project?.lifecycle === 'planning' ? 'selected' : ''}>${choose('تخطيط', 'Planning')}</option>
-            <option value="on_hold" ${project?.lifecycle === 'on_hold' ? 'selected' : ''}>${choose('معلق / متوقف', 'On Hold')}</option>
-            <option value="completed" ${project?.lifecycle === 'completed' ? 'selected' : ''}>${choose('مكتمل', 'Completed')}</option>
-            <option value="archived" ${project?.lifecycle === 'archived' ? 'selected' : ''}>${choose('مؤرشف', 'Archived')}</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>${t('startDate')}</label>
-          <input type="date" name="startDate" value="${esc((project?.startDate || '').split('T')[0])}" />
-        </div>
-        <div class="field">
-          <label>${t('dueDate')}</label>
-          <input type="date" name="dueDate" value="${esc((project?.dueDate || '').split('T')[0])}" />
-        </div>
-
-        <!-- Section 3: Project Team Members -->
-        <div style="font-size:12px;font-weight:700;color:var(--teal);margin:16px 0 6px;grid-column:1/-1;padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;">
-          <div style="display:flex;align-items:center;gap:6px;">
-            ${icon('users', 14)} <span>${choose('أعضاء فريق المشروع والمشاركون', 'Project Team Members & Collaborators')}</span>
-          </div>
-          <span style="font-size:10px;color:var(--muted);font-weight:normal;">${choose('اختر من الفريق لإعطائهم حق الوصول للمشروع', 'Select team members who can access this project')}</span>
-        </div>
-
-        <div class="field full" style="position:relative;">
-          <!-- الشارات المحددة حالياً (Pre-rendered for zero layout shift) -->
+        <div class="field" style="position:relative;margin-bottom:0;">
+          <label>${choose('أعضاء فريق المشروع والمشاركون', 'Project Team Members & Collaborators')}</label>
           <div id="project-members-chips-container" style="display:${currentMemberIds.length ? 'flex' : 'none'};flex-wrap:wrap;gap:6px;min-height:36px;padding:6px;background:var(--surface-soft);border:1px solid var(--line);border-radius:8px;margin-bottom:6px;align-items:center;">
             ${buildProjectMemberChipsHtml(currentMemberIds)}
           </div>
-
-          <!-- حقل البحث والإضافة السريعة -->
           <div style="position:relative;display:flex;gap:6px;">
             <input type="text" id="project-member-search" placeholder="${choose('ابحث عن عضو لإضافته لفريق المشروع...', 'Search team member to add to project team...')}" autocomplete="off" style="flex:1;padding:8px 12px;font-size:12px;" />
           </div>
-
-          <!-- القائمة المنسدلة للبحث والاختيار -->
           <div id="project-member-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:220px;overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.14);z-index:100;margin-top:4px;padding:4px;">
           </div>
         </div>
+      </section>
 
-        <!-- Section 4: Scope & Notes -->
-        <div style="font-size:12px;font-weight:700;color:var(--teal);margin:16px 0 6px;grid-column:1/-1;padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:center;gap:6px;">
-          ${icon('document', 14)} <span>${choose('نطاق المشروع والملاحظات', 'Scope & Notes')}</span>
+      <!-- Card 3: Schedule -->
+      <section class="task-modal-card" style="margin-bottom:0;">
+        <div class="task-modal-card-title">
+          ${icon('calendar', 14)} <span>${choose('الجدول الزمني', 'Schedule')}</span>
         </div>
-
-        <div class="field full">
-          <label>${choose('وصف ونطاق المشروع', 'Project Scope & Description')}</label>
-          <textarea name="descriptionAr" placeholder="${choose('وصف مختصر لنطاق العمل، المعايير المعتمدة، وأي ملاحظات خاصة...', 'Brief description of scope, design criteria, and special notes...')}">${esc(project?.descriptionAr || '')}</textarea>
+        <div class="form-grid">
+          <div class="field" style="margin-bottom:0;">
+            <label>${t('startDate')}</label>
+            <input type="date" name="startDate" id="project-start-date" value="${esc((project?.startDate || '').split('T')[0])}" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label>${t('dueDate')}</label>
+            <input type="date" name="dueDate" id="project-due-date" value="${esc((project?.dueDate || '').split('T')[0])}" />
+          </div>
         </div>
-      </div>
-
-      <div class="modal-actions" style="display:flex;align-items:center;justify-content:space-between;width:100%;flex-wrap:wrap;gap:10px;margin-top:20px;">
-        <div>
-          ${project && (can('delete_projects') || isAdmin()) ? `
-            <button type="button" class="btn btn-ghost" data-action="delete-project" data-project-id="${esc(project.id)}" style="color:var(--red);display:inline-flex;align-items:center;gap:6px;" title="${choose('حذف المشروع ونقله لسلة المهملات', 'Delete project and move to trash')}">
-              ${icon('trash', 14)} ${choose('حذف المشروع', 'Delete Project')}
-            </button>
-          ` : ''}
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <button type="button" class="btn btn-ghost" data-action="close-modal">${t('cancel')}</button>
-          <button type="submit" class="btn btn-primary">${icon('check', 14)} ${project ? t('save') : t('create')}</button>
-        </div>
-      </div>
+      </section>
     </form>
   `;
+
+  const stickyFooter = `
+    <footer class="task-modal-sticky-footer">
+      <div>
+        ${project && (can('delete_projects') || isAdmin()) ? `
+          <button type="button" class="btn btn-ghost btn-sm" data-action="delete-project" data-project-id="${esc(project.id)}" style="color:var(--red);display:inline-flex;align-items:center;gap:6px;" title="${choose('حذف المشروع ونقله لسلة المهملات', 'Delete project and move to trash')}">
+            ${icon('trash', 14)} <span>${choose('حذف المشروع', 'Delete Project')}</span>
+          </button>
+        ` : ''}
+      </div>
+      <div class="task-footer-actions">
+        <span class="task-shortcut-hint">Ctrl / Cmd + Enter</span>
+        <button type="button" class="btn btn-soft btn-sm" data-action="close-modal">${t('cancel')}</button>
+        <button type="submit" form="project-form" class="btn btn-primary btn-sm">${icon('check', 14)} <span>${project ? choose('حفظ التغييرات', 'Save Changes') : choose('إنشاء المشروع', 'Create Project')}</span></button>
+      </div>
+    </footer>
+  `;
+
+  const modalBody = `
+    <div class="task-modal-shell is-create-mode">
+      ${stickyHeader}
+      <div class="task-modal-scroll-body">
+        ${form}
+      </div>
+      ${stickyFooter}
+    </div>
+  `;
+
   document.getElementById('modal-root').innerHTML = modalShell(
     project ? choose('تعديل بيانات المشروع', 'Edit Project') : t('addProject'),
     choose('إدارة البيانات الأساسية وحالة متابعة المشروع والجدول الزمني.', 'Manage project details, schedule, and workflow health.'),
-    form,
-    'project'
+    modalBody,
+    'project',
+    'modal-task modal-task-create'
   );
+
+  // Wire header status/priority segmented pills, date bounds, and Ctrl/Cmd+Enter submit
+  setTimeout(() => {
+    const modalRoot = document.getElementById('modal-root');
+    const lifecycleInput = document.getElementById('project-lifecycle-input');
+    const priorityInput = document.getElementById('project-priority-input');
+    const projectFormEl = document.getElementById('project-form');
+    const startInput = document.getElementById('project-start-date');
+    const dueInput = document.getElementById('project-due-date');
+
+    modalRoot?.querySelectorAll('[data-project-set-lifecycle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-project-set-lifecycle');
+        if (lifecycleInput && val) lifecycleInput.value = val;
+        modalRoot.querySelectorAll('[data-project-set-lifecycle]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      });
+    });
+
+    modalRoot?.querySelectorAll('[data-project-set-priority]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-project-set-priority');
+        if (priorityInput && val) priorityInput.value = val;
+        modalRoot.querySelectorAll('[data-project-set-priority]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      });
+    });
+
+    if (startInput && dueInput) {
+      startInput.addEventListener('change', () => {
+        dueInput.min = startInput.value || '';
+        if (dueInput.value && startInput.value && startInput.value > dueInput.value) {
+          dueInput.value = startInput.value;
+        }
+      });
+    }
+
+    if (projectFormEl) {
+      projectFormEl.addEventListener('keydown', (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+          ev.preventDefault();
+          if (typeof projectFormEl.requestSubmit === 'function') projectFormEl.requestSubmit();
+        }
+      });
+    }
+  }, 0);
 
   // Wire interactive member chips and search dropdown
   setTimeout(() => {

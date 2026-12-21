@@ -176,7 +176,7 @@ export function renderDocuments() {
           ${icon('search', 15)}
           <input 
             type="search" 
-            placeholder="${choose('بحث برقم المخطط أو الاسم أو الامتداد (DWG, PDF, RVT)...', 'Search by drawing name, code, or format (DWG, PDF, RVT)...')}" 
+            placeholder="${choose('بحث بالاسم أو الكود أو النوع...', 'Search name, code, or format...')}" 
             value="${esc(state.searches?.documents || '')}" 
             data-search="documents" 
             data-action="search-documents" 

@@ -47,6 +47,9 @@ button[data-action="toggle-sidebar"] {
     max-width: 115px !important;
     font-size: 14px !important;
   }
+  .metric-card::after {
+    display: none !important;
+  }
   .welcome-copy h1 {
     font-size: 18px !important;
   }
