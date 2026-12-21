@@ -71,6 +71,8 @@
     gap: 14px;
   }
   .documents-page-copy {
+    flex: none !important;
+    width: 100%;
     max-width: none;
   }
   .documents-page-actions {
