@@ -84,10 +84,17 @@ test('Bonus #14: upload-to-gdrive.mjs retention purge restricts deletions strict
   assert.match(upload, /if \(!file\.name \|\| !BACKUP_FILE_RE\.test\(file\.name\)\)/);
 });
 
-test('Alert 6: document finalization enforces Drive parent verification for all callers including admins', () => {
+test('Alert 6: document finalization enforces Drive parent verification and signed upload session token for all callers', () => {
   const docs = read('darc-cloud-backend/src/features/documents/documents.routes.js');
+  const events = read('public/src/core/events.js');
   assert.doesNotMatch(docs, /if \(!hasVerifiedUploadToken && roleId !== 'admin' && userId !== 'usr_ahmad'\)/);
+  assert.match(docs, /if \(c\.env\?\.JWT_SECRET && !hasVerifiedUploadToken\)/);
   assert.match(docs, /if \(!fileExists \|\| !parentMatches\)/);
+  const finIdx = events.indexOf("api('/api/documents/finalize', {");
+  const finCall = events.slice(events.indexOf("api('/api/documents/finalize', {", finIdx + 1), events.indexOf("api('/api/documents/finalize', {", finIdx + 1) + 500);
+  assert.match(finCall, /x-upload-token/);
+  assert.match(finCall, /sessionUrl/);
+  assert.match(finCall, /uploadToken/);
 });
 
 test('Alert 9: database-backup.yml uses AES-256-GCM (DARCGCM1) and restore-from-gdrive.mjs dual-reads legacy CBC', () => {

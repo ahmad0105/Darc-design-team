@@ -4402,6 +4402,7 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
         const finRes = await api('/api/documents/finalize', {
           method: 'POST',
           signal: batchAbortController.signal,
+          ...(uploadToken ? { headers: { 'x-upload-token': uploadToken } } : {}),
           body: JSON.stringify({
             driveFileId,
             projectId: targetProjectId,
@@ -4409,7 +4410,9 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
             compiledName,
             mimeType: file.type,
             size: file.size,
-            status
+            status,
+            sessionUrl,
+            ...(uploadToken ? { uploadToken } : {})
           })
         });
         if (finRes?.document?.id) {

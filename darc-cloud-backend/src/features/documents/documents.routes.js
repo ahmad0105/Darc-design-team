@@ -1223,8 +1223,9 @@ app.post('/finalize', async (c) => {
     return c.json({ ok: true, idempotent: true, document: toCamelCase(existingByDrive) }, 200);
   }
 
-  // S6: Require verified Drive location (exists, not trashed, parent matches project/root folder) for ALL callers including admins
-  // and bind finalize to an upload session proof when available (no admin/token bypass of Drive parent verification).
+  // S6: Require verified Drive location (exists, not trashed, parent matches project/root folder) AND
+  // a valid server-issued upload session token bound to { userId, sessionUrl, projectId, taskId }
+  // for ALL callers including admins (no bypass).
   const uploadToken = c.req.header('x-upload-token') || body.uploadToken || '';
   let hasVerifiedUploadToken = false;
   if (uploadToken && c.env?.JWT_SECRET) {
@@ -1238,6 +1239,9 @@ app.post('/finalize', async (c) => {
       hasVerifiedUploadToken = true;
     }
   }
+  if (c.env?.JWT_SECRET && !hasVerifiedUploadToken) {
+    return c.json({ error: 'تعذر التحقق من ملكية جلسة الرفع لهذا الملف (مطلوب رمز رفع صالح مرتبط بالجلسة).' }, 403);
+  }
   const [driveStatus, expectedFolderId] = await Promise.all([
     getDriveFileStatus(c.env, driveFileId).catch(() => null),
     resolveTargetFolder(c.env, supabase, { projectId: resolvedProjectId, taskId }).catch(() => null)
@@ -1250,9 +1254,6 @@ app.post('/finalize', async (c) => {
     : Boolean(rootFolderId && parents.includes(rootFolderId));
   if (!fileExists || !parentMatches) {
     return c.json({ error: 'تعذر التحقق من ملكية جلسة الرفع لهذا الملف أو موقعه داخل مجلد المشروع.' }, 403);
-  }
-  if (!hasVerifiedUploadToken && roleId !== 'admin' && userId !== 'usr_ahmad' && !expectedFolderId && !rootFolderId) {
-    return c.json({ error: 'تعذر التحقق من ملكية جلسة الرفع لهذا الملف (مطلوب رمز رفع صالح).' }, 403);
   }
 
   try {
