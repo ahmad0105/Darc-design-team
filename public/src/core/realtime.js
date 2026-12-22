@@ -476,7 +476,12 @@ function patchBatchReorderSurgically(items) {
       cardEls.sort((a, b) => {
         const tA = taskMap.get(a.dataset.taskId);
         const tB = taskMap.get(b.dataset.taskId);
-        return getTaskSortOrder(tA) - getTaskSortOrder(tB);
+        const diff = getTaskSortOrder(tA) - getTaskSortOrder(tB);
+        if (diff !== 0) return diff;
+        const prioRank = { urgent: 4, high: 3, medium: 2, low: 1 };
+        const pDiff = (prioRank[tB?.priority] || 2) - (prioRank[tA?.priority] || 2);
+        if (pDiff !== 0) return pDiff;
+        return String(tA?.id || '').localeCompare(String(tB?.id || ''));
       });
 
       cardEls.forEach(el => {

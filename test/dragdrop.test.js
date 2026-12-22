@@ -663,4 +663,59 @@ test('--- Drag & Drop, Task Views, Realtime, Offline & Reorder API Regression Su
     assert.equal(trashed.status, 'canceled');
     assert.equal(deleteDemoReminder('nonexistent_rem').ok, false);
   });
+
+  await t.test('13. Task reorder v3: self-drop off-by-one fixed, non-custom normalize, keyboard explicitInsertIdx, DOUBLE PRECISION safety, and sortOrder parity', async () => {
+    const dndSrc = fs.readFileSync(new URL('../public/src/core/dragdrop.js', import.meta.url), 'utf8');
+    // 1. Self-drop guard must NOT cancel 1-slot downward moves (insertIdx === currentCardIdx + 1)
+    assert.doesNotMatch(dndSrc, /insertIdx === currentCardIdx \+ 1/);
+    assert.match(dndSrc, /!options\?\.skipSelfDropGuard && isStatusSame && currentCardIdx !== -1 && insertIdx === currentCardIdx/);
+    // 2. Switching from non-custom sort triggers normalize on movable column
+    assert.match(dndSrc, /if \(!wasCustomSort && allVisibleMovable && newColumnTaskIds\.length > 1\)/);
+    // 3. Keyboard Enter passes explicitInsertIdx & skipSelfDropGuard
+    assert.match(dndSrc, /explicitInsertIdx:\s*droppedDomIdx >= 0 \? droppedDomIdx : undefined/);
+    assert.match(dndSrc, /skipSelfDropGuard:\s*true/);
+    // 4. WYSIWYG placeholder column preferred over elUnder
+    assert.match(dndSrc, /placeholder && placeholder\.parentNode \? placeholder\.closest\('\.board-column'\) : null/);
+    // 5. Non-colliding midpoint helper & movable filter on hiddenSameColIds
+    assert.match(dndSrc, /function findNonCollidingMidpoint\(/);
+    assert.match(dndSrc, /canUserMoveTask\(t\)/);
+
+    // 6. tasks.js sortTasks parses numeric string sortOrder consistently with utils.js
+    const sorted = sortTasks([
+      { id: 't_b', titleAr: 'ب', sortOrder: '131072' },
+      { id: 't_a', titleAr: 'أ', sortOrder: '65536' }
+    ], 'custom');
+    assert.deepEqual(sorted.map((x) => x.id), ['t_a', 't_b']);
+
+    // 7. Backend POST /api/tasks starts first project task at 65536 (not 0) & PATCH /reorder persists sort_order when DB column was null
+    const tasks = [
+      { id: 'tsk_null_sort', project_id: 'prj_1', title_ar: 'مهمة قديمة', status: 'not_started', sort_order: null, progress: 0, custom_fields: {} }
+    ];
+    const projects = [{ id: 'prj_1', manager_id: 'usr_pm', name_ar: 'مشروع 1' }];
+    const { db, updatedPayloads } = createTasksBackendMockSupabase({ tasks, projects });
+    const app = mountTasksRouteApp({ userId: 'usr_pm', roleId: 'admin', supabase: db });
+
+    // Create first task in an empty project -> sortOrder must be 65536
+    const projects2 = [...projects, { id: 'prj_empty', manager_id: 'usr_pm', name_ar: 'مشروع جديد' }];
+    const mock2 = createTasksBackendMockSupabase({ tasks: [], projects: projects2 });
+    const app2 = mountTasksRouteApp({ userId: 'usr_pm', roleId: 'admin', supabase: mock2.db });
+    const createRes = await app2.request('http://localhost/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: 'prj_empty', titleAr: 'أول مهمة' })
+    });
+    assert.equal(createRes.status, 201);
+    const createdJson = await createRes.json();
+    assert.equal(createdJson.task.sortOrder, 65536);
+
+    // Reorder task with DB sort_order: null to 0 -> must still write to DB (not skipped)
+    const reorderRes = await app.request('http://localhost/api/tasks/reorder', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: [{ id: 'tsk_null_sort', status: 'not_started', sortOrder: 0 }] })
+    });
+    assert.equal(reorderRes.status, 200);
+    assert.equal(updatedPayloads.length, 1);
+    assert.equal(updatedPayloads[0].sort_order, 0);
+  });
 });

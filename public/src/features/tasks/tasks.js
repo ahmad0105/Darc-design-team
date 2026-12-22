@@ -188,7 +188,7 @@ export function taskCard(task) {
 }
 
 export function getTaskSortOrder(task) {
-  if (!task) return 999999;
+  if (!task || typeof task !== 'object') return 999999;
   const candidates = [
     task.sortOrder,
     task.sort_order,
@@ -199,6 +199,10 @@ export function getTaskSortOrder(task) {
   ];
   for (const val of candidates) {
     if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && val.trim() !== '') {
+      const parsed = Number(val);
+      if (Number.isFinite(parsed)) return parsed;
+    }
   }
   return 999999;
 }

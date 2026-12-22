@@ -12,6 +12,36 @@ function isGlobalAdminUser(userId, roleId) {
   return roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
 }
 
+function parseFiniteSortOrder(val) {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val.trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function normalizeDeltaTask(t, isAhmad) {
+  const masked = (!isAhmad && t?.assignee_id === 'usr_ahmad') ? { ...t, assignee_id: null } : t;
+  const candidates = [
+    masked?.sort_order,
+    masked?.sortOrder,
+    masked?.custom_fields?.sortOrder,
+    masked?.custom_fields?.sort_order,
+    masked?.customFields?.sortOrder,
+    masked?.customFields?.sort_order
+  ];
+  let sortOrder = 0;
+  for (const cand of candidates) {
+    const parsed = parseFiniteSortOrder(cand);
+    if (parsed !== null) {
+      sortOrder = parsed;
+      break;
+    }
+  }
+  return { ...masked, sort_order: sortOrder, sortOrder };
+}
+
 // GET /api/sync/delta?since=<ms>
 // Lightweight, cache-free, RBAC-scoped incremental sync endpoint for cross-account & catch-up updates.
 syncApp.get('/delta', async (c) => {
@@ -181,6 +211,9 @@ syncApp.get('/delta', async (c) => {
     }
   }
 
+  const isAhmad = userId === 'usr_ahmad';
+  const exposedTasks = rawTasks.map((t) => normalizeDeltaTask(t, isAhmad));
+
   return c.json({
     ok: true,
     fullSyncRequired: false,
@@ -188,7 +221,7 @@ syncApp.get('/delta', async (c) => {
     authorizedProjectIds,
     deltas: {
       projects: toCamelCase(enrichedProjects),
-      tasks: toCamelCase(rawTasks),
+      tasks: toCamelCase(exposedTasks),
       documents: toCamelCase(rawDocs),
       comments: toCamelCase(scopedComments),
       notifications: toCamelCase(rawNotifs)

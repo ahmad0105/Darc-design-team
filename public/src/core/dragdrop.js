@@ -75,6 +75,35 @@ let keyboardDraggedTaskId = null;
 let keyboardDraggedCard = null;
 let keyboardOriginalStatus = null;
 let keyboardOriginalSortOrder = null;
+let keyboardOriginalColumn = null;
+let keyboardOriginalIndex = -1;
+
+function findNonCollidingMidpoint(low, high, occupiedOrders) {
+  if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) return null;
+  if (high - low > 1) {
+    const intMid = Math.floor((low + high) / 2);
+    if (intMid > low && intMid < high && !occupiedOrders.has(intMid)) {
+      return intMid;
+    }
+  }
+  let lo = low;
+  let hi = high;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (!(mid > lo && mid < hi)) break;
+    if (!occupiedOrders.has(mid)) return mid;
+    lo = mid;
+  }
+  lo = low;
+  hi = high;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (!(mid > lo && mid < hi)) break;
+    if (!occupiedOrders.has(mid)) return mid;
+    hi = mid;
+  }
+  return null;
+}
 
 // Screen Reader Live Region Announcer
 function announceDnd(message) {
@@ -471,7 +500,7 @@ function stopContinuousAutoScroll() {
 }
 
 // Unified Drop Handler (shared by Mouse, Touch & Keyboard/API)
-async function handleTaskDrop(column, clientY, explicitTaskId = null) {
+async function handleTaskDrop(column, clientY, explicitTaskId = null, options = {}) {
   if (!column) {
     cleanDragState();
     return;
@@ -520,13 +549,31 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
   // 3. Determine exact insertion index (0 = very top/first, length = very bottom/last)
   let insertIdx = existingTaskIds.length; // default to end
 
-  if (placeholder && placeholder.parentNode === cardsContainer) {
+  if (typeof options?.explicitInsertIdx === 'number' && Number.isFinite(options.explicitInsertIdx)) {
+    insertIdx = Math.max(0, Math.min(existingTaskIds.length, options.explicitInsertIdx));
+  } else if (placeholder && placeholder.parentNode === cardsContainer) {
     // Exact WYSIWYG: Placeholder is positioned directly inside the column
-    if (!placeholder.previousElementSibling || placeholder.previousElementSibling.classList?.contains('empty')) {
+    let prevVisible = placeholder.previousElementSibling;
+    while (
+      prevVisible &&
+      (prevVisible.classList?.contains('empty') ||
+        prevVisible.dataset?.taskId === taskId ||
+        prevVisible.classList?.contains('is-dragging') ||
+        isCardHidden(prevVisible))
+    ) {
+      prevVisible = prevVisible.previousElementSibling;
+    }
+    if (!prevVisible) {
       insertIdx = 0; // Guaranteed TOP of the column
     } else {
       let cur = placeholder.nextElementSibling;
-      while (cur && (!cur.classList?.contains('task-card') || cur.dataset?.taskId === taskId || cur.classList?.contains('is-dragging'))) {
+      while (
+        cur &&
+        (!cur.classList?.contains('task-card') ||
+          cur.dataset?.taskId === taskId ||
+          cur.classList?.contains('is-dragging') ||
+          isCardHidden(cur))
+      ) {
         cur = cur.nextElementSibling;
       }
       if (cur && cur.dataset?.taskId && cur.dataset.taskId !== taskId) {
@@ -559,9 +606,10 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
   }
 
   // 4. Atlassian Self-Drop Guard: If dropped in the EXACT same spot, cancel mutation with 0 state churn
+  // Note: existingTaskIds already excludes taskId, so splice(insertIdx, 0, taskId) is a no-op ONLY when insertIdx === currentCardIdx
   const visibleColumnCards = Array.from(cardsContainer.querySelectorAll('.task-card')).filter(c => !isCardHidden(c));
   const currentCardIdx = visibleColumnCards.findIndex(c => c.dataset.taskId === taskId);
-  if (isStatusSame && currentCardIdx !== -1 && (insertIdx === currentCardIdx || insertIdx === currentCardIdx + 1)) {
+  if (!options?.skipSelfDropGuard && isStatusSame && currentCardIdx !== -1 && insertIdx === currentCardIdx) {
     cleanDragState();
     return;
   }
@@ -581,53 +629,99 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
   newColumnTaskIds.splice(insertIdx, 0, taskId);
 
   // 7. Calculate Midpoint Fractional sortOrder (O(1) update) before mutating state
+  const allTasks = state.data?.tasks || [];
+  const taskById = new Map(allTasks.map(x => [x.id, x]));
+  const occupiedOrders = new Set();
+  allTasks.forEach(t => {
+    if (!t || t.id === taskId || t.deletedAt || t.deleted_at) return;
+    if (isSameBoardColumn(t.status, newStatus) && hasFiniteTaskSortOrder(t)) {
+      occupiedOrders.add(getTaskSortOrder(t));
+    }
+  });
+  const allVisibleMovable = newColumnTaskIds.every(id => {
+    const t = taskById.get(id);
+    return !t || canUserMoveTask(t);
+  });
+
   let newSortOrder = SORT_STEP;
   let needsBatchNormalize = false;
 
-  if (newColumnTaskIds.length <= 1) {
+  if (!wasCustomSort && allVisibleMovable && newColumnTaskIds.length > 1) {
+    // Switching from Importance/Deadline/Alpha to Custom: normalize visible column order so cards never jump
+    needsBatchNormalize = true;
+  } else if (newColumnTaskIds.length <= 1) {
     newSortOrder = SORT_STEP;
+    while (occupiedOrders.has(newSortOrder)) newSortOrder += SORT_STEP;
   } else if (insertIdx === 0) {
-    const nextTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[1]);
+    const nextTask = taskById.get(newColumnTaskIds[1]);
     if (!hasFiniteTaskSortOrder(nextTask)) {
-      needsBatchNormalize = true;
+      if (allVisibleMovable) {
+        needsBatchNormalize = true;
+      } else {
+        newSortOrder = 0;
+        while (occupiedOrders.has(newSortOrder)) newSortOrder -= SORT_STEP;
+      }
     } else {
       const nextOrder = getTaskSortOrder(nextTask);
-      newSortOrder = nextOrder > 1 ? Math.floor(nextOrder / 2) : 0;
-      if (newSortOrder < 1 || newSortOrder >= nextOrder) needsBatchNormalize = true;
+      const midTop = nextOrder > 1 ? findNonCollidingMidpoint(0, nextOrder, occupiedOrders) : null;
+      if (midTop !== null) {
+        newSortOrder = midTop;
+      } else if (allVisibleMovable) {
+        needsBatchNormalize = true;
+      } else {
+        // Mixed-permission column for non-admin: DOUBLE PRECISION negative order avoids 403 on unmovable neighbors
+        newSortOrder = nextOrder - SORT_STEP;
+        while (occupiedOrders.has(newSortOrder)) newSortOrder -= SORT_STEP;
+      }
     }
   } else if (insertIdx === newColumnTaskIds.length - 1) {
-    const prevTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[newColumnTaskIds.length - 2]);
+    const prevTask = taskById.get(newColumnTaskIds[newColumnTaskIds.length - 2]);
     if (!hasFiniteTaskSortOrder(prevTask)) {
-      needsBatchNormalize = true;
+      if (allVisibleMovable) {
+        needsBatchNormalize = true;
+      } else {
+        newSortOrder = SORT_STEP;
+        while (occupiedOrders.has(newSortOrder)) newSortOrder += SORT_STEP;
+      }
     } else {
       newSortOrder = getTaskSortOrder(prevTask) + SORT_STEP;
+      while (occupiedOrders.has(newSortOrder)) newSortOrder += SORT_STEP;
     }
   } else {
-    const prevTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[insertIdx - 1]);
-    const nextTask = (state.data?.tasks || []).find(x => x.id === newColumnTaskIds[insertIdx + 1]);
+    const prevTask = taskById.get(newColumnTaskIds[insertIdx - 1]);
+    const nextTask = taskById.get(newColumnTaskIds[insertIdx + 1]);
     if (!hasFiniteTaskSortOrder(prevTask) || !hasFiniteTaskSortOrder(nextTask)) {
-      needsBatchNormalize = true;
+      if (allVisibleMovable) {
+        needsBatchNormalize = true;
+      } else {
+        newSortOrder = SORT_STEP;
+        while (occupiedOrders.has(newSortOrder)) newSortOrder += SORT_STEP;
+      }
     } else {
       const prevOrder = getTaskSortOrder(prevTask);
       const nextOrder = getTaskSortOrder(nextTask);
-      if (nextOrder - prevOrder > 1) {
-        newSortOrder = Math.floor((prevOrder + nextOrder) / 2);
-      } else {
+      const midBetween = findNonCollidingMidpoint(prevOrder, nextOrder, occupiedOrders);
+      if (midBetween !== null) {
+        newSortOrder = midBetween;
+      } else if (allVisibleMovable) {
         needsBatchNormalize = true;
+      } else {
+        newSortOrder = prevOrder + 0.001;
+        while (occupiedOrders.has(newSortOrder)) newSortOrder += 0.001;
       }
     }
   }
 
-  // Collect hidden same-column tasks so filtered-out cards are preserved deterministically after visible ones
+  // Collect hidden same-column tasks (movable only) so filtered-out cards are preserved deterministically after visible ones
   const hiddenSameColIds = [];
   if (needsBatchNormalize) {
     const visibleSet = new Set(newColumnTaskIds);
     const hiddenInDom = Array.from(cardsContainer.querySelectorAll('.task-card'))
       .map(c => c.dataset.taskId)
-      .filter(id => id && !visibleSet.has(id));
+      .filter(id => id && !visibleSet.has(id) && canUserMoveTask(taskById.get(id)));
     hiddenInDom.forEach(id => visibleSet.add(id));
-    const hiddenInState = (state.data?.tasks || [])
-      .filter(t => !t.deletedAt && !t.deleted_at && !visibleSet.has(t.id) && isSameBoardColumn(t.status, newStatus))
+    const hiddenInState = allTasks
+      .filter(t => !t.deletedAt && !t.deleted_at && !visibleSet.has(t.id) && isSameBoardColumn(t.status, newStatus) && canUserMoveTask(t))
       .sort((a, b) => getTaskSortOrder(a) - getTaskSortOrder(b))
       .map(t => t.id);
     hiddenSameColIds.push(...hiddenInDom, ...hiddenInState);
@@ -853,6 +947,12 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null) {
               if (typeof applied.sortOrder === 'number' && Number.isFinite(applied.sortOrder)) {
                 t.sortOrder = applied.sortOrder;
                 t.sort_order = applied.sortOrder;
+                if (!t.customFields) t.customFields = {};
+                t.customFields.sortOrder = applied.sortOrder;
+                t.customFields.sort_order = applied.sortOrder;
+                if (!t.custom_fields) t.custom_fields = {};
+                t.custom_fields.sortOrder = applied.sortOrder;
+                t.custom_fields.sort_order = applied.sortOrder;
               }
             }
           });
@@ -1229,7 +1329,8 @@ async function finalizeDragDrop(clientX, clientY) {
   // Only process drop if cursor/finger genuinely moved (> 4px); ignore stationary tap & hold
   if (moveDist > 4 && activeDraggedTaskId) {
     const elUnder = document.elementFromPoint(clientX, clientY);
-    let column = elUnder?.closest('.board-column') || (placeholder && placeholder.closest('.board-column'));
+    // True WYSIWYG: always prefer the visible placeholder's column when attached in DOM
+    let column = (placeholder && placeholder.parentNode ? placeholder.closest('.board-column') : null) || elUnder?.closest('.board-column');
     if (!column) {
       const columns = Array.from(document.querySelectorAll('.board-column'));
       if (columns.length > 0) {
@@ -1538,6 +1639,9 @@ document.addEventListener('keydown', async (e) => {
       keyboardDraggedCard = focusedCard;
       keyboardOriginalStatus = task.status;
       keyboardOriginalSortOrder = hasFiniteTaskSortOrder(task) ? getTaskSortOrder(task) : null;
+      keyboardOriginalColumn = focusedCard.closest('.board-column');
+      const initialCardsInCol = Array.from(keyboardOriginalColumn?.querySelectorAll('.board-cards .task-card') || []).filter(c => !isCardHidden(c));
+      keyboardOriginalIndex = initialCardsInCol.indexOf(focusedCard);
       window._isKeyboardDraggingTask = true;
       window._activeDraggedTaskId = task.id;
 
@@ -1637,6 +1741,7 @@ document.addEventListener('keydown', async (e) => {
       const draggedId = keyboardDraggedTaskId;
       const cardsInCol = Array.from(finalColumn?.querySelectorAll('.board-cards .task-card') || []).filter(c => !isCardHidden(c));
       const droppedDomIdx = cardsInCol.indexOf(keyboardDraggedCard);
+      const isNoOpKeyboardMove = finalColumn === keyboardOriginalColumn && droppedDomIdx === keyboardOriginalIndex;
       const prevSiblingCard = droppedDomIdx > 0 ? cardsInCol[droppedDomIdx - 1] : null;
       const nextSiblingCard = (droppedDomIdx !== -1 && droppedDomIdx + 1 < cardsInCol.length) ? cardsInCol[droppedDomIdx + 1] : null;
 
@@ -1656,11 +1761,16 @@ document.addEventListener('keydown', async (e) => {
       keyboardDraggedCard.setAttribute('aria-grabbed', 'false');
       keyboardDraggedTaskId = null;
       keyboardDraggedCard = null;
+      keyboardOriginalColumn = null;
+      keyboardOriginalIndex = -1;
       window._isKeyboardDraggingTask = false;
       window._activeDraggedTaskId = null;
 
-      if (finalColumn && draggedId) {
-        await handleTaskDrop(finalColumn, syntheticClientY, draggedId);
+      if (finalColumn && draggedId && !isNoOpKeyboardMove) {
+        await handleTaskDrop(finalColumn, syntheticClientY, draggedId, {
+          explicitInsertIdx: droppedDomIdx >= 0 ? droppedDomIdx : undefined,
+          skipSelfDropGuard: true
+        });
         if (typeof requestAnimationFrame === 'function') {
           requestAnimationFrame(() => {
             document.querySelector(`.task-card[data-task-id="${draggedId}"]`)?.focus({ preventScroll: true });

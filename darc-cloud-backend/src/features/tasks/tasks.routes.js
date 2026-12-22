@@ -46,7 +46,8 @@ function extractSortOrder(task) {
     task.customFields?.sort_order
   ];
   for (const c of candidates) {
-    if (typeof c === 'number' && Number.isFinite(c)) return c;
+    const parsed = parseStrictNumber(c);
+    if (parsed !== null) return parsed;
   }
   return 0;
 }
@@ -467,7 +468,7 @@ app.post('/', async (c) => {
       .is('deleted_at', null);
     sortOrder = (projectTasks && projectTasks.length > 0)
       ? Math.max(...projectTasks.map(extractSortOrder)) + 65536
-      : 0;
+      : 65536;
   }
 
   const now = new Date().toISOString();
@@ -771,7 +772,9 @@ app.patch('/reorder', async (c) => {
 
     const effectiveStatus = item.status || existing.status;
     const isStatusChanging = effectiveStatus !== existing.status;
-    const isSortOrderChanging = sortOrderVal !== existingSortOrder;
+    const isSortOrderChanging =
+      sortOrderVal !== existingSortOrder ||
+      (hasIncomingSort && (existing.sort_order === null || existing.sort_order === undefined));
 
     // High-Throughput Delta Filtering: Only update records that truly changed status or position
     if (!isStatusChanging && !isSortOrderChanging) {

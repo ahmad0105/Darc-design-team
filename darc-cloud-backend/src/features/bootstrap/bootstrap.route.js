@@ -343,14 +343,24 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
       }
       return toCamelCase(copy);
     });
+    const parseFiniteSortOrder = (val) => {
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
+      if (typeof val === 'string' && val.trim() !== '') {
+        const parsed = Number(val.trim());
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      return null;
+    };
     const exposedTasks = (isAhmad ? tasks : tasks.map(t => (t.assignee_id === 'usr_ahmad' ? { ...t, assignee_id: null } : t))).map(t => {
-      const sortOrder = Number.isFinite(t.sort_order)
-        ? t.sort_order
-        : (Number.isFinite(t.sortOrder)
-            ? t.sortOrder
-            : (Number.isFinite(t.custom_fields?.sortOrder)
-                ? t.custom_fields.sortOrder
-                : (Number.isFinite(t.custom_fields?.sort_order) ? t.custom_fields.sort_order : 0)));
+      const candidates = [t.sort_order, t.sortOrder, t.custom_fields?.sortOrder, t.custom_fields?.sort_order];
+      let sortOrder = 0;
+      for (const cand of candidates) {
+        const parsed = parseFiniteSortOrder(cand);
+        if (parsed !== null) {
+          sortOrder = parsed;
+          break;
+        }
+      }
       return { ...t, sort_order: sortOrder, sortOrder };
     });
     const exposedAuditLogs = (isAhmad ? auditLogs : auditLogs.filter(a => a.user_id !== 'usr_ahmad' && a.entity_id !== 'usr_ahmad')).map(log => {
