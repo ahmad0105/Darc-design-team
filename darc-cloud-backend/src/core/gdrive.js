@@ -467,6 +467,9 @@ export async function getOrCreateFolder(env, folderName, parentId) {
  * Resolves or creates the Google Drive hierarchy for a project and task.
  * Hierarchy: Root Folder -> Project Folder -> Task Folder
  * Runs project and task DB metadata queries in parallel (or skips them if pre-fetched).
+ * @param {any} env
+ * @param {any} supabase
+ * @param {{ projectId?: string|null, taskId?: string|null, project?: any, task?: any }} [options]
  */
 export async function resolveTargetFolder(env, supabase, { projectId, taskId, project = null, task = null } = {}) {
   const rawRootId = await resolveEnv(env, 'GDRIVE_ROOT_FOLDER_ID');

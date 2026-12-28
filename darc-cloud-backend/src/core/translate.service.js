@@ -415,6 +415,9 @@ function invalidateCacheForTable(table) {
 /**
  * Translate one or more Arabic->English field pairs for a supported entity in the background
  * and persist the translated values back to Supabase.
+ * @param {any} env
+ * @param {any} supabase
+ * @param {{ table?: string, id?: string, pairs?: Array<any>, isDemo?: boolean, userId?: string }} [options]
  */
 export async function autoTranslateEntity(env, supabase, { table, id, pairs = [], isDemo = false, userId = '' } = {}) {
   if (isDemoTranslationContext({ isDemo, userId }, id)) return;

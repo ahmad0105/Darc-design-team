@@ -114,5 +114,6 @@ export const state = {
   docViewMode: (typeof localStorage !== 'undefined' ? (localStorage.getItem('darc_doc_view_mode') || 'grid') : 'grid'),
   sidebarOpen: false,
   isOffline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  /** @type {any} */
   data: null
 };
