@@ -7,6 +7,9 @@ let _splashRemoved = false;
 export function hideSplashScreen() {
   if (_splashRemoved) return;
   _splashRemoved = true;
+  if (typeof window !== 'undefined' && typeof window.__darcClearSplashWatchdog === 'function') {
+    window.__darcClearSplashWatchdog();
+  }
   const splash = document.getElementById('darc-splash-screen');
   if (!splash) return;
   splash.style.pointerEvents = 'none';
