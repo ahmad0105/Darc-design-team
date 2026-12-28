@@ -152,7 +152,7 @@ export async function fetchVaultBackups(env, force = false) {
       createdAt: file.createdTime,
       hasSha256Checksum: shaFilesMap.has(expectedShaName),
       shaFileId: shaFilesMap.get(expectedShaName) || null,
-      cipher: 'AES-256-CBC (PBKDF2 100k rounds)',
+      cipher: 'AES-256-GCM (DARCGCM1)',
       provider: 'Google Drive 5TB Vault'
     };
   });

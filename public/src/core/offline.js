@@ -406,7 +406,6 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
     queue.push(item);
     writeQueue(queue);
     emitQueueChange();
-    console.log('[Offline Outbox] Enqueued mutation:', item);
     return item;
   } catch (err) {
     console.warn('[Offline Outbox] Failed to enqueue mutation:', err.message);
@@ -731,7 +730,6 @@ export async function syncPendingMutations(apiFunction) {
   if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
     return await navigator.locks.request('darc_offline_sync_lock', { ifAvailable: true }, async (lock) => {
       if (!lock) {
-        console.log('[Offline Sync] Another tab is currently synchronizing outbox mutations. Skipping redundant execution.');
         return { total: 0, synced: 0, failed: 0, locked: true };
       }
       return await _internalSyncPendingMutations(apiFunction);
@@ -746,7 +744,6 @@ async function _internalSyncPendingMutations(apiFunction) {
   if (!queue.length) return { total: 0, synced: 0, failed: 0 };
 
   _isSyncing = true;
-  console.log(`[Offline Sync] Replaying ${queue.length} pending mutations...`);
 
   let syncedCount = 0;
   let deadLetteredCount = 0;

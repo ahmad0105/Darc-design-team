@@ -1376,6 +1376,7 @@ async function connectSupabaseRealtime() {
   }
   if (_ws && (_ws.readyState === WebSocket.CONNECTING || _ws.readyState === WebSocket.OPEN)) return;
 
+  if (typeof window !== 'undefined' && window.location?.hash?.startsWith('#login')) return;
   _isExplicitlyDisconnected = false;
   const rtAuth = await fetchRealtimeAuth();
   if (_isExplicitlyDisconnected || _isHibernating || !isAuthenticated() || isDemoSession()) return;

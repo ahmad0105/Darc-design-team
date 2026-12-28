@@ -389,7 +389,7 @@ test('--- Security: Recent Login Devices, Impersonation Exclusion, Channel Healt
     });
     const res2 = await worker.fetch(new Request('https://api.darc-design.bond/api/notifications/channels-status?refresh=1', {
       headers: { Cookie: `darc_session=${token}` }
-    }), { JWT_SECRET: TEST_JWT_SECRET, RESEND_API_KEY: 're_live_1234567890', _db: dbConfigured });
+    }), { JWT_SECRET: TEST_JWT_SECRET, RESEND_API_KEY: 'dummy-resend-live-placeholder', _db: dbConfigured });
     assert.strictEqual(res2.status, 200);
     const body2 = await res2.json();
     assert.strictEqual(body2.channels.inApp.connected, true);
@@ -629,9 +629,9 @@ test('--- Security: Recent Login Devices, Impersonation Exclusion, Channel Healt
 
   await t.test('9. Email alerting: honest failure propagation, trimmed RESEND_API_KEY, ADMIN_EMAIL fallback, and inviteUrl when unconfigured', async () => {
     // 1. Key trimming & recipient resolution parity
-    assert.strictEqual(getResendApiKey({ RESEND_API_KEY: '  "re_test_12345678"  ' }), 're_test_12345678');
+    assert.strictEqual(getResendApiKey({ RESEND_API_KEY: '  "dummy-resend-trimmed"  ' }), 'dummy-resend-trimmed');
     assert.strictEqual(isEmailGatewayConfigured({ RESEND_API_KEY: '   ' }), false);
-    assert.strictEqual(isEmailGatewayConfigured({ RESEND_API_KEY: 're_valid_key_123' }), true);
+    assert.strictEqual(isEmailGatewayConfigured({ RESEND_API_KEY: 'dummy-resend-placeholder' }), true);
     assert.strictEqual(getAlertRecipientEmail({ ADMIN_EMAIL: 'owner@example.com' }), 'owner@example.com');
     assert.strictEqual(getAlertRecipientEmail({ ALERT_EMAIL: 'alerts@example.com', ADMIN_EMAIL: 'owner@example.com' }), 'alerts@example.com');
     assert.strictEqual(getAlertRecipientEmail({}), 'admin@darc-design.bond');
@@ -677,7 +677,7 @@ test('--- Security: Recent Login Devices, Impersonation Exclusion, Channel Healt
     const origFetch = globalThis.fetch;
     globalThis.fetch = async (url, opts) => {
       if (String(url).includes('api.resend.com/emails')) {
-        assert.strictEqual(opts.headers.Authorization, 'Bearer re_test_key_999999', 'RESEND_API_KEY must be trimmed before Bearer header');
+        assert.strictEqual(opts.headers.Authorization, 'Bearer dummy-resend-header-key', 'RESEND_API_KEY must be trimmed before Bearer header');
         return new Response(JSON.stringify({ message: 'The darc-design.bond domain is not verified.' }), {
           status: 403,
           headers: { 'Content-Type': 'application/json' }
@@ -697,7 +697,7 @@ test('--- Security: Recent Login Devices, Impersonation Exclusion, Channel Healt
       }), {
         _db: db,
         JWT_SECRET: TEST_JWT_SECRET,
-        RESEND_API_KEY: '  re_test_key_999999  ',
+        RESEND_API_KEY: '  dummy-resend-header-key  ',
         ADMIN_EMAIL: 'owner@example.com'
       });
       assert.strictEqual(testEmailRes.status, 502, 'Resend failure must return HTTP 502 instead of false 200');
