@@ -13,6 +13,11 @@
       "head_sampling_rate": 0.1,
       "invocation_logs": false
     },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05,
+      "persist": true
+    },
     "issues": {
       "enabled": true
     }
