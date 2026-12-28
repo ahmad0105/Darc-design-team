@@ -1,0 +1,22 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "public/app.js",
+    "darc-cloud-backend/src/index.js",
+    "test/*.test.js",
+    "test/e2e/*.mjs",
+    "vite.config.js",
+    "eslint.config.js"
+  ],
+  "project": [
+    "public/src/**/*.js",
+    "darc-cloud-backend/src/**/*.js",
+    "test/**/*.js",
+    "test/**/*.mjs"
+  ],
+  "ignore": [
+    "dist/**",
+    "public/src/styles-backup-baseline/**",
+    "darc-cloud-backend/node_modules/**"
+  ]
+}

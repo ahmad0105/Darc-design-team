@@ -215,7 +215,7 @@ export function renderDocuments() {
         <!-- Project Selector -->
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('building', 13)} ${choose('المشروع:', 'Project:')}</span>
-          <select data-action="doc-project-filter" class="filter-select select-compact documents-select">
+          <select data-action="doc-project-filter" class="filter-select select-compact documents-select" aria-label="${choose('تصفية المستندات حسب المشروع', 'Filter documents by project')}">
             <option value="all" ${projectFilter === 'all' ? 'selected' : ''}>${choose('جميع المشاريع', 'All Projects')}</option>
             ${projects.filter(p => !p.deletedAt && !p.deleted_at).map(p => `<option value="${esc(p.id)}" ${projectFilter === p.id ? 'selected' : ''}>${esc(p.code)} - ${esc(choose(p.nameAr, p.nameEn))}</option>`).join('')}
           </select>
@@ -224,7 +224,7 @@ export function renderDocuments() {
         <!-- Discipline Filter -->
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('layers', 13)} ${choose('التخصص:', 'Discipline:')}</span>
-          <select data-action="doc-discipline-filter" class="filter-select select-compact documents-select">
+          <select data-action="doc-discipline-filter" class="filter-select select-compact documents-select" aria-label="${choose('تصفية المستندات حسب التخصص', 'Filter documents by discipline')}">
             <option value="all" ${disciplineFilter === 'all' ? 'selected' : ''}>${choose('كل التخصصات', 'All Disciplines')}</option>
             <option value="architectural" ${disciplineFilter === 'architectural' ? 'selected' : ''}>${choose('معماري (Architectural)', 'Architectural')}</option>
             <option value="structural" ${disciplineFilter === 'structural' ? 'selected' : ''}>${choose('إنشائي (Structural)', 'Structural')}</option>
@@ -237,7 +237,7 @@ export function renderDocuments() {
         <!-- Status Filter -->
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('shield', 13)} ${choose('الحالة:', 'Status:')}</span>
-          <select data-action="doc-status-filter" class="filter-select select-compact documents-select">
+          <select data-action="doc-status-filter" class="filter-select select-compact documents-select" aria-label="${choose('تصفية المستندات حسب الحالة', 'Filter documents by status')}">
             <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>${choose('كل الحالات', 'All Statuses')}</option>
             <option value="approved" ${statusFilter === 'approved' ? 'selected' : ''}>${choose('معتمد للتنفيذ', 'Approved')}</option>
             <option value="review" ${statusFilter === 'review' ? 'selected' : ''}>${choose('قيد المراجعة', 'Under Review')}</option>
@@ -249,7 +249,7 @@ export function renderDocuments() {
         <!-- Sort Order -->
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${icon('clock', 13)} ${choose('الترتيب:', 'Sort:')}</span>
-          <select data-action="doc-sort-order" class="filter-select select-compact documents-select">
+          <select data-action="doc-sort-order" class="filter-select select-compact documents-select" aria-label="${choose('ترتيب المستندات', 'Sort documents')}">
             <option value="newest" ${sortOrder === 'newest' ? 'selected' : ''}>${choose('الأحدث رفعاً', 'Newest First')}</option>
             <option value="oldest" ${sortOrder === 'oldest' ? 'selected' : ''}>${choose('الأقدم رفعاً', 'Oldest First')}</option>
             <option value="name" ${sortOrder === 'name' ? 'selected' : ''}>${choose('الاسم (أ - ي)', 'Name (A-Z)')}</option>

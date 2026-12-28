@@ -1,0 +1,50 @@
+name: Postgres Integration Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'supabase/migrations/**'
+      - 'test/integration/**'
+      - '.github/workflows/postgres-integration.yml'
+
+jobs:
+  postgres-integration:
+    name: Real Postgres 17 Integration Tests
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_local_pg_password
+          POSTGRES_DB: darc_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: |
+          npm ci
+          npm install --no-save pg
+
+      - name: Run Real Postgres Integration Tests
+        env:
+          TEST_DATABASE_URL: postgres://postgres:ci_local_pg_password@127.0.0.1:5432/darc_test
+        run: npm run test:integration

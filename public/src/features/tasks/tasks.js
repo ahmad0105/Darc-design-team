@@ -298,7 +298,7 @@ export function renderTaskSortSelect(currentSort, actionName = 'sort-project-tas
   return `
     <div class="sort-box">
       <span>${choose('الترتيب:', 'Sort:')}</span>
-      <select class="filter-select select-compact" data-action="${actionName}">
+      <select class="filter-select select-compact" data-action="${actionName}" aria-label="${choose('ترتيب المهام', 'Sort tasks')}">
         <option value="custom" ${activeSort === 'custom' ? 'selected' : ''}>${choose('ترتيب مخصص (السحب والإسقاط)', 'Custom (Drag & Drop)')}</option>
         <option value="importance" ${activeSort === 'importance' ? 'selected' : ''}>${choose('حسب الأهمية والأولوية', 'By Importance & Priority')}</option>
         <option value="deadline" ${activeSort === 'deadline' ? 'selected' : ''}>${choose('الأقرب استحقاقاً', 'Earliest Deadline')}</option>
@@ -803,11 +803,11 @@ export function renderTasks() {
       </div>
       <div class="tasks-toolbar-row tasks-toolbar-row-bottom">
         <div class="tasks-toolbar-filters">
-          <select class="filter-select select-compact tasks-project-select" data-action="task-project-filter">
+          <select class="filter-select select-compact tasks-project-select" data-action="task-project-filter" aria-label="${choose('تصفية حسب المشروع', 'Filter by project')}">
             <option value="all">${choose('كل المشاريع', 'All Projects')}</option>
             ${(state.data?.projects || []).filter(p => !p.deletedAt && !p.deleted_at).map((project) => `<option value="${esc(project.id)}" ${state.taskProjectFilter === project.id ? 'selected' : ''}>${esc(choose(project.nameAr, project.nameEn))}</option>`).join('')}
           </select>
-          <select class="filter-select select-compact tasks-priority-select" data-action="task-priority-filter">
+          <select class="filter-select select-compact tasks-priority-select" data-action="task-priority-filter" aria-label="${choose('تصفية حسب الأولوية', 'Filter by priority')}">
             <option value="all">${choose('كل الأولويات', 'All Priorities')}</option>
             <option value="urgent" ${state.taskPriorityFilter === 'urgent' ? 'selected' : ''}>${choose('عاجلة', 'Urgent')}</option>
             <option value="high" ${state.taskPriorityFilter === 'high' ? 'selected' : ''}>${choose('عالية', 'High')}</option>

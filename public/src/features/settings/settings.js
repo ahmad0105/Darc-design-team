@@ -1101,16 +1101,16 @@ export function renderSettings() {
         <form data-action="update-company" class="company-form">
           <div class="form-grid">
             <div class="field">
-              <label>${t('nameAr')}</label>
-              <input name="nameAr" value="${esc(comp.nameAr || '')}" required />
+              <label for="company-name-ar">${t('nameAr')}</label>
+              <input id="company-name-ar" name="nameAr" value="${esc(comp.nameAr || '')}" required />
             </div>
             <div class="field">
-              <label>${t('nameEn')}</label>
-              <input name="nameEn" value="${esc(comp.nameEn || '')}" />
+              <label for="company-name-en">${t('nameEn')}</label>
+              <input id="company-name-en" name="nameEn" value="${esc(comp.nameEn || '')}" />
             </div>
             <div class="field full">
-              <label>${t('emailStatus')}</label>
-              <input value="${esc(state.data?.emailConfigured ? t('emailConfigured') : t('emailNotConfigured'))}" disabled />
+              <label for="company-email-status">${t('emailStatus')}</label>
+              <input id="company-email-status" value="${esc(state.data?.emailConfigured ? t('emailConfigured') : t('emailNotConfigured'))}" disabled />
             </div>
           </div>
           <div class="form-actions" style="margin-top:20px;">

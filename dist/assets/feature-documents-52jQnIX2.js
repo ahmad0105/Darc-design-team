@@ -1,4 +1,4 @@
-import{At as O,D as Q,It as ee,J as e,M as q,N as W,Nt as te,O as le,Pt as ae,Rt as w,T as de,W as c,X as G,Y as X,_t as ne,et as n,gt as V,j as Z,lt as J,mt as l,nt as H,ut as N,x as ie,xt as P}from"./core-events-C92IgInh.js";function pe(){const D=w.data?.documents||[],d=w.data?.projects||[],A=w.data?.tasks||[],S=(w.searches?.documents||"").trim().toLowerCase(),u=w.docProjectFilter||"all",p=w.docDisciplineFilter||"all",m=w.docStatusFilter||"all",k=w.docSortOrder||"newest",b=w.docViewMode||"grid",E=w.data?.user?.id,t=V(),i=t||c("approve_tasks")||c("review_tasks")||c("edit_tasks"),g=c("upload_documents")||t,v=new Map(d.map(a=>[a.id,a]));new Map(A.map(a=>[a.id,a])),new Map(D.map(a=>[a.id,a]));const x=new Set(A.filter(a=>!a.deletedAt&&!a.deleted_at).map(a=>a.id)),M=new Set(d.filter(a=>!a.deletedAt&&!a.deleted_at).map(a=>a.id)),s=D.filter(a=>{if(a.deletedAt||a.deleted_at||a.projectId&&!M.has(a.projectId)||!a.projectId&&a.taskId&&!x.has(a.taskId)||u!=="all"&&a.projectId!==u||p!=="all"&&G(a)!==p||m!=="all"&&(a.status||"draft")!==m)return!1;if(S){const y=P(S),T=P(a.originalName||a.name||""),I=v.get(a.projectId),R=P(I?.code||""),_=P(e(I?.nameAr,I?.nameEn||"")),C=P(H(a.originalName)||""),o=(N(a.originalName,a.mimeType).ext||"").toLowerCase();if(!(T.includes(y)||R.includes(y)||_.includes(y)||C.includes(y)||o.includes(y)))return!1}return!0});s.sort((a,y)=>k==="oldest"?new Date(a.createdAt||0)-new Date(y.createdAt||0):k==="name"?(a.originalName||"").localeCompare(y.originalName||""):k==="size"?(y.size||0)-(a.size||0):new Date(y.createdAt||0)-new Date(a.createdAt||0));const j=s.reduce((a,y)=>a+(y.size||0),0),$=j>1073741824?(j/1073741824).toFixed(1)+" GB":j>1048576?(j/1048576).toFixed(1)+" MB":Math.round(j/1024)+" KB",z=s.filter(a=>a.status==="approved").length,B=s.filter(a=>(a.status||"draft")==="review").length;return`
+import{At as O,D as Q,It as ee,J as e,M as q,N as W,Nt as te,O as le,Pt as ae,Rt as w,T as de,W as c,X as G,Y as X,_t as ne,et as n,gt as V,j as Z,lt as J,mt as l,nt as H,ut as N,x as ie,xt as P}from"./core-events-BlcxEmw9.js";function pe(){const D=w.data?.documents||[],d=w.data?.projects||[],A=w.data?.tasks||[],S=(w.searches?.documents||"").trim().toLowerCase(),u=w.docProjectFilter||"all",p=w.docDisciplineFilter||"all",m=w.docStatusFilter||"all",k=w.docSortOrder||"newest",b=w.docViewMode||"grid",E=w.data?.user?.id,t=V(),i=t||c("approve_tasks")||c("review_tasks")||c("edit_tasks"),g=c("upload_documents")||t,v=new Map(d.map(a=>[a.id,a]));new Map(A.map(a=>[a.id,a])),new Map(D.map(a=>[a.id,a]));const x=new Set(A.filter(a=>!a.deletedAt&&!a.deleted_at).map(a=>a.id)),M=new Set(d.filter(a=>!a.deletedAt&&!a.deleted_at).map(a=>a.id)),s=D.filter(a=>{if(a.deletedAt||a.deleted_at||a.projectId&&!M.has(a.projectId)||!a.projectId&&a.taskId&&!x.has(a.taskId)||u!=="all"&&a.projectId!==u||p!=="all"&&G(a)!==p||m!=="all"&&(a.status||"draft")!==m)return!1;if(S){const y=P(S),T=P(a.originalName||a.name||""),I=v.get(a.projectId),R=P(I?.code||""),_=P(e(I?.nameAr,I?.nameEn||"")),C=P(H(a.originalName)||""),o=(N(a.originalName,a.mimeType).ext||"").toLowerCase();if(!(T.includes(y)||R.includes(y)||_.includes(y)||C.includes(y)||o.includes(y)))return!1}return!0});s.sort((a,y)=>k==="oldest"?new Date(a.createdAt||0)-new Date(y.createdAt||0):k==="name"?(a.originalName||"").localeCompare(y.originalName||""):k==="size"?(y.size||0)-(a.size||0):new Date(y.createdAt||0)-new Date(a.createdAt||0));const j=s.reduce((a,y)=>a+(y.size||0),0),$=j>1073741824?(j/1073741824).toFixed(1)+" GB":j>1048576?(j/1048576).toFixed(1)+" MB":Math.round(j/1024)+" KB",z=s.filter(a=>a.status==="approved").length,B=s.filter(a=>(a.status||"draft")==="review").length;return`
     <!-- Header -->
     <div class="page-head documents-page-head">
       <div class="documents-page-copy">
@@ -95,7 +95,7 @@ import{At as O,D as Q,It as ee,J as e,M as q,N as W,Nt as te,O as le,Pt as ae,Rt
         <!-- Project Selector -->
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${l("building",13)} ${e("المشروع:","Project:")}</span>
-          <select data-action="doc-project-filter" class="filter-select select-compact documents-select">
+          <select data-action="doc-project-filter" class="filter-select select-compact documents-select" aria-label="${e("تصفية المستندات حسب المشروع","Filter documents by project")}">
             <option value="all" ${u==="all"?"selected":""}>${e("جميع المشاريع","All Projects")}</option>
             ${d.filter(a=>!a.deletedAt&&!a.deleted_at).map(a=>`<option value="${n(a.id)}" ${u===a.id?"selected":""}>${n(a.code)} - ${n(e(a.nameAr,a.nameEn))}</option>`).join("")}
           </select>
@@ -104,7 +104,7 @@ import{At as O,D as Q,It as ee,J as e,M as q,N as W,Nt as te,O as le,Pt as ae,Rt
         <!-- Discipline Filter -->
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${l("layers",13)} ${e("التخصص:","Discipline:")}</span>
-          <select data-action="doc-discipline-filter" class="filter-select select-compact documents-select">
+          <select data-action="doc-discipline-filter" class="filter-select select-compact documents-select" aria-label="${e("تصفية المستندات حسب التخصص","Filter documents by discipline")}">
             <option value="all" ${p==="all"?"selected":""}>${e("كل التخصصات","All Disciplines")}</option>
             <option value="architectural" ${p==="architectural"?"selected":""}>${e("معماري (Architectural)","Architectural")}</option>
             <option value="structural" ${p==="structural"?"selected":""}>${e("إنشائي (Structural)","Structural")}</option>
@@ -117,7 +117,7 @@ import{At as O,D as Q,It as ee,J as e,M as q,N as W,Nt as te,O as le,Pt as ae,Rt
         <!-- Status Filter -->
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${l("shield",13)} ${e("الحالة:","Status:")}</span>
-          <select data-action="doc-status-filter" class="filter-select select-compact documents-select">
+          <select data-action="doc-status-filter" class="filter-select select-compact documents-select" aria-label="${e("تصفية المستندات حسب الحالة","Filter documents by status")}">
             <option value="all" ${m==="all"?"selected":""}>${e("كل الحالات","All Statuses")}</option>
             <option value="approved" ${m==="approved"?"selected":""}>${e("معتمد للتنفيذ","Approved")}</option>
             <option value="review" ${m==="review"?"selected":""}>${e("قيد المراجعة","Under Review")}</option>
@@ -129,7 +129,7 @@ import{At as O,D as Q,It as ee,J as e,M as q,N as W,Nt as te,O as le,Pt as ae,Rt
         <!-- Sort Order -->
         <div class="sort-box documents-filter-group">
           <span class="documents-filter-label">${l("clock",13)} ${e("الترتيب:","Sort:")}</span>
-          <select data-action="doc-sort-order" class="filter-select select-compact documents-select">
+          <select data-action="doc-sort-order" class="filter-select select-compact documents-select" aria-label="${e("ترتيب المستندات","Sort documents")}">
             <option value="newest" ${k==="newest"?"selected":""}>${e("الأحدث رفعاً","Newest First")}</option>
             <option value="oldest" ${k==="oldest"?"selected":""}>${e("الأقدم رفعاً","Oldest First")}</option>
             <option value="name" ${k==="name"?"selected":""}>${e("الاسم (أ - ي)","Name (A-Z)")}</option>

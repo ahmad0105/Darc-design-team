@@ -3,6 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "types": ["node"],
     "allowJs": true,
     "checkJs": true,
     "noEmit": true,
@@ -13,6 +14,7 @@
     "isolatedModules": true
   },
   "include": [
+    "types/**/*.d.ts",
     "public/src/**/*.js",
     "darc-cloud-backend/src/**/*.js"
   ],

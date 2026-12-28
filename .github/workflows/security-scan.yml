@@ -1,0 +1,36 @@
+name: Security SAST & Static Analysis
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep-sast:
+    name: Semgrep SAST Scan
+    runs-on: ubuntu-24.04
+    container:
+      image: semgrep/semgrep
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Run Semgrep Security Rules
+        run: >
+          semgrep scan
+          --config p/javascript
+          --config p/security-audit
+          --config p/owasp-top-ten
+          --exclude dist
+          --exclude node_modules
+          --exclude public/src/styles-backup-baseline
+          --error
+          --severity ERROR
+          public/src darc-cloud-backend/src

@@ -213,7 +213,7 @@ export function renderReports() {
           <span class="report-filter-label">
             ${icon('building', 13)} ${choose('المشروع:', 'Project:')}
           </span>
-          <select class="select-compact report-select" data-action="filter-report-project">
+          <select class="select-compact report-select" data-action="filter-report-project" aria-label="${choose('تصفية التقرير حسب المشروع', 'Filter report by project')}">
             <option value="all" ${projectFilter === 'all' ? 'selected' : ''}>${choose('كافة مشاريع المحفظة', 'All Portfolio Projects')}</option>
             ${projects.map(p => `
               <option value="${esc(p.id)}" ${projectFilter === p.id ? 'selected' : ''}>
@@ -228,7 +228,7 @@ export function renderReports() {
           <span class="report-filter-label">
             ${icon('calendar', 13)} ${choose('الفترة:', 'Period:')}
           </span>
-          <select class="select-compact report-select" data-action="filter-report-timeframe">
+          <select class="select-compact report-select" data-action="filter-report-timeframe" aria-label="${choose('تصفية التقرير حسب الفترة الزمنية', 'Filter report by timeframe')}">
             <option value="all" ${timeframeFilter === 'all' ? 'selected' : ''}>${choose('كافة الفترات والمراحل', 'All Milestones & Time')}</option>
             <option value="month" ${timeframeFilter === 'month' ? 'selected' : ''}>${choose('الشهر الحالي', 'Current Month')}</option>
             <option value="quarter" ${timeframeFilter === 'quarter' ? 'selected' : ''}>${choose('الربع السنوي الحالي (Q)', 'Current Quarter')}</option>
