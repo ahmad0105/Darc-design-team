@@ -73,6 +73,7 @@ syncApp.get('/delta', async (c) => {
   const safeSinceMs = Math.min(sinceMs, serverTime);
   const effectiveSinceIso = new Date(Math.max(0, safeSinceMs - CLOCK_OVERLAP_MS)).toISOString();
   const isAdmin = isGlobalAdminUser(userId, roleId);
+  const isAhmad = userId === 'usr_ahmad';
 
   // 1. Resolve authoritative live project visibility for this user (enables instant revocation pruning)
   let authorizedProjectIds = [];
@@ -212,7 +213,6 @@ syncApp.get('/delta', async (c) => {
     }
   }
 
-  const isAhmad = userId === 'usr_ahmad';
   const exposedTasks = rawTasks.map((t) => normalizeDeltaTask(t, isAhmad));
 
   return c.json({

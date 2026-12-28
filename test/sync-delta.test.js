@@ -79,3 +79,66 @@ test('Sync v3: delta sync masks usr_ahmad assignee and normalizes numeric string
   assert.match(syncSrc, /tasks:\s*toCamelCase\(exposedTasks\)/);
   assert.match(bootSrc, /const parseFiniteSortOrder = \(val\) =>/);
 });
+
+test('Sync v3: GET /api/sync/delta executes comment filtering without TDZ ReferenceError and hides usr_ahmad comments from others', async () => {
+  const nowIso = new Date().toISOString();
+  const mockDb = {
+    from(table) {
+      const makeQ = () => ({
+        select() { return this; },
+        eq() { return this; },
+        in() { return this; },
+        is() { return this; },
+        gte() { return this; },
+        or() { return this; },
+        limit() { return this; },
+        then(resolve) {
+          if (table === 'projects') return resolve({ data: [{ id: 'prj_1', updated_at: nowIso }], error: null });
+          if (table === 'tasks') return resolve({ data: [{ id: 'tsk_1', project_id: 'prj_1', assignee_id: 'usr_ahmad', sort_order: '65536', updated_at: nowIso }], error: null });
+          if (table === 'comments') {
+            return resolve({
+              data: [
+                { id: 'cmt_dev', task_id: 'tsk_1', user_id: 'usr_ahmad', content: 'dev note', updated_at: nowIso },
+                { id: 'cmt_eng', task_id: 'tsk_1', user_id: 'usr_jihad', content: 'eng note', updated_at: nowIso }
+              ],
+              error: null
+            });
+          }
+          return resolve({ data: [], error: null });
+        }
+      });
+      return makeQ();
+    }
+  };
+
+  // Non-ahmad admin must get 200 (no TDZ crash), masked assignee_id, numeric sortOrder, and ONLY usr_jihad comment
+  const adminApp = new Hono();
+  adminApp.use('*', async (c, next) => {
+    c.set('userId', 'usr_jihad');
+    c.set('roleId', 'admin');
+    c.env = { ...(c.env || {}), _db: mockDb };
+    await next();
+  });
+  adminApp.route('/api/sync', syncApp);
+  const resOther = await adminApp.request(`http://localhost/api/sync/delta?since=${Date.now() - 5000}`);
+  assert.equal(resOther.status, 200);
+  const jsonOther = await resOther.json();
+  assert.equal(jsonOther.deltas.tasks[0].assigneeId, null);
+  assert.equal(jsonOther.deltas.tasks[0].sortOrder, 65536);
+  assert.deepEqual(jsonOther.deltas.comments.map((cm) => cm.id), ['cmt_eng']);
+
+  // usr_ahmad sees both comments and unmasked assigneeId
+  const ahmadApp = new Hono();
+  ahmadApp.use('*', async (c, next) => {
+    c.set('userId', 'usr_ahmad');
+    c.set('roleId', 'admin');
+    c.env = { ...(c.env || {}), _db: mockDb };
+    await next();
+  });
+  ahmadApp.route('/api/sync', syncApp);
+  const resAhmad = await ahmadApp.request(`http://localhost/api/sync/delta?since=${Date.now() - 5000}`);
+  assert.equal(resAhmad.status, 200);
+  const jsonAhmad = await resAhmad.json();
+  assert.equal(jsonAhmad.deltas.tasks[0].assigneeId, 'usr_ahmad');
+  assert.deepEqual(jsonAhmad.deltas.comments.map((cm) => cm.id), ['cmt_dev', 'cmt_eng']);
+});

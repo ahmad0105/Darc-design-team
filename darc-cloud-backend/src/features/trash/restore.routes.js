@@ -160,13 +160,13 @@ app.post('/:type/:id', async (c) => {
       }
     }
 
-    // Ensure parent project is active if it was deleted
+    // Track parent project & task to restore ONLY AFTER Drive untrash succeeds (no partial DB mutations on 410/502)
+    let parentProjectToRestore = false;
     if (doc.project_id && proj && proj.deleted_at) {
       if (!isGlobalAdmin && !hasManageTrash && proj.manager_id !== userId) {
         return c.json({ error: 'المشروع التابع له هذا المستند محذوف حالياً. يجب استعادة المشروع أولاً من قِبل مدير المشروع أو المشرف.' }, 400);
       }
-      const { error: pRestoreErr } = await supabase.from('projects').update({ lifecycle: 'active', deleted_at: null, updated_at: now }).eq('id', doc.project_id);
-      if (pRestoreErr) throw pRestoreErr;
+      parentProjectToRestore = true;
     }
 
     // Check parent task if it was soft-deleted: enforce explicit task-restore RBAC before restoring it
@@ -204,6 +204,11 @@ app.post('/:type/:id', async (c) => {
           code: 'DRIVE_UNTRASH_FAILED'
         }, 502);
       }
+    }
+
+    if (parentProjectToRestore) {
+      const { error: pRestoreErr } = await supabase.from('projects').update({ lifecycle: 'active', deleted_at: null, updated_at: now }).eq('id', doc.project_id);
+      if (pRestoreErr) throw pRestoreErr;
     }
 
     if (parentTaskToRestore) {
@@ -246,12 +251,33 @@ app.post('/:type/:id', async (c) => {
 
     // Only reactivate tasks and documents that were cascade-deleted WITH (or after) this project
     const cascadeCutoff = new Date(new Date(proj.deleted_at).getTime() - 5000).toISOString();
-    const [tRes, dRes] = await Promise.all([
-      supabase.from('tasks').update({ deleted_at: null, updated_at: now }).eq('project_id', id).gte('deleted_at', cascadeCutoff),
+    const [cascadeTasksRes, dRes] = await Promise.all([
+      supabase.from('tasks').select('id, status, progress, custom_fields').eq('project_id', id).gte('deleted_at', cascadeCutoff),
       supabase.from('documents').update({ deleted_at: null, updated_at: now }).eq('project_id', id).gte('deleted_at', cascadeCutoff).select('id, drive_file_id, disk_filename')
     ]);
-    if (tRes.error) throw tRes.error;
+    if (cascadeTasksRes.error) throw cascadeTasksRes.error;
     if (dRes.error) throw dRes.error;
+
+    const cascadeTasks = cascadeTasksRes.data || [];
+    const tasksWithPreDelete = cascadeTasks.filter(t => (t.custom_fields && typeof t.custom_fields === 'object' && t.custom_fields.preDeleteState));
+    const plainTaskIds = cascadeTasks.filter(t => !tasksWithPreDelete.includes(t)).map(t => t.id);
+
+    const taskRestoreOps = [];
+    if (plainTaskIds.length > 0) {
+      taskRestoreOps.push(
+        supabase.from('tasks').update({ deleted_at: null, updated_at: now }).in('id', plainTaskIds)
+      );
+    }
+    for (const ct of tasksWithPreDelete) {
+      taskRestoreOps.push(
+        supabase.from('tasks').update(buildRestoredTaskFields(ct, now)).eq('id', ct.id)
+      );
+    }
+    if (taskRestoreOps.length > 0) {
+      const taskRestoreResults = await Promise.all(taskRestoreOps);
+      const failedTaskRestore = taskRestoreResults.find(r => r?.error);
+      if (failedTaskRestore) throw failedTaskRestore.error;
+    }
 
     const restoredProjectDocs = dRes.data || [];
     if (restoredProjectDocs.length > 0) {
