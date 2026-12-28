@@ -30,7 +30,8 @@ export { teamMetrics } from '../../core/utils.js';
 export function teamRow(user, tasks) {
   const metrics = teamMetrics(user.id, tasks);
   const taskUnit = choose(metrics.tasks === 1 ? 'مهمة' : 'مهام', metrics.tasks === 1 ? 'Task' : 'Tasks');
-  return `<div class="team-row"><div class="team-member">${avatar(user)}<div class="team-member-copy"><strong>${esc(choose(user.name, user.nameEn || user.name))}</strong><span>${esc(choose(user.jobTitleAr, user.jobTitleEn || user.jobTitleAr))}</span></div></div><div class="team-stat"><strong>${metrics.tasks}</strong> ${taskUnit}</div><div class="team-progress"><div class="progress-meta"><span>${t('progress')}</span><strong>${metrics.progress}%</strong></div><div class="progress-track"><div class="progress-fill" style="width:${metrics.progress}%"></div></div></div><button class="team-menu" data-action="open-user" data-user-id="${esc(user.id)}">${icon('more', 15)}</button></div>`;
+  const userLabel = choose(user.name, user.nameEn || user.name);
+  return `<div class="team-row"><div class="team-member">${avatar(user)}<div class="team-member-copy"><strong>${esc(userLabel)}</strong><span>${esc(choose(user.jobTitleAr, user.jobTitleEn || user.jobTitleAr))}</span></div></div><div class="team-stat"><strong>${metrics.tasks}</strong> ${taskUnit}</div><div class="team-progress"><div class="progress-meta"><span>${t('progress')}</span><strong>${metrics.progress}%</strong></div><div class="progress-track"><div class="progress-fill" style="width:${metrics.progress}%"></div></div></div><button type="button" class="team-menu" data-action="open-user" data-user-id="${esc(user.id)}" aria-label="${esc(t('viewDetails'))}: ${esc(userLabel)}" title="${esc(t('viewDetails'))}">${icon('more', 15)}</button></div>`;
 }
 
 export function pulseChart() {

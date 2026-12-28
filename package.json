@@ -10,7 +10,11 @@
     "pretest": "node -e \"import fs from 'node:fs'; import { execSync } from 'node:child_process'; if (!fs.existsSync('darc-cloud-backend/node_modules/@simplewebauthn/server')) execSync('npm --prefix darc-cloud-backend ci --no-audit --no-fund', { stdio: 'inherit' });\"",
     "test": "node --test test/*.test.js",
     "test:coverage": "node --test --experimental-test-coverage test/*.test.js",
+    "test:coverage:gate": "node --test --experimental-test-coverage --test-coverage-lines=52 --test-coverage-branches=58 --test-coverage-functions=65 test/*.test.js",
     "test:e2e": "node test/e2e/smoke.mjs",
+    "typecheck": "tsc -p tsconfig.checkjs.json",
+    "audit": "npm audit --omit=dev --audit-level=high && npm --prefix darc-cloud-backend audit --omit=dev --audit-level=high",
+    "check": "npm run lint -- --quiet && npm run test && npx vite build && npm run test:e2e",
     "build": "npm run test && npm run lint && vite build",
     "preview": "vite preview",
     "start": "vite preview",
@@ -26,6 +30,7 @@
     "globals": "^17.14.0",
     "hono": "^4.13.17",
     "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
     "vite": "^8.3.4",
     "wrangler": "^4.151.3"
   }

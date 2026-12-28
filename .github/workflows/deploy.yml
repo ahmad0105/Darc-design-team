@@ -31,8 +31,11 @@ jobs:
           npm ci
           cd darc-cloud-backend && npm ci
 
-      - name: Run Test Suite
-        run: npm run test
+      - name: Run Test Suite with Coverage Gate
+        run: npm run test:coverage:gate
+
+      - name: Run Dependency Security Audit
+        run: npm run audit
 
       - name: Run Code Style & Architecture Linter
         run: npm run lint

@@ -3,6 +3,7 @@ import assert from 'node:assert';
 import {
   generateErrorFingerprint,
   diagnoseAutomatedSolution,
+  diagnoseAutomatedSolutionEn,
   recordErrorIncident,
   getIncidentsPerUser,
   resolveIncident
@@ -183,5 +184,16 @@ test('--- Enterprise APM Error Diagnostics & Incident Center Test Suite ---', as
     assert.strictEqual(resolveRes.incident.status, 'resolved', 'Status must be resolved');
     assert.strictEqual(resolveRes.incident.resolvedBy, 'Senior Engineer Test', 'Must record resolver');
     assert.ok(resolveRes.incident.resolvedAt, 'Must record resolution timestamp');
+  });
+
+  await t.test('8. Stale chunk dynamic import error is diagnosed as PWA mismatch (never CORS)', () => {
+    const chunkErr = {
+      errorType: 'TypeError',
+      errorMessage: 'Failed to fetch dynamically imported module: https://panel.darc-design.bond/assets/feature-settings-aJYIjVKU.js'
+    };
+    const ar = diagnoseAutomatedSolution(chunkErr);
+    const en = diagnoseAutomatedSolutionEn(chunkErr);
+    assert.ok(ar.includes('PWA') && !ar.includes('CORS'), `Arabic diagnosis must identify stale PWA mismatch, got: ${ar}`);
+    assert.ok(en.includes('Stale PWA') && !en.includes('CORS'), `English diagnosis must identify stale PWA mismatch, got: ${en}`);
   });
 });
