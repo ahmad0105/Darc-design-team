@@ -73,7 +73,7 @@ export default defineConfig({
           if (id.includes('/features/projects/project-exports')) return 'feature-project-exports';
           if (id.includes('/features/projects/project-modals')) return 'feature-project-modals';
           if (id.includes('/features/tasks/task-modal')) return 'feature-task-modal';
-          if (id.includes('/features/projects/') || id.includes('/features/tasks/')) return 'feature-workspace';
+          if (id.includes('/features/projects/') || id.includes('/features/tasks/')) return 'core-events';
         }
       }
     }

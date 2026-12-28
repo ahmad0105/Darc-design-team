@@ -40,14 +40,14 @@ test('Performance bundle budget: dist/ JS & CSS chunks stay within size limits',
   const files = fs.readdirSync(assetsDir);
   const budgets = [
     { prefix: 'main-', ext: '.js', maxBytes: 30 * 1024 },
-    { prefix: 'core-events-', ext: '.js', maxBytes: 460 * 1024 },
-    { prefix: 'feature-project-exports-', ext: '.js', maxBytes: 60 * 1024 },
-    { prefix: 'feature-project-modals-', ext: '.js', maxBytes: 80 * 1024 },
-    { prefix: 'feature-task-modal-', ext: '.js', maxBytes: 50 * 1024 },
+    { prefix: 'core-events-', ext: '.js', maxBytes: 500 * 1024 },
     { prefix: 'feature-settings-', ext: '.js', maxBytes: 250 * 1024 },
     { prefix: 'feature-doc-viewer-', ext: '.js', maxBytes: 180 * 1024 },
     { prefix: 'feature-reports-', ext: '.js', maxBytes: 90 * 1024 },
     { prefix: 'feature-documents-', ext: '.js', maxBytes: 70 * 1024 },
+    { prefix: 'feature-project-exports-', ext: '.js', maxBytes: 60 * 1024 },
+    { prefix: 'feature-project-modals-', ext: '.js', maxBytes: 40 * 1024 },
+    { prefix: 'feature-task-modal-', ext: '.js', maxBytes: 50 * 1024 },
     { prefix: 'dragdrop-', ext: '.js', maxBytes: 60 * 1024 },
     { prefix: 'main-', ext: '.css', maxBytes: 260 * 1024 }
   ];
@@ -71,4 +71,25 @@ test('Performance bundle budget: dist/ JS & CSS chunks stay within size limits',
   }
 
   assert.deepEqual(violations, [], `Bundle budget exceeded:\n${violations.join('\n')}`);
+});
+
+test('Lazy-chunk waterfall guard: main-*.js and core-events-*.js never statically import feature-* chunks', () => {
+  const assetsDir = path.resolve('dist/assets');
+  if (!fs.existsSync(assetsDir)) return;
+
+  const files = fs.readdirSync(assetsDir);
+  const entryChunks = files.filter((f) => (f.startsWith('main-') || f.startsWith('core-events-')) && f.endsWith('.js'));
+  const violations = [];
+
+  for (const file of entryChunks) {
+    const content = fs.readFileSync(path.join(assetsDir, file), 'utf8');
+    // Match static ES imports at top of bundle referencing lazy feature-* or dragdrop-* chunks
+    const staticImportRe = /\bimport\s*(?:\{[^}]*\}|\*\s*as\s+\w+|\w+)?\s*from\s*["']\.\/((?:feature-[^"']+|dragdrop-[^"']+)\.js)["']/g;
+    let m;
+    while ((m = staticImportRe.exec(content)) !== null) {
+      violations.push(`${file} statically imports lazy chunk ${m[1]}`);
+    }
+  }
+
+  assert.deepEqual(violations, [], `Lazy-chunk waterfall regression detected:\n${violations.join('\n')}`);
 });

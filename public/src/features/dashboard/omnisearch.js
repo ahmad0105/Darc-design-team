@@ -2,6 +2,19 @@ import { state } from '../../core/state.js';
 import { choose, esc, icon, t, dateLabel, roleName, can, isAdmin, normalizeArabic } from '../../core/utils.js';
 const getTaskModal = () => import('../tasks/task-modal.js');
 const getProjectModals = () => import('../projects/project-modals.js');
+const _omniModalLocks = new Set();
+function openLazyModal(key, loader, invoke) {
+  if (_omniModalLocks.has(key)) return;
+  _omniModalLocks.add(key);
+  loader()
+    .then((mod) => invoke(mod))
+    .catch((err) => {
+      console.warn(`[Omnisearch] Failed to load "${key}":`, err);
+    })
+    .finally(() => {
+      _omniModalLocks.delete(key);
+    });
+}
 import { switchView, canAccessView } from '../../core/router.js';
 import { modalShell, closeModal } from '../../shared/ui.js';
 import { showNotifications } from '../notifications/notifications.js';
@@ -140,9 +153,9 @@ function executeResult(item) {
   if (item.type === 'action') {
     if (item.id === 'new-task') {
       const activePrj = (state.data?.projects || []).find(p => p.id === (state.activeProjectId || state.lastActiveProjectId)) || (state.data?.projects || [])[0];
-      getTaskModal().then(({ openTaskModal }) => openTaskModal(null, null, item.targetProjectId || activePrj?.id));
+      openLazyModal('task-modal', getTaskModal, ({ openTaskModal }) => openTaskModal(null, null, item.targetProjectId || activePrj?.id));
     }
-    else if (item.id === 'new-project') getProjectModals().then(({ openProjectModal }) => openProjectModal());
+    else if (item.id === 'new-project') openLazyModal('project-modal', getProjectModals, ({ openProjectModal }) => openProjectModal());
     else if (item.id === 'cheatsheet') openShortcutsCheatsheet();
     else if (item.id === 'show-notifications') showNotifications();
   } else if (item.type === 'project') {
@@ -151,7 +164,7 @@ function executeResult(item) {
     switchView('project-detail', item.id);
   } else if (item.type === 'task') {
     const task = state.data?.tasks?.find(t => t.id === item.id);
-    if (task) getTaskModal().then(({ openTaskModal }) => openTaskModal(task));
+    if (task) openLazyModal('task-modal', getTaskModal, ({ openTaskModal }) => openTaskModal(task));
   } else if (item.type === 'user') {
     const user = state.data?.users?.find(u => u.id === item.id);
     if (user) {
@@ -477,7 +490,7 @@ export function setupGlobalShortcuts() {
         const otherModal = document.querySelector('.modal:not([data-modal="task"])');
         if (!otherModal) {
           const targetPrjId = (state.view === 'project-detail' && state.activeProjectId) ? state.activeProjectId : (state.data?.projects?.[0]?.id);
-          getTaskModal().then(({ openTaskModal }) => openTaskModal(null, null, targetPrjId));
+          openLazyModal('task-modal', getTaskModal, ({ openTaskModal }) => openTaskModal(null, null, targetPrjId));
         }
       }
       return;
@@ -494,7 +507,7 @@ export function setupGlobalShortcuts() {
       } else {
         const otherModal = document.querySelector('.modal:not([data-modal="project"])');
         if (!otherModal) {
-          getProjectModals().then(({ openProjectModal }) => openProjectModal());
+          openLazyModal('project-modal', getProjectModals, ({ openProjectModal }) => openProjectModal());
         }
       }
       return;
