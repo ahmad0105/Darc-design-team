@@ -155,6 +155,8 @@ function sanitizeDemoCustomFields(cf) {
   return clean;
 }
 
+let _demoStore = createDemoDataset();
+
 function getNextDemoProjectSortOrder(projectId) {
   const sameProjectTasks = (_demoStore.tasks || []).filter(t => t.projectId === projectId);
   if (sameProjectTasks.length === 0) return 0;
@@ -170,7 +172,6 @@ function cleanupPendingDemoRemindersForTask(taskId) {
 // Automatically purges all demo mutations and restores pristine showcase state
 export const DEMO_RESET_INTERVAL_MS = 15 * 60 * 1000;
 let _lastResetTime = Date.now();
-let _demoStore = createDemoDataset();
 let _demoVersion = 1;
 
 export function bumpDemoVersion() {

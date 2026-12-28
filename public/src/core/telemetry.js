@@ -445,6 +445,9 @@ export async function reportClientError(error, context = {}) {
   }
 }
 
+let _telemetryChannel = null;
+const _tabSessionId = 'tab_' + Math.random().toString(36).slice(2, 8);
+
 export async function sendHeartbeat(isPriority = false, useBeacon = false) {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   // Never fire non-beacon heartbeats while tab is hidden or Data Saver is enabled
@@ -544,8 +547,6 @@ export async function sendHeartbeat(isPriority = false, useBeacon = false) {
 }
 
 let _lastTelemetryActivity = Date.now();
-let _telemetryChannel = null;
-const _tabSessionId = 'tab_' + Math.random().toString(36).slice(2, 8);
 
 if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
   try {

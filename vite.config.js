@@ -46,6 +46,7 @@ export default defineConfig({
         return deps.filter(dep => 
           !dep.includes('feature-settings') &&
           !dep.includes('feature-documents') &&
+          !dep.includes('feature-doc-viewer') &&
           !dep.includes('feature-reports') &&
           !dep.includes('dragdrop')
         );
@@ -59,6 +60,7 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('/features/reports/')) return 'feature-reports';
           if (id.includes('/features/documents/doc-helpers')) return 'feature-workspace';
+          if (id.includes('/features/documents/doc-viewer')) return 'feature-doc-viewer';
           if (id.includes('/features/documents/')) return 'feature-documents';
           if (id.includes('/features/settings/')) return 'feature-settings';
           if (id.includes('/core/dragdrop')) return undefined;

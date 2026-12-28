@@ -7,12 +7,17 @@ import { choose, esc, icon, statusText, dateLabel, getFileFormatInfo, extractDra
 import { showToast, pushModalHistory, closeModal } from '../../shared/ui.js';
 import { api, API_BASE } from '../../core/api.js';
 import { isDemoSession } from '../../core/realtime.js';
-import { buildApiDocumentUrl, getRealAssetUrl } from './doc-helpers.js';
-export { buildApiDocumentUrl, getRealAssetUrl };
-
-// Official Project Google Drive Root Deliverables Folder ID
-export const GDRIVE_ROOT_FOLDER_ID = '1DsElwxs_mdPU16AsL4p5f2wB-a6V2LNH';
-export const GDRIVE_ROOT_FOLDER_URL = `https://drive.google.com/drive/folders/${GDRIVE_ROOT_FOLDER_ID}?usp=sharing`;
+import {
+  buildApiDocumentUrl,
+  getRealAssetUrl,
+  GDRIVE_ROOT_FOLDER_ID,
+  GDRIVE_ROOT_FOLDER_URL,
+  parseSafeHttpUrl,
+  isGoogleDriveOrDocsHost,
+  extractDriveFileIdFromUrl,
+  getDocumentShareableLink
+} from './doc-helpers.js';
+export { buildApiDocumentUrl, getRealAssetUrl, GDRIVE_ROOT_FOLDER_ID, GDRIVE_ROOT_FOLDER_URL, getDocumentShareableLink };
 
 export function inferPlayableMimeType(filename, rawMime = '') {
   const normalizedRaw = (rawMime || '').split(';')[0].trim().toLowerCase();
@@ -47,100 +52,6 @@ export function inferPlayableMimeType(filename, rawMime = '') {
   };
   return mimeMap[ext] || '';
 }
-
-function parseSafeHttpUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') return null;
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed;
-    }
-  } catch (_) {}
-  return null;
-}
-
-function isGoogleDriveOrDocsHost(hostname = '') {
-  const host = String(hostname || '').toLowerCase();
-  return host === 'drive.google.com' ||
-    host.endsWith('.drive.google.com') ||
-    host === 'docs.google.com' ||
-    host === 'drive.usercontent.google.com';
-}
-
-function extractDriveFileIdFromUrl(rawUrl) {
-  const parsed = parseSafeHttpUrl(rawUrl);
-  if (!parsed || !isGoogleDriveOrDocsHost(parsed.hostname)) return null;
-  const match = rawUrl.match(/(?:file\/d\/|id=)([a-zA-Z0-9_-]{20,50})/);
-  if (match && match[1] && !match[1].startsWith('demo_') && match[1] !== GDRIVE_ROOT_FOLDER_ID) {
-    return match[1];
-  }
-  return null;
-}
-
-/**
- * Resolves the genuine Google Drive or Cloud Shareable Link for any document
- */
-export function getDocumentShareableLink(doc) {
-  const isDemo = isDemoSession() || (doc && (String(doc.id).startsWith('doc_demo') || doc.isDemo || String(doc.driveFileId || '').startsWith('demo_')));
-  if (isDemo) {
-    const filename = doc?.originalName;
-    if (filename && KNOWN_MASTER_ASSETS.has(filename)) {
-      return `/assets/${encodeURIComponent(filename)}`;
-    }
-    if (doc?.diskFilename && !doc.diskFilename.includes('drive.google.com') && (doc.diskFilename.startsWith('/') || /^https?:\/\//i.test(doc.diskFilename))) {
-      return doc.diskFilename;
-    }
-    return `/assets/DARC-VILLA-ARCH-A101_Rev03.pdf`;
-  }
-
-  if (!doc) return GDRIVE_ROOT_FOLDER_URL;
-
-  // 1. Direct Google Drive file ID if present and valid (alphanumeric 25+ chars, no demo mock, non-folder)
-  const driveId = doc.driveFileId || doc.drive_file_id;
-  if (driveId && !String(driveId).startsWith('demo_') && String(driveId).length >= 25 && driveId !== GDRIVE_ROOT_FOLDER_ID) {
-    return `https://drive.google.com/file/d/${encodeURIComponent(driveId)}/view?usp=sharing`;
-  }
-
-  // 2. Extract Google Drive ID from diskFilename or viewLink using strict URL host validation
-  const targetUrl = doc.diskFilename || doc.disk_filename || doc.viewLink || doc.webViewLink || '';
-  const parsedTarget = parseSafeHttpUrl(targetUrl);
-  if (parsedTarget && isGoogleDriveOrDocsHost(parsedTarget.hostname)) {
-    if (targetUrl.includes(GDRIVE_ROOT_FOLDER_ID)) {
-      return GDRIVE_ROOT_FOLDER_URL;
-    }
-    if (parsedTarget.pathname.includes('/folders/')) {
-      return parsedTarget.toString();
-    }
-    const extractedId = extractDriveFileIdFromUrl(targetUrl);
-    if (extractedId && extractedId.length >= 25) {
-      return `https://drive.google.com/file/d/${encodeURIComponent(extractedId)}/view?usp=sharing`;
-    }
-  }
-
-  // 3. Direct HTTP(S) CDN or Cloud Storage URL (non-localhost)
-  if (parsedTarget && !isGoogleDriveOrDocsHost(parsedTarget.hostname)) {
-    const host = parsedTarget.hostname.toLowerCase();
-    if (host !== 'localhost' && host !== '127.0.0.1' && !targetUrl.includes('demo_sample')) {
-      return parsedTarget.toString();
-    }
-  }
-
-  // 4. Default: Official DARC Design Team Google Drive Deliverables Folder
-  return GDRIVE_ROOT_FOLDER_URL;
-}
-
-// Exact set of pre-bundled architectural master files
-const KNOWN_MASTER_ASSETS = new Set([
-  'DARC-VILLA-ARCH-A101_Rev03.pdf',
-  'SKYLINE-CW-SECTION-DETAILS-DWG.pdf',
-  'RED-SEA-RESORT-MASTERPLAN-APPROVED.pdf',
-  'DARC-VILLA-BOQ-BILL-OF-QUANTITIES.xlsx',
-  'DARC-PALM-VILLA-TECHNICAL-SPECIFICATIONS.docx',
-  'DARC-ARCHITECTURAL-CONCEPT-PRESENTATION.pptx',
-  'DARC-VILLA-SITE-PROGRESS-WALKTHROUGH.mp4',
-  'PALM_VILLA_MAJLIS_3D_RENDER_4K.jpg',
-  'DARC-STRUCTURAL-LAYOUT-V2.dwg'
-]);
 
 /**
  * Enterprise Secure Document Asset & Stream URL Resolver

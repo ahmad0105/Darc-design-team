@@ -64,6 +64,9 @@ function formatTaskForResponse(row) {
   };
 }
 
+// Helper: Validate entity ID format
+const isValidEntityId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{4,50}$/.test(id);
+
 async function validateActiveUsers(supabase, userIds = [], projectId = null) {
   const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
   if (uniqueIds.length === 0) return null;
@@ -197,9 +200,6 @@ app.use('*', async (c, next) => {
   c.set('supabase', getDB(c.env));
   await next();
 });
-
-// Helper: Validate entity ID format
-const isValidEntityId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{4,50}$/.test(id);
 
 // Helper: Calculate progress automatically based on task status
 function calculateAutoProgress(status) {

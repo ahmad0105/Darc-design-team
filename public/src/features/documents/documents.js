@@ -21,8 +21,7 @@ import {
 } from '../../core/utils.js';
 import { modalShell, closeModal, showToast } from '../../shared/ui.js';
 import { isDemoSession } from '../../core/realtime.js';
-import { getDocumentShareableLink } from './doc-viewer.js';
-import { buildApiDocumentUrl, getRealAssetUrl, renderDocThumbnail, renderDocStatusControl, renderSupersededNotice } from './doc-helpers.js';
+import { buildApiDocumentUrl, getRealAssetUrl, renderDocThumbnail, renderDocStatusControl, renderSupersededNotice, getDocumentShareableLink } from './doc-helpers.js';
 export { buildApiDocumentUrl, getRealAssetUrl, renderDocThumbnail, renderDocStatusControl, renderSupersededNotice };
 
 export function renderDocuments() {

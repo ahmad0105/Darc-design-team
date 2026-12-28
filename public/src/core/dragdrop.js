@@ -994,6 +994,9 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null, options = 
   }, DROP_FLUSH_DELAY_MS);
 }
 
+let isTouchCharging = false;
+let isScrollingGesture = false;
+
 // Clean all active drag states, ghosts, and placeholders
 function cleanDragState() {
   if (touchHoldTimer) {
@@ -1377,8 +1380,6 @@ async function finalizeDragDrop(clientX, clientY) {
 // ── UNIFIED POINTER ENGINE (Mouse, Stylus & Touch with Slop Box & Decoupled Capture) ──
 
 const TOUCH_SLOP = 14; // W3C mobile slop box preventing human finger tremor on glass from aborting hold
-let isTouchCharging = false;
-let isScrollingGesture = false;
 let isDragStartedFromGrip = false;
 
 document.addEventListener('pointerdown', (e) => {

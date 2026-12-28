@@ -242,6 +242,8 @@ async function getTurnstileToken() {
   // 2. High-efficiency event-driven resolution with bounded polling fallback
   return new Promise((resolve) => {
     let settled = false;
+    let timer = null;
+    let checkInterval = null;
     const onDone = (tok) => {
       if (!settled) {
         settled = true;
@@ -255,12 +257,12 @@ async function getTurnstileToken() {
     _turnstileResolverQueue.push(onDone);
 
     // Timeout boundary at 3500ms
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       onDone(_cachedTurnstileToken || '');
     }, 3500);
 
     // Lightweight 50ms verification in case Turnstile SDK solved token without triggering callback
-    const checkInterval = setInterval(() => {
+    checkInterval = setInterval(() => {
       if (settled) {
         clearInterval(checkInterval);
         return;

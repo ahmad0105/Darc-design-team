@@ -885,13 +885,14 @@ export function printAuditReport(logs = null) {
   `;
   overlay.style.display = 'flex';
 
+  let handleEsc;
   const closePrintModal = () => {
     overlay.style.display = 'none';
     overlay.innerHTML = '';
     window.removeEventListener('keydown', handleEsc);
   };
 
-  const handleEsc = (e) => {
+  handleEsc = (e) => {
     if (e.key === 'Escape') closePrintModal();
   };
 

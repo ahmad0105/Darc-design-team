@@ -2245,13 +2245,14 @@ export function renderInPagePrintModal(printHtml) {
   `;
   overlay.style.display = 'flex';
 
+  let handleEsc;
   const closeModal = () => {
     overlay.style.display = 'none';
     overlay.innerHTML = '';
     window.removeEventListener('keydown', handleEsc);
   };
 
-  const handleEsc = (e) => {
+  handleEsc = (e) => {
     if (e.key === 'Escape') closeModal();
   };
 

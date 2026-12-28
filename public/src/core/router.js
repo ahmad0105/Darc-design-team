@@ -111,6 +111,7 @@ export function renderApp() {
 }
 
 let _prefetchScheduled = false;
+const _loadedModules = new Set();
 
 export function resetPrefetchSchedule() {
   _prefetchScheduled = false;
@@ -159,7 +160,6 @@ const _viewLoaders = {
   documents: () => import('../features/documents/documents.js'),
 };
 
-const _loadedModules = new Set();
 const _loadingPromises = new Map();
 
 export async function ensureViewLoaded(view) {

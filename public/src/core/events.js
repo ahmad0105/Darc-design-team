@@ -3616,14 +3616,16 @@ function getUploadChunkSize(fileSize, useProxy) {
 function abortableSleep(ms, signal) {
   if (signal?.aborted) return Promise.reject(createUploadAbortError());
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
+    let timer = null;
+    let onAbort = null;
+    onAbort = () => {
       clearTimeout(timer);
       reject(createUploadAbortError());
     };
+    timer = setTimeout(() => {
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
     if (signal) {
       signal.addEventListener('abort', onAbort, { once: true });
     }
@@ -4830,11 +4832,12 @@ export function startLiveSync() {
   let _isPollInFlight = false;
   let _lastActivityTime = Date.now();
   let _lastPollTime = 0;
+  let runPoll = null;
 
   const markUserActive = () => {
     const wasIdle = (Date.now() - _lastActivityTime) > 45000;
     _lastActivityTime = Date.now();
-    if (wasIdle && (Date.now() - _lastPollTime) > 4000 && !_isPollInFlight) {
+    if (wasIdle && (Date.now() - _lastPollTime) > 4000 && !_isPollInFlight && runPoll) {
       runPoll();
     }
   };
@@ -4867,7 +4870,7 @@ export function startLiveSync() {
     _pollTimer = setTimeout(runPoll, delay);
   };
 
-  const runPoll = async () => {
+  runPoll = async () => {
     if (
       (typeof document !== 'undefined' && (document.hidden || document.visibilityState !== 'visible')) ||
       (typeof navigator !== 'undefined' && !navigator.onLine)
