@@ -23,7 +23,7 @@
   /* Brand & Core Palette (Light Theme) */
   --ink: #18343a;
   --ink-soft: #475e62;
-  --muted: #647d81;
+  --muted: #516a6e;
   --line: #e5ecea;
   --border: #d5e3e0;
   --border-subtle: #ebf1ef;
@@ -38,12 +38,12 @@
   --teal-subtle: rgba(13, 98, 105, 0.08);
   --teal-strong: #0a5c54;
   --mint: #dff4ef;
-  --mint-strong: #1b9d8f;
-  --green: #1b9d8f;
-  --amber: #c78334;
+  --mint-strong: #0f7a6e;
+  --green: #0f7a6e;
+  --amber: #8f5714;
   --amber-soft: #fff1dc;
-  --amber-strong: #b45309;
-  --red: #c75a51;
+  --amber-strong: #854d0e;
+  --red: #b2453c;
   --red-soft: #ffebea;
   --blue: #4d78a8;
   --blue-soft: #eaf1fb;
