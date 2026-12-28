@@ -42,7 +42,7 @@ const FORGOT_PW_EMAIL_WINDOW_MS = 15 * 60 * 1000;
 // email / ip -> { count: number, resetAt: number } (Adaptive Risk-Based Turnstile Escalation)
 export const ACCOUNT_FALLBACK_MAX = 3;
 export const IP_FALLBACK_MAX = 3;
-export const ACCOUNT_FALLBACK_WINDOW_MS = 15 * 60 * 1000;
+const ACCOUNT_FALLBACK_WINDOW_MS = 15 * 60 * 1000;
 export const ACCOUNT_FALLBACK_BACKOFF_LADDER_MS = [
   30 * 1000,        // 30 seconds (نصف دقيقة)
   60 * 1000,        // 1 minute (دقيقة واحدة)

@@ -24,7 +24,7 @@ export function getCacheVersion() {
   return _cacheVersion;
 }
 
-export function bumpOrgCatalogVersion() {
+function bumpOrgCatalogVersion() {
   _cacheVersion++;
   return _cacheVersion;
 }
@@ -103,7 +103,7 @@ export function invalidateUserTokenRecord(userId) {
   if (userId) _userTokenVersions.delete(userId);
 }
 
-export async function getUserTokenVersion(supabase, userId) {
+async function getUserTokenVersion(supabase, userId) {
   const rec = await getUserTokenRecord(supabase, userId);
   return rec.ver;
 }
@@ -147,7 +147,7 @@ export function setUserStatus(userId, status) {
   }
 }
 
-export function incrementCacheVersion() {
+function incrementCacheVersion() {
   _cacheVersion++;
   return _cacheVersion;
 }
@@ -337,7 +337,7 @@ export async function getCachedCompany(supabase) {
   return _companyCache;
 }
 
-export function setCompanyCacheDirect(data) {
+function setCompanyCacheDirect(data) {
   _companyCache = data;
   _companyCacheTime = Date.now();
   invalidateBootstrapCache();

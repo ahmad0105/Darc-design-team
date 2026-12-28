@@ -29,7 +29,7 @@ export function isSecureRequest(c) {
   return true;
 }
 
-export function getActiveSessionCookieName(c) {
+function getActiveSessionCookieName(c) {
   return isSecureRequest(c) ? HOST_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME;
 }
 

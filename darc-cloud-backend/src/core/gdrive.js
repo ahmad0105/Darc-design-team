@@ -375,7 +375,7 @@ export async function getDriveFileStatus(env, fileId) {
 // In-memory cache for folder IDs: key = `${parentId}:${folderName}`, value = folderId
 const _folderCache = new Map();
 
-export function invalidateFolderCache(folderId = null) {
+function invalidateFolderCache(folderId = null) {
   if (!folderId) {
     _folderCache.clear();
     return;

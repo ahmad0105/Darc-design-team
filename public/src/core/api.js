@@ -147,8 +147,6 @@ export function invalidateBootstrapEtag() {
   } catch (e) {}
 }
 
-export function showGlobalLoading() {}
-export function hideGlobalLoading() {}
 
 if (typeof document !== 'undefined') {
   document.getElementById('darc-global-progress')?.remove();
