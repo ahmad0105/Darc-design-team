@@ -7,7 +7,7 @@ import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, is
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
 import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows, buildAssigneeChipsHtml, renderCollaboratorDropdownHtml, renderLibraryDropdownHtml, renderPrimaryAssigneeDropdownHtml } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
-import { exportPortfolioXLS, exportProjectXLS, exportProjectPDF, exportPortfolioPDF, openProjectModal, openCloneModal } from '../features/projects/projects.js';
+import { openProjectModal, openCloneModal } from '../features/projects/projects.js';
 import { renderActivation, renderLogin, renderResetPassword, openForcePasswordModal, getPendingActivationToken, getPendingResetToken, clearPendingAuthTokens } from '../features/auth/auth.js';
 import { registerAdminPasskey } from '../features/auth/passkey-client.js';
 import { playNotificationChime, isDemoSession, ensureRealtimeConnected, updateNotificationDotInDom, notifyStateMutation, recordRecentLocalMutation } from './realtime.js';
@@ -23,6 +23,7 @@ const getVault = () => import('../features/settings/vault.js');
 const getReports = () => import('../features/reports/reports.js');
 const getDocViewer = () => import('../features/documents/doc-viewer.js');
 const getDocuments = () => import('../features/documents/documents.js');
+const getProjectExports = () => import('../features/projects/project-exports.js');
 
 function resolveAuthHashRoute(rawHash) {
   if (!rawHash) return null;
@@ -2805,6 +2806,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
+    const { exportPortfolioXLS } = await getProjectExports();
     exportPortfolioXLS();
     return;
   }
@@ -2813,6 +2815,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لطباعة التقارير.', 'You do not have permission to print reports.'), true);
       return;
     }
+    const { exportPortfolioPDF } = await getProjectExports();
     exportPortfolioPDF();
     return;
   }
@@ -2857,6 +2860,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
+    const { exportProjectXLS } = await getProjectExports();
     exportProjectXLS(target.dataset.projectId);
     return;
   }
@@ -2865,6 +2869,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
+    const { exportProjectPDF } = await getProjectExports();
     exportProjectPDF(target.dataset.projectId, false);
     return;
   }
@@ -2873,6 +2878,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
+    const { exportProjectPDF } = await getProjectExports();
     exportProjectPDF(target.dataset.projectId, true);
     return;
   }

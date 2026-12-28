@@ -48,6 +48,7 @@ export default defineConfig({
           !dep.includes('feature-documents') &&
           !dep.includes('feature-doc-viewer') &&
           !dep.includes('feature-reports') &&
+          !dep.includes('feature-project-exports') &&
           !dep.includes('dragdrop')
         );
       }
@@ -67,6 +68,7 @@ export default defineConfig({
           if (id.includes('/core/events')) return 'core-events';
           if (id.includes('/features/auth/')) return 'feature-auth';
           if (id.includes('/core/realtime')) return 'core-realtime';
+          if (id.includes('/features/projects/project-exports')) return 'feature-project-exports';
           if (id.includes('/features/projects/') || id.includes('/features/tasks/')) return 'feature-workspace';
         }
       }

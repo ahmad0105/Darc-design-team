@@ -40,7 +40,8 @@ test('Performance bundle budget: dist/ JS & CSS chunks stay within size limits',
   const files = fs.readdirSync(assetsDir);
   const budgets = [
     { prefix: 'main-', ext: '.js', maxBytes: 30 * 1024 },
-    { prefix: 'core-events-', ext: '.js', maxBytes: 650 * 1024 },
+    { prefix: 'core-events-', ext: '.js', maxBytes: 560 * 1024 },
+    { prefix: 'feature-project-exports-', ext: '.js', maxBytes: 60 * 1024 },
     { prefix: 'feature-settings-', ext: '.js', maxBytes: 250 * 1024 },
     { prefix: 'feature-doc-viewer-', ext: '.js', maxBytes: 180 * 1024 },
     { prefix: 'feature-reports-', ext: '.js', maxBytes: 90 * 1024 },
