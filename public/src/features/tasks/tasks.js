@@ -471,15 +471,24 @@ export function renderCalendar(tasks, project) {
 
   const activeTasks = sortTasks((tasks || []).filter(t => !t.deletedAt && !t.deleted_at));
 
+  const hijriFormatter = calSystem === 'hijri'
+    ? (() => {
+      try {
+        const hLoc = state.lang === 'ar' ? 'ar-SA-u-ca-islamic-umalqura' : 'en-u-ca-islamic-umalqura';
+        return new Intl.DateTimeFormat(hLoc, { day: 'numeric', month: 'short' });
+      } catch (_) {
+        return null;
+      }
+    })()
+    : null;
   for (let day = 1; day <= daysInMonth; day++) {
     const isToday = isCurrentMonth && today.getDate() === day;
     const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     let hijriDayBadge = '';
-    if (calSystem === 'hijri') {
+    if (hijriFormatter) {
       try {
         const dObj = new Date(year, month, day, 12, 0, 0);
-        const hLoc = state.lang === 'ar' ? 'ar-SA-u-ca-islamic-umalqura' : 'en-u-ca-islamic-umalqura';
-        hijriDayBadge = `<span style="font-size:9px;color:var(--teal);font-weight:600;">${new Intl.DateTimeFormat(hLoc, { day: 'numeric', month: 'short' }).format(dObj)}</span>`;
+        hijriDayBadge = `<span style="font-size:9px;color:var(--teal);font-weight:600;">${hijriFormatter.format(dObj)}</span>`;
       } catch (_) {}
     }
 
@@ -1679,7 +1688,7 @@ export function drawTimelineArrows() {
 
   bars.forEach(bar => {
     const taskId = bar.dataset.taskId;
-    const task = (state.data?.tasks || []).find(t => t.id === taskId);
+    const task = taskMap.get(taskId);
     const deps = task?.dependencies || task?.customFields?.dependencies || [];
     if (!task || !deps.length) return;
 

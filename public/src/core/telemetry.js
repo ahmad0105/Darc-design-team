@@ -219,7 +219,7 @@ if (typeof window !== 'undefined') {
         const target = e.target.closest('button, a, [data-action], input[type="submit"], .nav-item, .tab-item');
         if (!target) return;
         const action = target.getAttribute('data-action') || target.getAttribute('href') || target.className || target.tagName;
-        const text = (target.innerText || target.value || target.title || '').trim().slice(0, 40);
+        const text = (target.textContent || target.value || target.title || '').trim().slice(0, 40);
         recordBreadcrumb('ui.click', `النقر على: ${text ? `"${text}" ` : ''}[${action}]`);
       } catch (err) {}
     }, { passive: true, capture: true });

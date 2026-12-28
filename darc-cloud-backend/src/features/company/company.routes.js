@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
-import { invalidateCompanyCache, invalidateBootstrapCache, setCompanyCacheDirect, getCachedCompany } from '../../core/cache.js';
+import { invalidateCompanyCache, invalidateBootstrapCache, getCachedCompany } from '../../core/cache.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { hasPermission } from '../../utils/permissions.js';
 
@@ -93,10 +93,8 @@ app.patch('/', async (c) => {
     invalidateBootstrapCache();
     return c.json({ ok: true, company: toCamelCase(data) });
   } catch(e) {
-    console.warn('[Company] DB upsert fallback:', e.message);
-    setCompanyCacheDirect(updates);
-    invalidateBootstrapCache();
-    return c.json({ ok: true, company: toCamelCase(updates), fallback: true });
+    console.error('[Company] DB upsert failed:', e.message);
+    return c.json({ ok: false, error: 'تعذر حفظ بيانات الشركة في قاعدة البيانات حالياً. يرجى إعادة المحاولة.' }, 500);
   }
 });
 

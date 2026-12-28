@@ -37,8 +37,15 @@ export class RenderCacheEngine {
     if (force) return false;
     if (!container) return true;
 
-    // Safety Invariant: Empty container must ALWAYS receive its HTML
-    if (!container.hasChildNodes() || container.innerHTML.trim() === '') {
+    // Safety Invariant: Empty container must ALWAYS receive its HTML without forcing innerHTML serialization
+    if (!container.hasChildNodes()) {
+      return false;
+    }
+    if (typeof container.childElementCount === 'number') {
+      if (container.childElementCount === 0 && !(container.textContent || '').trim()) {
+        return false;
+      }
+    } else if (container.innerHTML.trim() === '') {
       return false;
     }
 

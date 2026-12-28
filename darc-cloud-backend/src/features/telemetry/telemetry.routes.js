@@ -9,7 +9,7 @@ import {
   resolveIncident,
   triggerManualIncidentTest
 } from './telemetry.service.js';
-import { sendEmail } from '../email/email.service.js';
+import { sendEmail, getAlertRecipientEmail } from '../email/email.service.js';
 import { getDB } from '../../core/db.js';
 import { hasPermission } from '../../utils/permissions.js';
 import { sanitizeString } from '../../core/validator.js';
@@ -346,13 +346,19 @@ app.post('/test-email', async (c) => {
   }
   try {
     const body = await c.req.json().catch(() => ({}));
-    let recipient = c.env?.ALERT_EMAIL || 'admin@darc-design.bond';
+    let recipient = getAlertRecipientEmail(c.env);
     if (body.to) {
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       const cleanEmail = String(body.to).trim().toLowerCase();
-      const isAllowedDomain = cleanEmail.endsWith('@darc-design.bond') || cleanEmail.endsWith('@darc.local') || cleanEmail === (c.env?.ALERT_EMAIL || '').toLowerCase();
+      const configuredAlert = String(c.env?.ALERT_EMAIL || '').trim().toLowerCase();
+      const configuredAdmin = String(c.env?.ADMIN_EMAIL || '').trim().toLowerCase();
+      const isAllowedDomain =
+        cleanEmail.endsWith('@darc-design.bond') ||
+        cleanEmail.endsWith('@darc.local') ||
+        (configuredAlert && cleanEmail === configuredAlert) ||
+        (configuredAdmin && cleanEmail === configuredAdmin);
       if (!emailRegex.test(cleanEmail) || !isAllowedDomain) {
-        return c.json({ error: 'عذراً، يُسمح بإرسال رسائل الفحص فقط للنطاق الداخلي المعتمد (@darc-design.bond).' }, 400);
+        return c.json({ error: 'عذراً، يُسمح بإرسال رسائل الفحص فقط للنطاق الداخلي المعتمد (@darc-design.bond) أو بريد الإدارة المهيأ.' }, 400);
       }
       recipient = cleanEmail;
     }
@@ -369,7 +375,20 @@ app.post('/test-email', async (c) => {
       </div>
     `;
     const result = await sendEmail(c.env, { to: recipient, subject, html });
-    return c.json({ ok: true, message: 'تم اختبار نظام الإرسال البريدي بنجاح.', ...result });
+    if (!result.success) {
+      return c.json({
+        ok: false,
+        error: result.error || 'تعذر إرسال رسالة الاختبار عبر مزود البريد (Resend).',
+        ...result
+      }, 502);
+    }
+    return c.json({
+      ok: true,
+      message: result.simulated
+        ? 'تمت محاكاة بريد التنبيه في وضع الساندبوكس لأن مفتاح RESEND_API_KEY غير مهيأ.'
+        : 'تم إرسال رسالة الاختبار البريدية بنجاح.',
+      ...result
+    });
   } catch (err) {
     return c.json({ ok: false, error: err.message }, 500);
   }

@@ -588,14 +588,7 @@ app.get('/realtime-token', async (c) => {
   const projectIdSet = new Set();
 
   if (isAdmin) {
-    const { data: allProjects, error: projErr } = await supabase
-      .from('projects')
-      .select('id')
-      .is('deleted_at', null);
-    if (projErr) return c.json({ error: 'تعذر تحميل المشاريع المصرح بها' }, 500);
-    for (const p of allProjects || []) {
-      if (p?.id) projectIdSet.add(p.id);
-    }
+    // Global admins subscribe solely to ['org_global', 'user:<id>', 'admin_all']; skip listing every project ID
   } else {
     const [{ data: managed }, { data: memberships }] = await Promise.all([
       supabase.from('projects').select('id').eq('manager_id', userId).is('deleted_at', null),

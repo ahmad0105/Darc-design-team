@@ -224,9 +224,15 @@ export function renderView(force = false) {
   if (state.view === 'project-detail' && typeof window.renderProjectDetail === 'function') html = window.renderProjectDetail();
 
   if (_viewLoaders[state.view] && !_loadedModules.has(state.view)) {
-    ensureViewLoaded(state.view).then(() => {
-      renderView(true);
-    });
+    ensureViewLoaded(state.view)
+      .then(() => {
+        renderView(true);
+      })
+      .catch(() => {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          showToast(choose('تعذر فتح هذه الصفحة أثناء انقطاع الاتصال.', 'Unable to load this view while offline.'), true);
+        }
+      });
     if (!html) {
       html = `<div class="loading-state" style="display:flex;justify-content:center;align-items:center;min-height:300px;"><div class="spinner"></div></div>`;
     }
@@ -252,9 +258,9 @@ export function renderView(force = false) {
   }
   
   if (state.view === 'project-detail' && state.projectTab === 'timeline') {
-    setTimeout(() => {
+    requestAnimationFrame(() => {
       if (typeof window.drawTimelineArrows === 'function') window.drawTimelineArrows();
-    }, 0);
+    });
   }
 }
 
@@ -395,8 +401,9 @@ async function _loadDataImpl(silent = false) {
       throw unauthErr;
     }
 
-    // SWR (Stale-While-Revalidate): If initial memory state is empty, hydrate immediately from cache in 0ms
-    if (!state.data) {
+    // SWR (Stale-While-Revalidate): Pre-paint from local cache ONLY when offline
+    // (online cold boot waits for /api/bootstrap to preserve Zero-Trust and avoid double renderApp)
+    if (!state.data && typeof navigator !== 'undefined' && navigator.onLine === false) {
       const cached = getOfflineBootstrap();
       if (cached && cached.user) {
         state.data = cached;

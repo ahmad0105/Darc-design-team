@@ -65,6 +65,36 @@ async function resolveRestoredDocStatus(supabase, doc) {
   return hasExistingApproved ? 'review' : doc.status;
 }
 
+function buildRestoredTaskFields(task, now) {
+  const rawCF = (task?.custom_fields && typeof task.custom_fields === 'object') ? { ...task.custom_fields } : {};
+  const preDelete = (rawCF.preDeleteState && typeof rawCF.preDeleteState === 'object') ? rawCF.preDeleteState : null;
+  delete rawCF.preDeleteState;
+
+  let restoredStatus = preDelete?.status || task?.status || 'not_started';
+  let restoredProgress = (typeof preDelete?.progress === 'number' && Number.isFinite(preDelete.progress))
+    ? preDelete.progress
+    : ((typeof task?.progress === 'number' && Number.isFinite(task.progress)) ? task.progress : 0);
+
+  if (!preDelete && restoredStatus === 'canceled') {
+    restoredStatus = 'not_started';
+    restoredProgress = 0;
+  }
+
+  if (preDelete && Object.prototype.hasOwnProperty.call(preDelete, 'completedAt')) {
+    rawCF.completedAt = preDelete.completedAt ?? null;
+  } else if (restoredStatus !== 'done') {
+    rawCF.completedAt = null;
+  }
+
+  return {
+    deleted_at: null,
+    status: restoredStatus,
+    progress: restoredProgress,
+    custom_fields: rawCF,
+    updated_at: now
+  };
+}
+
 // POST /api/restore/:type/:id
 app.post('/:type/:id', async (c) => {
   const userId = c.get('userId');
@@ -140,10 +170,11 @@ app.post('/:type/:id', async (c) => {
     }
 
     // Check parent task if it was soft-deleted: enforce explicit task-restore RBAC before restoring it
+    let parentTaskToRestore = null;
     if (doc.task_id) {
       const { data: task } = await supabase
         .from('tasks')
-        .select('id, project_id, assignee_id, deleted_at, custom_fields')
+        .select('id, project_id, assignee_id, status, progress, deleted_at, custom_fields')
         .eq('id', doc.task_id)
         .maybeSingle();
       if (task && task.deleted_at) {
@@ -153,16 +184,11 @@ app.post('/:type/:id', async (c) => {
             return c.json({ error: 'المهمة المرتبطة بهذا المستند محذوفة حالياً ولا تملك صلاحية استعادتها.' }, 403);
           }
         }
-        const taskCF = (task.custom_fields && typeof task.custom_fields === 'object') ? { ...task.custom_fields, completedAt: null } : { completedAt: null };
-        const { error: tRestoreErr } = await supabase
-          .from('tasks')
-          .update({ deleted_at: null, status: 'not_started', progress: 0, custom_fields: taskCF, updated_at: now })
-          .eq('id', doc.task_id);
-        if (tRestoreErr) throw tRestoreErr;
+        parentTaskToRestore = task;
       }
     }
 
-    // Bidirectional sync (Portal -> Drive): untrash backing Drive file before restoring in DB
+    // Bidirectional sync (Portal -> Drive): untrash backing Drive file BEFORE mutating DB records
     const driveFileId = extractDriveFileId(doc);
     if (driveFileId) {
       const untrashRes = await untrashGoogleDriveFile(c.env, driveFileId).catch(() => ({ ok: false }));
@@ -172,6 +198,20 @@ app.post('/:type/:id', async (c) => {
           code: 'DRIVE_FILE_MISSING'
         }, 410);
       }
+      if (untrashRes && untrashRes.ok === false) {
+        return c.json({
+          error: 'تعذر استعادة الملف من سلة Google Drive حالياً، لم يتم تعديل سجل المستند. يرجى إعادة المحاولة.',
+          code: 'DRIVE_UNTRASH_FAILED'
+        }, 502);
+      }
+    }
+
+    if (parentTaskToRestore) {
+      const { error: tRestoreErr } = await supabase
+        .from('tasks')
+        .update(buildRestoredTaskFields(parentTaskToRestore, now))
+        .eq('id', doc.task_id);
+      if (tRestoreErr) throw tRestoreErr;
     }
 
     const restoredStatus = await resolveRestoredDocStatus(supabase, doc);
@@ -227,7 +267,7 @@ app.post('/:type/:id', async (c) => {
     return c.json({ ok: true, message: 'تم استعادة المشروع ومهامه ومستنداته بنجاح.' });
 
   } else if (type === 'task') {
-    const { data: task } = await supabase.from('tasks').select('project_id, assignee_id, deleted_at, custom_fields').eq('id', id).maybeSingle();
+    const { data: task } = await supabase.from('tasks').select('project_id, assignee_id, status, progress, deleted_at, custom_fields').eq('id', id).maybeSingle();
     if (!task) return c.json({ error: 'المهمة غير موجودة' }, 404);
     if (!task.deleted_at) {
       return c.json({ error: 'المهمة غير محذوفة بالفعل' }, 400);
@@ -257,10 +297,9 @@ app.post('/:type/:id', async (c) => {
       }
     }
 
-    const nextCF = (task.custom_fields && typeof task.custom_fields === 'object') ? { ...task.custom_fields, completedAt: null } : { completedAt: null };
     const { error: tErr } = await supabase
       .from('tasks')
-      .update({ deleted_at: null, status: 'not_started', progress: 0, custom_fields: nextCF, updated_at: now })
+      .update(buildRestoredTaskFields(task, now))
       .eq('id', id);
     if (tErr) throw tErr;
 

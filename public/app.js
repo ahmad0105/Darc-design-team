@@ -78,11 +78,6 @@ window._recentlyMovedTasks = window._recentlyMovedTasks || new Map();
 setupGlobalShortcuts();
 
 document.addEventListener('click', (event) => {
-  const target = event.target.closest('[data-action], [data-view], button, a');
-  if (target) {
-    const desc = target.dataset.action || target.dataset.view || target.innerText?.trim()?.slice(0, 40) || target.tagName;
-    recordBreadcrumb('ui.click', `النقر على: ${desc}`);
-  }
   if (typeof handleClick === 'function') {
     handleClick(event).catch((error) => {
       reportClientError(error, { source: 'handleClick' });

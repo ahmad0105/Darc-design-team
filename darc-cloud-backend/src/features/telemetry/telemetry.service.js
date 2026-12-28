@@ -1,7 +1,7 @@
 // Telemetry, Visitor Geolocation, Error Diagnostics & Automated Incident Alerting Service
 import crypto from 'node:crypto';
 import { createNotification, resolveDeveloperAccountId } from '../notifications/notifications.service.js';
-import { sendIncidentAlertEmail, sendEmail } from '../email/email.service.js';
+import { sendIncidentAlertEmail, sendEmail, isEmailGatewayConfigured, getAlertRecipientEmail } from '../email/email.service.js';
 import { getDB } from '../../core/db.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 
@@ -642,7 +642,7 @@ export async function recordErrorIncident(env, report = {}) {
     origin: report.origin || 'frontend_client',
     emailAlert: {
       sent: false,
-      deliveredTo: isDemoUser ? 'demo-alerts@darc.demo' : (env?.ALERT_EMAIL || 'admin@darc-design.bond'),
+      deliveredTo: isDemoUser ? 'demo-alerts@darc.demo' : getAlertRecipientEmail(env),
       status: isDemoUser ? 'simulated_sandbox' : 'pending'
     }
   };
@@ -659,11 +659,12 @@ export async function recordErrorIncident(env, report = {}) {
   } else {
     try {
       const emailRes = await sendIncidentAlertEmail(env, incident);
+      const deliveredReal = Boolean(emailRes.success && !emailRes.simulated);
       incident.emailAlert = {
-        sent: emailRes.success,
+        sent: deliveredReal,
         deliveredTo: emailRes.recipient,
         provider: emailRes.provider,
-        status: emailRes.simulated ? 'simulated_sandbox' : (emailRes.success ? 'delivered' : 'failed'),
+        status: emailRes.simulated ? 'simulated_sandbox' : (deliveredReal ? 'delivered' : 'failed'),
         deliveredAt: emailRes.deliveredAt,
         error: emailRes.error
       };
@@ -806,7 +807,13 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
         if (!error && dbLogs && dbLogs.length) {
           for (const log of dbLogs) {
             if (log.details && log.entity_id) {
-              const incObj = typeof log.details === 'string' ? JSON.parse(log.details) : log.details;
+              let incObj = null;
+              try {
+                incObj = typeof log.details === 'string' ? JSON.parse(log.details) : log.details;
+              } catch (_) {
+                continue;
+              }
+              if (!incObj || typeof incObj !== 'object') continue;
               const candidate = { ...incObj, id: log.entity_id, timestamp: incObj.timestamp || log.created_at };
               if (!isRealIncident(candidate)) continue;
               const existing = incidentMap.get(log.entity_id);
@@ -1055,8 +1062,8 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
       resolvedIncidents: resolvedTotal,
       totalUsersMonitored: isDemo ? usersList.length : realUsersMonitored,
       realUsersMonitored,
-      emailAlertsConfigured: isDemo ? false : Boolean(env?.RESEND_API_KEY && String(env.RESEND_API_KEY).trim().length >= 8),
-      alertEmailRecipient: isDemo ? 'demo-alerts@darc.demo (بيئة المحاكاة الآمنة)' : (env?.ALERT_EMAIL || env?.ADMIN_EMAIL || 'admin@darc-design.bond')
+      emailAlertsConfigured: isDemo ? false : isEmailGatewayConfigured(env),
+      alertEmailRecipient: isDemo ? 'demo-alerts@darc.demo (بيئة المحاكاة الآمنة)' : getAlertRecipientEmail(env)
     },
     users: usersList,
     incidents
@@ -1085,7 +1092,12 @@ export async function resolveIncident(incidentId, resolvedBy = 'Admin', supabase
         .limit(1);
 
       if (logs && logs.length) {
-        const details = typeof logs[0].details === 'string' ? JSON.parse(logs[0].details) : logs[0].details;
+        let details = {};
+        try {
+          details = typeof logs[0].details === 'string' ? JSON.parse(logs[0].details) : (logs[0].details || {});
+        } catch (_) {
+          details = {};
+        }
         details.status = 'resolved';
         details.resolvedAt = nowIso;
         details.resolvedBy = resolvedBy;
@@ -1117,7 +1129,7 @@ export async function triggerManualIncidentTest(env, userId = 'usr_admin') {
     : {
         name: 'مدير النظام',
         nameEn: 'System Admin',
-        email: env?.ALERT_EMAIL || env?.ADMIN_EMAIL || 'admin@darc-design.bond',
+        email: getAlertRecipientEmail(env),
         role: 'مدير النظام (كامل الصلاحيات)',
         roleEn: 'System Administrator',
         avatarColor: '#0d6269'
@@ -1677,7 +1689,7 @@ export function getTelemetryAnalytics(env = null) {
       returnRate,
       edgeLatency,
       avgEdgeLatencyMs,
-      emailAlertsConfigured: Boolean(env?.RESEND_API_KEY && String(env.RESEND_API_KEY).trim().length >= 8),
+      emailAlertsConfigured: isEmailGatewayConfigured(env),
       activeAnomaliesCount,
       activeIncidentsCount,
       totalIncidentsLogged: _telemetryStore.recentIncidents.length,

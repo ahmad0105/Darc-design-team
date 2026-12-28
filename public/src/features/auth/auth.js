@@ -78,6 +78,14 @@ export function loadTurnstileScript() {
       return;
     }
 
+    if (!document.querySelector('link[rel="preconnect"][href="https://challenges.cloudflare.com"]')) {
+      const pre = document.createElement('link');
+      pre.rel = 'preconnect';
+      pre.href = 'https://challenges.cloudflare.com';
+      pre.crossOrigin = 'anonymous';
+      document.head.appendChild(pre);
+    }
+
     const script = document.createElement('script');
     script.id = 'cf-turnstile-script';
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onloadTurnstileCallback';
@@ -625,7 +633,6 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         renderApp();
         ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
-        if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
         loadData(true).catch(() => {});
         return;
       }
@@ -638,7 +645,6 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         renderApp(); // Instant 0ms Paint!
         ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
-        if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
         loadData(true).catch(() => {});
         return;
       }
@@ -653,7 +659,6 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       renderApp();
       ensureRealtimeConnected();
       if (typeof window.startLiveSync === 'function') window.startLiveSync();
-      if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
     } catch (error) {
       _isLoginSubmitting = false;
       console.error("Login Error:", error);
@@ -764,7 +769,6 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         renderApp();
         ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
-        if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
         loadData(true).catch(() => {});
         return;
       }
@@ -775,7 +779,6 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         renderApp();
         ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
-        if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
         loadData(true).catch(() => {});
         return;
       }
@@ -788,7 +791,6 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       renderApp();
       ensureRealtimeConnected();
       if (typeof window.startLiveSync === 'function') window.startLiveSync();
-      if (typeof window._scheduleFeatureLoad === 'function') window._scheduleFeatureLoad();
     } catch (err) {
       _isLoginSubmitting = false;
       if (passkeyBtn) {

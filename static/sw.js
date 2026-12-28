@@ -1,11 +1,11 @@
 // DARC Design Team — Enterprise Resilient Service Worker & Offline PWA Engine
-const CACHE_NAME = 'darc-cache-v6.9.3';
+const CACHE_NAME = 'darc-cache-v6.9.4';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
-  '/manifest.json',
-  '/fonts/tajawal/tajawal-v12-arabic-400.woff2',
-  '/fonts/tajawal/tajawal-v12-arabic-700.woff2'
+  '/preboot.js',
+  '/company-logo.png',
+  '/manifest.json'
 ];
 
 self.addEventListener('install', (event) => {
@@ -41,14 +41,15 @@ self.addEventListener('fetch', (event) => {
       fetch(event.request)
         .then((response) => {
           if (response && response.status === 200) {
-            const c1 = response.clone();
-            const c2 = response.clone();
-            const c3 = response.clone();
-            caches.open(CACHE_NAME).then((cache) => Promise.all([
-              cache.put(event.request, c1),
-              cache.put('/index.html', c2),
-              cache.put('/', c3)
-            ])).catch(() => {});
+            const puts = [];
+            const cloneIndex = response.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              puts.push(cache.put('/index.html', cloneIndex));
+              if (url.pathname !== '/' && url.pathname !== '/index.html') {
+                puts.push(cache.put(event.request, response.clone()));
+              }
+              return Promise.all(puts);
+            }).catch(() => {});
           }
           return response;
         })

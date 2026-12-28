@@ -154,7 +154,15 @@ function executeResult(item) {
     if (task) openTaskModal(task);
   } else if (item.type === 'user') {
     const user = state.data?.users?.find(u => u.id === item.id);
-    if (user && typeof window.openUserModal === 'function') window.openUserModal(user);
+    if (user) {
+      if (typeof window.openUserModal === 'function') {
+        window.openUserModal(user);
+      } else {
+        import('../settings/settings.js')
+          .then(({ openUserModal }) => openUserModal?.(user))
+          .catch(() => {});
+      }
+    }
   }
 }
 

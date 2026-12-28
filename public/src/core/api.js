@@ -349,15 +349,15 @@ export async function api(path, options = {}) {
   }
   
   let result;
+  const rawText = await response.text();
   try {
-    const rawText = await response.text();
     result = rawText ? JSON.parse(rawText) : { ok: true };
   } catch (parseError) {
+    console.error('[API] JSON parse failed on path:', path, parseError.message);
     if (path.startsWith('/api/bootstrap') || (!isMutation && !isAuth)) {
-      console.error('[API] JSON parse failed on path:', path, parseError.message);
       throw new Error(choose('فشل استلام بيانات النظام بشكل صحيح من الخادم.', 'Failed to parse workspace data from server.'));
     }
-    result = { ok: true };
+    throw new Error(choose('استجابة غير صالحة من الخادم. يرجى التحقق والمحاولة مجدداً.', 'Invalid server response. Please verify and try again.'));
   }
 
   if (

@@ -80,18 +80,6 @@
           try { indexedDB.deleteDatabase('darc_offline_db'); } catch (_) {}
         }
       } catch (e) {}
-    } else {
-      try {
-        const rawBootstrap = localStorage.getItem('darc_offline_bootstrap');
-        if (rawBootstrap) {
-          const parsedBootstrap = JSON.parse(rawBootstrap);
-          if (!parsedBootstrap || !parsedBootstrap.data || !parsedBootstrap.data.user) {
-            localStorage.removeItem('darc_offline_bootstrap');
-          }
-        }
-      } catch (e) {
-        try { localStorage.removeItem('darc_offline_bootstrap'); } catch (err) {}
-      }
     }
   } catch (e) {}
 
@@ -171,6 +159,7 @@
   window.__darc_heal_active = false;
   function triggerAutoHeal(reason) {
     if (window.__darc_heal_active) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
     const LAST_HEAL_KEY = 'darc_last_heal_ts';
     const now = Date.now();
     let lastHeal = 0;
@@ -206,7 +195,8 @@
     if (
       msg.indexOf('does not provide an export named') !== -1 ||
       msg.indexOf('Failed to fetch dynamically imported module') !== -1 ||
-      msg.indexOf('Loading chunk') !== -1
+      msg.indexOf('Loading chunk') !== -1 ||
+      msg.indexOf('Unable to preload CSS') !== -1
     ) {
       triggerAutoHeal(msg);
     }
@@ -217,9 +207,17 @@
     if (
       reason.indexOf('does not provide an export named') !== -1 ||
       reason.indexOf('Failed to fetch dynamically imported module') !== -1 ||
-      reason.indexOf('Loading chunk') !== -1
+      reason.indexOf('Loading chunk') !== -1 ||
+      reason.indexOf('Unable to preload CSS') !== -1
     ) {
       triggerAutoHeal(reason);
+    }
+  });
+
+  window.addEventListener('vite:preloadError', (event) => {
+    const msg = String(event?.payload?.message || event?.payload || 'vite:preloadError');
+    if (triggerAutoHeal(msg)) {
+      event.preventDefault();
     }
   });
 })();

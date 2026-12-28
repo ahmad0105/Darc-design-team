@@ -1212,8 +1212,16 @@ app.delete('/:id', async (c) => {
   }
 
   const now = new Date().toISOString();
+  const nextCF = {
+    ...(task.custom_fields && typeof task.custom_fields === 'object' ? task.custom_fields : {}),
+    preDeleteState: {
+      status: task.status,
+      progress: task.progress,
+      completedAt: task.custom_fields?.completedAt ?? null
+    }
+  };
   const [delRes, docDelRes] = await Promise.all([
-    supabase.from('tasks').update({ status: 'canceled', updated_at: now, deleted_at: now }).eq('id', taskId).is('deleted_at', null),
+    supabase.from('tasks').update({ status: 'canceled', custom_fields: nextCF, updated_at: now, deleted_at: now }).eq('id', taskId).is('deleted_at', null),
     supabase.from('documents').update({ deleted_at: now, updated_at: now }).eq('task_id', taskId).is('deleted_at', null).select('id, drive_file_id, disk_filename'),
     supabase.from('reminders').delete().eq('task_id', taskId).eq('is_sent', false),
     supabase.from('audit_logs').insert([{ user_id: userId, action: 'delete', entity_type: 'task', entity_id: taskId }])
@@ -1652,7 +1660,10 @@ app.get('/:id/comments', async (c) => {
     .order('created_at', { ascending: true });
 
   if (error) throw error;
-  return c.json({ comments: toCamelCase(comments || []) });
+  const visibleComments = userId === 'usr_ahmad'
+    ? (comments || [])
+    : (comments || []).filter((cm) => cm.user_id !== 'usr_ahmad');
+  return c.json({ comments: toCamelCase(visibleComments) });
 });
 
 export default app;

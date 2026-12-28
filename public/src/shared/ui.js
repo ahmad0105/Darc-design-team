@@ -9,6 +9,7 @@ export function hideSplashScreen() {
   _splashRemoved = true;
   const splash = document.getElementById('darc-splash-screen');
   if (!splash) return;
+  splash.style.pointerEvents = 'none';
   splash.style.transition = 'opacity 0.1s ease';
   splash.style.opacity = '0';
   setTimeout(() => {

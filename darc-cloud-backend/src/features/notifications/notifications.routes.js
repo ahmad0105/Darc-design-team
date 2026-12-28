@@ -5,6 +5,7 @@ import { sanitizeString } from '../../core/validator.js';
 import { createNotification, NOTIFICATION_CATALOG, resolveDeveloperAccountId } from './notifications.service.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 import { checkWhatsAppHealth } from '../whatsapp/whatsapp.service.js';
+import { isEmailGatewayConfigured } from '../email/email.service.js';
 
 const app = new Hono();
 
@@ -97,7 +98,7 @@ app.get('/channels-status', async (c) => {
   const forceRefresh = c.req.query('refresh') === '1';
   const whatsapp = await checkWhatsAppHealth(supabase, { force: forceRefresh });
 
-  const hasResendKey = Boolean(c.env?.RESEND_API_KEY && String(c.env.RESEND_API_KEY).trim().length >= 8);
+  const hasResendKey = isEmailGatewayConfigured(c.env);
   const email = hasResendKey
     ? {
         id: 'email',

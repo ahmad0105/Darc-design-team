@@ -292,10 +292,13 @@ app.delete('/empty', async (c) => {
     // 2. Purge all soft-deleted tasks (only delete tasks whose attached docs cleaned up cleanly)
     const { data: delTasks } = await supabase.from('tasks').select('id').not('deleted_at', 'is', null);
     const taskIds = (delTasks || []).map(t => t.id);
+    let actualDeletedTasksCount = 0;
+    let taskDocFailedCount = 0;
 
     if (taskIds.length > 0) {
       const orphanTaskDocs = await fetchDocsWithDriveMeta(supabase, q => q.in('task_id', taskIds));
       const tDocPurge = await deleteDriveFilesSafely(supabase, c.env, orphanTaskDocs);
+      taskDocFailedCount = tDocPurge.failedCount;
       if (tDocPurge.failedCount === 0) {
         await Promise.all([
           supabase.from('comments').delete().in('task_id', taskIds),
@@ -303,17 +306,22 @@ app.delete('/empty', async (c) => {
           supabase.from('reminders').delete().in('task_id', taskIds),
           supabase.from('notifications').delete().in('task_id', taskIds)
         ]);
-        await supabase.from('tasks').delete().in('id', taskIds);
+        const { error: tDelErr } = await supabase.from('tasks').delete().in('id', taskIds);
+        if (tDelErr) throw tDelErr;
+        actualDeletedTasksCount = taskIds.length;
       }
     }
 
     // 3. Purge all soft-deleted projects
     const { data: delProjects } = await supabase.from('projects').select('id').not('deleted_at', 'is', null);
     const projectIds = (delProjects || []).map(p => p.id);
+    let actualDeletedProjectsCount = 0;
+    let projDocFailedCount = 0;
 
     if (projectIds.length > 0) {
       const remainingProjDocs = await fetchDocsWithDriveMeta(supabase, q => q.in('project_id', projectIds));
       const pDocPurge = await deleteDriveFilesSafely(supabase, c.env, remainingProjDocs);
+      projDocFailedCount = pDocPurge.failedCount;
       if (pDocPurge.failedCount === 0) {
         const { data: remainingTasks } = await supabase.from('tasks').select('id').in('project_id', projectIds);
         const remainingTaskIds = (remainingTasks || []).map(t => t.id);
@@ -324,26 +332,33 @@ app.delete('/empty', async (c) => {
             supabase.from('reminders').delete().in('task_id', remainingTaskIds),
             supabase.from('notifications').delete().in('task_id', remainingTaskIds)
           ]);
-          await supabase.from('tasks').delete().in('id', remainingTaskIds);
+          const { error: rtDelErr } = await supabase.from('tasks').delete().in('id', remainingTaskIds);
+          if (rtDelErr) throw rtDelErr;
         }
-        await supabase.from('projects').delete().in('id', projectIds);
+        const { error: pDelErr } = await supabase.from('projects').delete().in('id', projectIds);
+        if (pDelErr) throw pDelErr;
+        actualDeletedProjectsCount = projectIds.length;
       }
     }
 
     invalidateBootstrapCache();
 
-    if (docPurgeRes.failedCount > 0) {
+    const totalFailedDriveCount = docPurgeRes.failedCount + taskDocFailedCount + projDocFailedCount;
+    if (totalFailedDriveCount > 0) {
       return c.json({
         error: 'فشل حذف بعض الملفات من Google Drive، تم الإبقاء على سجلاتها في سلة المهملات.',
-        deletedDocsCount: docPurgeRes.deletedCount
+        failedDriveCount: totalFailedDriveCount,
+        deletedDocsCount: docPurgeRes.deletedCount,
+        deletedTasksCount: actualDeletedTasksCount,
+        deletedProjectsCount: actualDeletedProjectsCount
       }, 502);
     }
 
     return c.json({
       ok: true,
       deletedDocsCount: docPurgeRes.deletedCount,
-      deletedTasksCount: taskIds.length,
-      deletedProjectsCount: projectIds.length,
+      deletedTasksCount: actualDeletedTasksCount,
+      deletedProjectsCount: actualDeletedProjectsCount,
       message: 'تم إفراغ سلة المهملات بالكامل بنجاح.'
     });
   } catch (err) {
@@ -524,6 +539,17 @@ export async function purgeExpiredTrash(supabase, env, daysThreshold = 30) {
     if (expiredDocs.length > 0) {
       const docPurgeRes = await deleteDriveFilesSafely(supabase, env, expiredDocs);
       deletedDocsCount = docPurgeRes.deletedCount;
+      if (docPurgeRes.failedCount > 0) {
+        invalidateBootstrapCache();
+        return {
+          ok: false,
+          error: 'Failed to delete one or more Google Drive files; aborted DB task/project purge.',
+          failedDriveCount: docPurgeRes.failedCount,
+          deletedDocsCount,
+          deletedTasksCount: 0,
+          deletedProjectsCount: 0
+        };
+      }
     }
 
     // 2. Clean up expired tasks & projects
@@ -553,12 +579,19 @@ app.post('/cleanup', async (c) => {
   if (c.get('isDemo')) {
     return c.json({ ok: true, isDemo: true, deletedDocsCount: 0, deletedTasksCount: 0, deletedProjectsCount: 0 });
   }
+  const userId = c.get('userId');
   const roleId = c.get('roleId');
-  if (roleId !== 'admin') {
-    return c.json({ error: 'غير مصرح لك بتنفيذ عملية تنظيف سلة المهملات، الصلاحية للمشرفين فقط' }, 403);
-  }
-
   const supabase = c.get('supabase');
+  if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
+
+  let hasManageTrash = roleId === 'admin' || userId === 'usr_ahmad';
+  if (!hasManageTrash && roleId) {
+    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
+    hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
+  }
+  if (!hasManageTrash) {
+    return c.json({ error: 'غير مصرح لك بتنفيذ عملية تنظيف سلة المهملات، الصلاحية للمشرفين ولمدراء سلة المهملات فقط' }, 403);
+  }
   const body = await c.req.json().catch(() => ({}));
   const parsedDays = parseInt(body.days, 10);
   const daysThreshold = (!isNaN(parsedDays) && parsedDays >= 1 && parsedDays <= 365) ? parsedDays : 30;

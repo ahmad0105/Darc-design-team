@@ -399,28 +399,40 @@ app.post('/api/auth/login', async (c) => {
 
   runInBackground(c, bgTasks());
 
-  // Ultra-fast login path: serve cached bootstrap immediately if warm (<1ms),
-  // otherwise stream response instantly with user (JWT is delivered strictly via HttpOnly cookie)
+  // Ultra-fast login path: serve cached bootstrap if warm (<1ms),
+  // otherwise build inline with a 2.5s timeout fallback to null (eliminates extra RTT & duplicate DB storm)
   let bootstrapData = null;
   const cacheKey = `${user.id}:${user.role_id}`;
   const warmCache = getBootstrapCache(cacheKey);
   if (warmCache && warmCache.payload) {
     bootstrapData = warmCache.payload;
   } else {
-    // Warm up the bootstrap cache asynchronously in the background isolate
-    const warmUpTask = async () => {
-      try {
-        await generateBootstrapPayloadForUser(c.env, user.id, user.role_id);
-      } catch (e) {
-        /* background pre-warm notice */
+    let timerId = null;
+    try {
+      const fresh = await Promise.race([
+        generateBootstrapPayloadForUser(c.env, user.id, user.role_id),
+        new Promise((_, reject) => {
+          timerId = setTimeout(() => reject(new Error('login_bootstrap_timeout')), 2500);
+        })
+      ]);
+      if (fresh?.responsePayload) {
+        bootstrapData = fresh.responsePayload;
       }
-    };
-    runInBackground(c, warmUpTask());
+    } catch (_) {
+      bootstrapData = null;
+    } finally {
+      if (timerId !== null) clearTimeout(timerId);
+    }
+  }
+
+  const safeUser = toSafeUser({ ...user, custom_fields: updatedCustomFields, last_login_at: nowIso, last_active_at: nowIso });
+  if (bootstrapData && bootstrapData.user) {
+    bootstrapData = { ...bootstrapData, user: { ...bootstrapData.user, ...safeUser } };
   }
 
   return c.json({
     ok: true,
-    user: toSafeUser({ ...user, custom_fields: updatedCustomFields, last_login_at: nowIso, last_active_at: nowIso }),
+    user: safeUser,
     bootstrap: bootstrapData
   });
 });
@@ -958,7 +970,16 @@ app.use('/api/*', async (c, next) => {
     if (!c.get('isDemo') && !c.req.path.startsWith('/api/auth/login') && !c.req.path.startsWith('/api/auth/logout')) {
       // Prevent cache wipe during chunk uploads (308 Resume Incomplete)
       if (status !== 308) {
-        invalidateBootstrapCache();
+        const reqPath = c.req.path || '';
+        const isUserPrivateMutation =
+          reqPath.startsWith('/api/notifications') ||
+          reqPath.startsWith('/api/reminders') ||
+          reqPath === '/api/users/me';
+        if (isUserPrivateMutation && c.get('userId') && c.get('roleId')) {
+          invalidateBootstrapCache(`${c.get('userId')}:${c.get('roleId')}`);
+        } else {
+          invalidateBootstrapCache();
+        }
 
         // S1: Broadcast ONLY lightweight invalidation signals to private scoped Supabase Realtime channels
         // (project:<id>, user:<id>, admin_all, org_global). Fails closed when SUPABASE_JWT_SECRET is unset.

@@ -205,6 +205,7 @@ syncApp.get('/delta', async (c) => {
         .in('id', commentTaskIds);
       const taskProjMap = new Map((commentTasks || []).map((t) => [t.id, t.project_id]));
       scopedComments = rawCommentsAll.filter((cm) => {
+        if (!isAhmad && cm.user_id === 'usr_ahmad') return false;
         const pid = taskProjMap.get(cm.task_id);
         return Boolean(pid && authorizedSet.has(pid));
       });

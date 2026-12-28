@@ -40,6 +40,7 @@ import { getDB } from '../../core/db.js';
 import { getBootstrapCache, setBootstrapCache, fetchBootstrapWithCoalescing, getCachedRoles, getCachedTemplates, getCachedUsers, getCachedCompany, getCacheVersion } from '../../core/cache.js';
 import { getDemoPayload, getDemoVersion } from '../demo/demo.service.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
+import { isEmailGatewayConfigured } from '../email/email.service.js';
 
 const app = new Hono();
 
@@ -456,14 +457,13 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
       projects: toCamelCase(projects),
       tasks: toCamelCase(exposedTasks),
       documents: toCamelCase(activeDocuments),
-      comments: toCamelCase(comments),
+      comments: toCamelCase(isAhmad ? comments : comments.filter(cm => cm.user_id !== 'usr_ahmad')),
       templates: toCamelCase(templates),
       users: exposedUsers,
       roles: toCamelCase(roles),
-      permissionsCatalog: DEFAULT_PERMISSIONS_CATALOG,
       notifications: toCamelCase(notifications),
       reminders: toCamelCase(reminders),
-      emailConfigured: Boolean(env?.RESEND_API_KEY),
+      emailConfigured: isEmailGatewayConfigured(env),
       stats: {
         activeProjects,
         delayedProjects,

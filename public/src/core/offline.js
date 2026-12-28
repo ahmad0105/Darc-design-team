@@ -16,6 +16,25 @@ let _idbPromise = null;
 let _offlineEpoch = 0;
 let _pendingPersistHandle = null;
 let _pendingPersistIsIdle = false;
+let _queueCache = null;
+let _queueCacheRaw = null;
+
+function writeQueue(queue) {
+  _queueCache = Array.isArray(queue) ? queue : [];
+  if (typeof localStorage !== 'undefined') {
+    _queueCacheRaw = JSON.stringify(_queueCache);
+    localStorage.setItem(STORAGE_QUEUE_KEY, _queueCacheRaw);
+  }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    if (!event || event.key === STORAGE_QUEUE_KEY || event.key === null) {
+      _queueCache = null;
+      _queueCacheRaw = null;
+    }
+  });
+}
 
 /**
  * Initializes IndexedDB for large, non-blocking offline storage (bypasses 5MB localStorage limit).
@@ -125,11 +144,14 @@ export function saveOfflineBootstrap(data) {
       _pendingPersistHandle = null;
       if (epoch !== _offlineEpoch) return;
       try {
-        const str = JSON.stringify(record);
-        // Quota guard: mobile Safari has a strict 5MB quota. If serialized state exceeds 3.5MB,
-        // bypass localStorage completely and rely exclusively on IndexedDB.
-        if (str.length > 3.5 * 1024 * 1024) {
-          console.warn('[Offline] Payload exceeds 3.5MB, bypassing localStorage and relying exclusively on IndexedDB');
+        // Strip static/verbose catalogs from localStorage mirror (full payload remains in IndexedDB)
+        const lsData = record.data && typeof record.data === 'object'
+          ? { ...record.data, permissionsCatalog: undefined, auditLogs: undefined }
+          : record.data;
+        const str = JSON.stringify({ ...record, data: lsData });
+        // Quota guard: lower cap to 1MB to avoid blocking main-thread stringify on mobile Safari
+        if (str.length > 1024 * 1024) {
+          console.warn('[Offline] Payload exceeds 1MB, bypassing localStorage and relying exclusively on IndexedDB');
           return;
         }
         localStorage.setItem(STORAGE_BOOTSTRAP_KEY, str);
@@ -179,6 +201,8 @@ export async function getOfflineBootstrapAsync() {
  */
 export async function clearOfflineBootstrap() {
   _offlineEpoch++;
+  _queueCache = null;
+  _queueCacheRaw = null;
   if (_pendingPersistHandle !== null) {
     if (_pendingPersistIsIdle && typeof cancelIdleCallback === 'function') {
       cancelIdleCallback(_pendingPersistHandle);
@@ -260,7 +284,10 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
           scrubbedQueue.push(m);
         }
         if (createdLocally) {
-          localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(scrubbedQueue));
+          const serializedScrubbed = JSON.stringify(scrubbedQueue);
+          localStorage.setItem(STORAGE_QUEUE_KEY, serializedScrubbed);
+          _queueCache = scrubbedQueue;
+          _queueCacheRaw = serializedScrubbed;
           emitQueueChange();
           return { id: 'compacted', compacted: true };
         }
@@ -292,7 +319,10 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
             }
             compacted.push(m);
           }
-          localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(compacted));
+          const serializedCompacted = JSON.stringify(compacted);
+          localStorage.setItem(STORAGE_QUEUE_KEY, serializedCompacted);
+          _queueCache = compacted;
+          _queueCacheRaw = serializedCompacted;
           emitQueueChange();
           return { id: 'compacted', compacted: true };
         }
@@ -329,15 +359,27 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
         body.items.forEach(i => itemMap.set(i.id, i));
         existing.body = { items: Array.from(itemMap.values()) };
         existing.createdAt = new Date().toISOString();
-        localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(queue));
+        writeQueue(queue);
         emitQueueChange();
         return existing;
       }
     }
 
-    // Outbox Compaction for Entity Updates (PATCH): coalesce successive edits to same entity
+    // Outbox Compaction for Entity Updates (PATCH): coalesce successive edits only when causal order is intact
     if (method === 'PATCH' && path !== '/api/tasks/reorder' && body && typeof body === 'object') {
-      const existingPatchIdx = queue.findIndex(m => m.method === 'PATCH' && m.path === path);
+      let existingPatchIdx = -1;
+      const isTaskEntityPatch = path.startsWith('/api/tasks/');
+      for (let idx = queue.length - 1; idx >= 0; idx--) {
+        const qItem = queue[idx];
+        if (qItem.method === 'PATCH' && qItem.path === path) {
+          existingPatchIdx = idx;
+          break;
+        }
+        // Stop searching across causal reorder barriers for task updates
+        if (isTaskEntityPatch && qItem.method === 'PATCH' && qItem.path === '/api/tasks/reorder') {
+          break;
+        }
+      }
       if (existingPatchIdx !== -1) {
         const existing = queue[existingPatchIdx];
         const mergedCf = (existing.body?.customFields || body.customFields)
@@ -345,7 +387,7 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
           : undefined;
         existing.body = { ...(existing.body || {}), ...body, ...(mergedCf ? { customFields: mergedCf } : {}) };
         existing.createdAt = new Date().toISOString();
-        localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(queue));
+        writeQueue(queue);
         emitQueueChange();
         return existing;
       }
@@ -362,7 +404,7 @@ export function enqueueOfflineMutation({ path, method = 'POST', body = null, des
       createdAt: new Date().toISOString()
     };
     queue.push(item);
-    localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(queue));
+    writeQueue(queue);
     emitQueueChange();
     console.log('[Offline Outbox] Enqueued mutation:', item);
     return item;
@@ -379,8 +421,20 @@ export function getPendingMutations() {
   if (typeof localStorage === 'undefined') return [];
   try {
     const raw = localStorage.getItem(STORAGE_QUEUE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    if (!raw) {
+      _queueCache = [];
+      _queueCacheRaw = null;
+      return _queueCache;
+    }
+    if (_queueCache !== null && raw === _queueCacheRaw) {
+      return _queueCache;
+    }
+    _queueCache = JSON.parse(raw);
+    _queueCacheRaw = raw;
+    return _queueCache;
   } catch (e) {
+    _queueCache = [];
+    _queueCacheRaw = null;
     return [];
   }
 }
@@ -389,6 +443,8 @@ export function getPendingMutations() {
  * Clears the pending mutations queue.
  */
 export function clearPendingMutations() {
+  _queueCache = [];
+  _queueCacheRaw = null;
   if (typeof localStorage === 'undefined') return;
   localStorage.removeItem(STORAGE_QUEUE_KEY);
   emitQueueChange();
@@ -413,9 +469,7 @@ export function recordDeadLetterMutation(item, reason, status = 400) {
     });
     if (list.length > 20) list.length = 20;
     localStorage.setItem(STORAGE_DEAD_LETTER_KEY, JSON.stringify(list));
-    if (typeof window !== 'undefined' && typeof window.recordBreadcrumb === 'function') {
-      window.recordBreadcrumb('offline.deadletter', `Rejected: ${item.method} ${item.path} (${status})`);
-    }
+    recordBreadcrumb('offline.deadletter', `Rejected: ${item.method} ${item.path} (${status})`);
   } catch (e) {
     console.warn('[Offline DeadLetter] Failed to record:', e.message);
   }
@@ -776,7 +830,10 @@ async function _internalSyncPendingMutations(apiFunction) {
           // Network dropped or transient server/rate-limit failure: preserve this item AND subsequent items in FIFO order
           const remaining = queue.slice(i);
           if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(remaining));
+            const serializedRemaining = JSON.stringify(remaining);
+            localStorage.setItem(STORAGE_QUEUE_KEY, serializedRemaining);
+            _queueCache = remaining;
+            _queueCacheRaw = serializedRemaining;
           }
           stoppedDueToNetwork = true;
           break;

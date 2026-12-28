@@ -5,10 +5,23 @@ function esc(val) {
   return String(val ?? '').replace(/[&<>'"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
 }
 
+export function getResendApiKey(env) {
+  const raw = String(env?.RESEND_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+  return raw.length >= 8 ? raw : '';
+}
+
+export function isEmailGatewayConfigured(env) {
+  return Boolean(getResendApiKey(env));
+}
+
+export function getAlertRecipientEmail(env) {
+  return String(env?.ALERT_EMAIL || env?.ADMIN_EMAIL || 'admin@darc-design.bond').trim();
+}
+
 export async function sendEmail(env, { to, subject, html, text, isDemo = false }) {
-  const apiKey = env?.RESEND_API_KEY;
-  const from = env?.EMAIL_FROM || 'DARC Incident Response <alerts@darc-design.bond>';
-  const rawRecipient = to || env?.ALERT_EMAIL || env?.ADMIN_EMAIL || 'admin@darc-design.bond';
+  const apiKey = getResendApiKey(env);
+  const from = String(env?.EMAIL_FROM || 'DARC Incident Response <alerts@darc-design.bond>').trim();
+  const rawRecipient = to || getAlertRecipientEmail(env);
   const sanitizeHeader = (v) => String(v ?? '').replace(/[\r\n]+/g, ' ').trim();
   const recipient = Array.isArray(rawRecipient)
     ? rawRecipient.map(sanitizeHeader).filter(Boolean)
@@ -93,7 +106,7 @@ export async function sendEmail(env, { to, subject, html, text, isDemo = false }
  * Builds and sends a rich HTML diagnostic email when an error or anomaly occurs.
  */
 export async function sendIncidentAlertEmail(env, incident) {
-  const recipient = env?.ALERT_EMAIL || env?.ADMIN_EMAIL || 'admin@darc-design.bond';
+  const recipient = getAlertRecipientEmail(env);
   const severityBadgeColor = incident.severity === 'critical' ? '#ef4444' : incident.severity === 'high' ? '#f59e0b' : '#3b82f6';
   const severityLabel = incident.severity === 'critical' ? 'حرج جداً (CRITICAL)' : incident.severity === 'high' ? 'مرتفع (HIGH)' : 'متوسط (MEDIUM)';
 

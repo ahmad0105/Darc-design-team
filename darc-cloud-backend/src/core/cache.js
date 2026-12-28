@@ -24,6 +24,11 @@ export function getCacheVersion() {
   return _cacheVersion;
 }
 
+export function bumpOrgCatalogVersion() {
+  _cacheVersion++;
+  return _cacheVersion;
+}
+
 export async function getUserTokenRecord(supabase, userId) {
   const now = Date.now();
   if (!supabase || !userId) {
@@ -35,10 +40,28 @@ export async function getUserTokenRecord(supabase, userId) {
     return cached;
   }
   try {
-    let userRes = await supabase.from('users').select('status, role_id, token_version, custom_fields').eq('id', userId).maybeSingle();
-    if (userRes?.error && (userRes.error.code === '42703' || userRes.error.code === 'PGRST204' || String(userRes.error.message || '').includes('token_version'))) {
-      userRes = await supabase.from('users').select('status, role_id, custom_fields').eq('id', userId).maybeSingle();
-    }
+    const fetchUser = async () => {
+      let userRes = await supabase.from('users').select('status, role_id, token_version, custom_fields').eq('id', userId).maybeSingle();
+      if (userRes?.error && (userRes.error.code === '42703' || userRes.error.code === 'PGRST204' || String(userRes.error.message || '').includes('token_version'))) {
+        userRes = await supabase.from('users').select('status, role_id, custom_fields').eq('id', userId).maybeSingle();
+      }
+      return userRes;
+    };
+    const fetchRevocations = async () => {
+      try {
+        const revTable = supabase.from?.('revoked_sessions');
+        if (!revTable || typeof revTable.select !== 'function') return null;
+        let query = revTable.select('jti, sid, expires_at').eq('user_id', userId);
+        if (query && typeof query.gt === 'function') {
+          query = query.gt('expires_at', new Date(now).toISOString());
+        }
+        return await query;
+      } catch (_) {
+        return null;
+      }
+    };
+
+    const [userRes, revRes] = await Promise.all([fetchUser(), fetchRevocations()]);
     const { data, error } = userRes || {};
     if (error) {
       return { ver: 0, status: 'inactive', roleId: 'team_member', transientError: true, time: now };
@@ -57,25 +80,16 @@ export async function getUserTokenRecord(supabase, userId) {
       : [];
     const revokedSids = new Set();
 
-    // Also load durable revocations from public.revoked_sessions (if table exists)
-    try {
-      const revTable = supabase.from?.('revoked_sessions');
-      if (revTable && typeof revTable.select === 'function') {
-        const revRes = await revTable
-          .select('jti, sid, expires_at')
-          .eq('user_id', userId);
-        if (!revRes?.error && Array.isArray(revRes?.data)) {
-          for (const row of revRes.data) {
-            const expMs = row.expires_at ? Date.parse(row.expires_at) : Infinity;
-            if (Number.isFinite(expMs) && expMs <= now) continue;
-            if (row.jti && !revokedJtis.some((r) => r.jti === row.jti)) {
-              revokedJtis.push({ jti: row.jti, exp: Math.floor(expMs / 1000) });
-            }
-            if (row.sid) revokedSids.add(row.sid);
-          }
+    if (!revRes?.error && Array.isArray(revRes?.data)) {
+      for (const row of revRes.data) {
+        const expMs = row.expires_at ? Date.parse(row.expires_at) : Infinity;
+        if (Number.isFinite(expMs) && expMs <= now) continue;
+        if (row.jti && !revokedJtis.some((r) => r.jti === row.jti)) {
+          revokedJtis.push({ jti: row.jti, exp: Math.floor(expMs / 1000) });
         }
+        if (row.sid) revokedSids.add(row.sid);
       }
-    } catch (_) {}
+    }
 
     const record = { ver, status, roleId, revokedJtis, revokedSids: Array.from(revokedSids), time: now };
     _userTokenVersions.set(userId, record);

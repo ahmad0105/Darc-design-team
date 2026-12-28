@@ -6,7 +6,7 @@ import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.
 import { hasPermission } from '../../utils/permissions.js';
 import { computeClientFingerprint, computeDeviceFingerprint, runInBackground } from '../../core/security.js';
 import { autoTranslateEntity } from '../../core/translate.service.js';
-import { sendEmail } from '../email/email.service.js';
+import { sendEmail, isEmailGatewayConfigured } from '../email/email.service.js';
 import { hashPassword as hashPasswordV2, validatePasswordStrength, incrementUserTokenVersion } from '../auth/password.utils.js';
 
 const isValidEntityId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(id);
@@ -626,6 +626,7 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
   `;
 
   let emailSent = false;
+  let emailError = null;
   try {
     const emailRes = await sendEmail(c.env, {
       to: user.email,
@@ -633,19 +634,29 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
       html,
       text: `مرحباً ${userName}،\n\nتمت دعوتك للانضمام إلى منصة DARC Design Team. يرجى تفعيل حسابك من خلال الرابط التالي:\n${activateUrl}`
     });
-    emailSent = emailRes.success;
+    emailSent = Boolean(emailRes.success && !emailRes.simulated);
+    if (!emailRes.success) {
+      emailError = emailRes.error || 'تعذر إرسال البريد عبر مزود الخدمة.';
+    }
   } catch (err) {
+    emailError = err.message;
     console.warn('[Invite Email Error]', err.message);
   }
 
   runInBackground(c, logAudit(supabase, { userId: currentUserId, action: 'invite_user', entityType: 'user', entityId: targetId }).catch(() => {}));
 
+  const emailConfigured = isEmailGatewayConfigured(c.env);
   return c.json({
     ok: true,
     emailSent,
-    emailConfigured: Boolean(c.env?.RESEND_API_KEY),
+    emailConfigured,
+    ...(emailError ? { emailError } : {}),
     ...(emailSent ? {} : { inviteUrl: activateUrl }),
-    message: emailSent ? 'تم إرسال رابط التفعيل إلى بريد المستخدم بنجاح.' : 'تم إنشاء رابط الدعوة والتفعيل بنجاح.'
+    message: emailSent
+      ? 'تم إرسال رابط التفعيل إلى بريد المستخدم بنجاح.'
+      : (emailConfigured
+          ? 'تم إنشاء رابط الدعوة، لكن تعذر إرسال البريد عبر مزود الخدمة.'
+          : 'تم إنشاء رابط الدعوة والتفعيل بنجاح.')
   });
 });
 

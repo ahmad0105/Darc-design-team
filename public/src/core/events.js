@@ -2382,12 +2382,32 @@ export async function handleClick(event) {
     return;
   }
 
-  if (action === 'invite-user') { 
+  if (action === 'invite-user') {
     if (!isAdmin() && !can('manage_users')) {
       showToast(choose('غير مصرح لك بإرسال دعوات للمستخدمين.', 'Permission denied to invite users.'), true);
       return;
     }
-    try { const result = await api(`/api/users/${target.dataset.userId}/invite`, { method: 'POST' }); await refreshView(); showToast(result.emailConfigured ? choose('تم إرسال الدعوة.', 'Invitation sent.') : choose('تم تجهيز الدعوة، لكن مزود البريد غير مكوّن.', 'Invite prepared, but the email provider is not configured.')); } catch (error) { showToast(error.message, true); } return; 
+    try {
+      const result = await api(`/api/users/${target.dataset.userId}/invite`, { method: 'POST' });
+      await refreshView();
+      if (result?.emailSent) {
+        showToast(choose('تم إرسال الدعوة إلى بريد المستخدم بنجاح.', 'Invitation email sent successfully.'));
+      } else if (result?.emailConfigured) {
+        const reason = result?.emailError ? ` (${result.emailError})` : '';
+        showToast(
+          choose(
+            `تم تجهيز رابط الدعوة، لكن فشل إرسال البريد عبر Resend${reason}.`,
+            `Invite prepared, but email delivery via Resend failed${reason}.`
+          ),
+          true
+        );
+      } else {
+        showToast(choose('تم تجهيز الدعوة، لكن مزود البريد غير مكوّن.', 'Invite prepared, but the email provider is not configured.'));
+      }
+    } catch (error) {
+      showToast(error.message, true);
+    }
+    return;
   }
   if (action === 'deactivate-user') { 
     if (!isAdmin() && !can('manage_users')) {
@@ -2596,7 +2616,12 @@ export async function handleClick(event) {
     }
     try {
       const res = await api('/api/telemetry/test-email', { method: 'POST' });
-      if (res?.simulated === true) {
+      if (res?.ok === false || res?.success === false) {
+        showToast(
+          res?.error || choose('تعذر إرسال رسالة الاختبار البريدية عبر مزود البريد.', 'Failed to dispatch test alert email via email provider.'),
+          true
+        );
+      } else if (res?.simulated === true) {
         showToast(
           choose(
             'تمت محاكاة بريد التنبيه في وضع الساندبوكس فقط لأن مفتاح RESEND_API_KEY غير مهيّأ على الخادم.',

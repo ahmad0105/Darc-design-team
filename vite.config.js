@@ -33,7 +33,7 @@ export default defineConfig({
     outDir: resolve(__dirname, 'dist'),
     emptyOutDir: true,
     target: 'es2022',
-    cssTarget: ['chrome80', 'safari13', 'firefox78'],
+    cssTarget: ['chrome94', 'safari15.4', 'firefox93'],
     sourcemap: false,
     cssMinify: true,
     minify: 'esbuild',

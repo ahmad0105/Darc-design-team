@@ -41,6 +41,34 @@
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
 
+# Pre-boot script: validate freshness to match HTML entry point
+[[headers]]
+  for = "/preboot.js"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+# Fonts & static image assets
+[[headers]]
+  for = "/fonts/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+    Access-Control-Allow-Origin = "*"
+
+[[headers]]
+  for = "/*.svg"
+  [headers.values]
+    Cache-Control = "public, max-age=2592000, immutable"
+
+[[headers]]
+  for = "/*.png"
+  [headers.values]
+    Cache-Control = "public, max-age=2592000, immutable"
+
+[[headers]]
+  for = "/*.webp"
+  [headers.values]
+    Cache-Control = "public, max-age=2592000, immutable"
+
 # Content-Hashed Assets: Can be safely cached permanently
 [[headers]]
   for = "/assets/*"

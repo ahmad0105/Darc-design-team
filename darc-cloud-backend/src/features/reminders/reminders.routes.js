@@ -135,7 +135,7 @@ app.post('/', async (c) => {
         const newEntry = { id, remindAt, noteAr, createdBy: userId, createdAt: new Date().toISOString() };
         const updatedList = [...existingReminders.filter(r => r.id !== id), newEntry];
         const fields = { ...(task.custom_fields || {}), reminders: updatedList };
-        const { error: cfErr } = await supabase.from('tasks').update({ custom_fields: fields }).eq('id', body.taskId);
+        const { error: cfErr } = await supabase.from('tasks').update({ custom_fields: fields }).eq('id', body.taskId).is('deleted_at', null);
         if (!cfErr) {
           invalidateBootstrapCache();
         }
@@ -255,10 +255,10 @@ app.delete('/:id', async (c) => {
 
   // Also remove from task custom_fields if applicable
   if (reminder.task_id) {
-    const { data: task } = await supabase.from('tasks').select('custom_fields').eq('id', reminder.task_id).maybeSingle();
+    const { data: task } = await supabase.from('tasks').select('custom_fields').eq('id', reminder.task_id).is('deleted_at', null).maybeSingle();
     if (task && Array.isArray(task.custom_fields?.reminders)) {
       const filtered = task.custom_fields.reminders.filter(r => r.id !== id);
-      const { error: cfErr } = await supabase.from('tasks').update({ custom_fields: { ...task.custom_fields, reminders: filtered } }).eq('id', reminder.task_id);
+      const { error: cfErr } = await supabase.from('tasks').update({ custom_fields: { ...task.custom_fields, reminders: filtered } }).eq('id', reminder.task_id).is('deleted_at', null);
       if (!cfErr) invalidateBootstrapCache();
     }
   }

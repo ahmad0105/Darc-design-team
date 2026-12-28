@@ -23,6 +23,11 @@ import {
 } from '../darc-cloud-backend/src/features/telemetry/telemetry.service.js';
 import { inferServiceFromPath } from '../darc-cloud-backend/src/core/errors.js';
 import { sanitizeUserCustomFields } from '../darc-cloud-backend/src/utils/transformers.js';
+import {
+  getResendApiKey,
+  isEmailGatewayConfigured,
+  getAlertRecipientEmail
+} from '../darc-cloud-backend/src/features/email/email.service.js';
 
 const TEST_JWT_SECRET = 'test_darc_security_secret_2026_very_long_key';
 
@@ -170,6 +175,24 @@ function createMockSupabase(initialUsers = {}, companySettings = {}) {
           return { data: null, error: null };
         }
       };
+    }
+
+    if (table === 'roles') {
+      const rolesMap = new Map([
+        ['admin', { id: 'admin', permissions: ['*'] }],
+        ['architect', { id: 'architect', permissions: ['view_projects', 'edit_tasks'] }],
+        ['team_member', { id: 'team_member', permissions: ['view_projects'] }]
+      ]);
+      const makeRoleBuilder = (filters = {}) => ({
+        select: () => makeRoleBuilder(filters),
+        eq: (col, val) => makeRoleBuilder({ ...filters, [col]: val }),
+        maybeSingle: async () => {
+          const match = filters.id ? (rolesMap.get(filters.id) || null) : null;
+          return { data: match, error: null };
+        },
+        then: (resolve) => resolve({ data: Array.from(rolesMap.values()), error: null })
+      });
+      return makeRoleBuilder();
     }
 
     return {
@@ -602,5 +625,95 @@ test('--- Security: Recent Login Devices, Impersonation Exclusion, Channel Healt
       errorMessage: 'Simulated demo error'
     });
     assert.strictEqual(insertedNotifs.length, 1, 'Demo error must NEVER notify real developer account');
+  });
+
+  await t.test('9. Email alerting: honest failure propagation, trimmed RESEND_API_KEY, ADMIN_EMAIL fallback, and inviteUrl when unconfigured', async () => {
+    // 1. Key trimming & recipient resolution parity
+    assert.strictEqual(getResendApiKey({ RESEND_API_KEY: '  "re_test_12345678"  ' }), 're_test_12345678');
+    assert.strictEqual(isEmailGatewayConfigured({ RESEND_API_KEY: '   ' }), false);
+    assert.strictEqual(isEmailGatewayConfigured({ RESEND_API_KEY: 're_valid_key_123' }), true);
+    assert.strictEqual(getAlertRecipientEmail({ ADMIN_EMAIL: 'owner@example.com' }), 'owner@example.com');
+    assert.strictEqual(getAlertRecipientEmail({ ALERT_EMAIL: 'alerts@example.com', ADMIN_EMAIL: 'owner@example.com' }), 'alerts@example.com');
+    assert.strictEqual(getAlertRecipientEmail({}), 'admin@darc-design.bond');
+
+    const db = createMockSupabase({
+      usr_ahmad: { id: 'usr_ahmad', name: 'Ahmad', email: 'ahmad@darc-design.bond', role_id: 'admin', status: 'active', custom_fields: { tokenVersion: 1 } },
+      usr_pending_inv: { id: 'usr_pending_inv', name: 'New Member', email: 'member@darc-design.bond', role_id: 'architect', status: 'pending', custom_fields: { tokenVersion: 1 } }
+    });
+    const adminToken = await sign({
+      userId: 'usr_ahmad',
+      roleId: 'admin',
+      v: 1,
+      jti: 'jti-email-test-1',
+      exp: Math.floor(Date.now() / 1000) + 3600
+    }, TEST_JWT_SECRET, 'HS256');
+
+    // 2. Simulated incident email MUST record sent: false (never true in sandbox)
+    const simInc = await recordErrorIncident({ _db: db }, {
+      userId: 'usr_ahmad',
+      isDemo: false,
+      errorType: 'SimEmailCheck',
+      errorMessage: 'Check simulated emailAlert.sent flag'
+    });
+    assert.strictEqual(simInc.incident.emailAlert.status, 'simulated_sandbox');
+    assert.strictEqual(simInc.incident.emailAlert.sent, false, 'Simulated email must set sent: false');
+
+    // 3. POST /api/users/:id/invite without RESEND_API_KEY returns emailSent: false AND exposes inviteUrl
+    const inviteRes = await worker.fetch(new Request('https://api.darc-design.bond/api/users/usr_pending_inv/invite', {
+      method: 'POST',
+      headers: {
+        'Cookie': `__Host-darc_session=${adminToken}`,
+        'Origin': 'https://panel.darc-design.bond',
+        'Content-Type': 'application/json'
+      }
+    }), { _db: db, JWT_SECRET: TEST_JWT_SECRET });
+    assert.strictEqual(inviteRes.status, 200);
+    const inviteJson = await inviteRes.json();
+    assert.strictEqual(inviteJson.emailConfigured, false);
+    assert.strictEqual(inviteJson.emailSent, false, 'Simulated invite MUST NOT report emailSent: true');
+    assert.ok(typeof inviteJson.inviteUrl === 'string' && inviteJson.inviteUrl.includes('activate'), 'inviteUrl must be returned when email is not genuinely sent');
+
+    // 4. POST /api/telemetry/test-email propagates Resend failure as HTTP 502 with ok: false
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).includes('api.resend.com/emails')) {
+        assert.strictEqual(opts.headers.Authorization, 'Bearer re_test_key_999999', 'RESEND_API_KEY must be trimmed before Bearer header');
+        return new Response(JSON.stringify({ message: 'The darc-design.bond domain is not verified.' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return origFetch(url, opts);
+    };
+    try {
+      const testEmailRes = await worker.fetch(new Request('https://api.darc-design.bond/api/telemetry/test-email', {
+        method: 'POST',
+        headers: {
+          'Cookie': `__Host-darc_session=${adminToken}`,
+          'Origin': 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ to: 'owner@example.com' })
+      }), {
+        _db: db,
+        JWT_SECRET: TEST_JWT_SECRET,
+        RESEND_API_KEY: '  re_test_key_999999  ',
+        ADMIN_EMAIL: 'owner@example.com'
+      });
+      assert.strictEqual(testEmailRes.status, 502, 'Resend failure must return HTTP 502 instead of false 200');
+      const testEmailJson = await testEmailRes.json();
+      assert.strictEqual(testEmailJson.ok, false);
+      assert.strictEqual(testEmailJson.success, false);
+      assert.match(testEmailJson.error, /not verified/i);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 5. Frontend handles emailSent, test-email failure, and failed incident receipt explicitly
+    const eventsSrc = fs.readFileSync('public/src/core/events.js', 'utf8');
+    const diagSrc = fs.readFileSync('public/src/features/settings/diagnostics.js', 'utf8');
+    assert.match(eventsSrc, /if \(result\?\.emailSent\)/);
+    assert.match(eventsSrc, /if \(res\?\.ok === false \|\| res\?\.success === false\)/);
+    assert.match(diagSrc, /inc\.emailAlert\?\.status === 'failed'/);
   });
 });

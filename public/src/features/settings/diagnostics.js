@@ -683,7 +683,13 @@ function renderDiagnosticsInnerHtml() {
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                   <span style="display:inline-flex;align-items:center;">${icon('mail', 13)}</span>
                   <span>${choose('حالة بريد التنبيه للإدارة:', 'Admin Alert Email:')}</span>
-                  <strong style="color:var(--teal);">${isDemo ? choose('محاكاة الساندبوكس', 'Simulated Sandbox') : (inc.emailAlert?.status === 'delivered' ? choose('تم التسليم للبريد بنجاح', 'Delivered') : choose('مسجل على الخادم', 'Logged on Server'))}</strong>
+                  ${isDemo
+                    ? `<strong style="color:var(--teal);">${choose('محاكاة الساندبوكس', 'Simulated Sandbox')}</strong>`
+                    : (inc.emailAlert?.status === 'delivered'
+                        ? `<strong style="color:var(--teal);">${choose('تم التسليم للبريد بنجاح', 'Delivered')}</strong>`
+                        : (inc.emailAlert?.status === 'failed'
+                            ? `<strong style="color:#dc2626;">${choose('فشل التسليم للبريد', 'Delivery Failed')}${inc.emailAlert?.error ? `: ${esc(inc.emailAlert.error)}` : ''}</strong>`
+                            : `<strong style="color:var(--muted);">${choose('مسجل على الخادم (بدون إرسال بريدي)', 'Logged on Server (No Email)')}</strong>`))}
                   <span style="font-family:var(--font-mono);" dir="ltr">(${esc(isDemo ? 'demo-alerts@darc.demo' : (inc.emailAlert?.deliveredTo || stats.alertEmailRecipient))})</span>
                 </div>
                 <div>

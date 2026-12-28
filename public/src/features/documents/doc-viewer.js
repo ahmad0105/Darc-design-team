@@ -232,7 +232,7 @@ export async function downloadDocument(docId) {
             'تم حذف هذا الملف من Google Drive وتمت مزامنة القائمة تلقائياً.',
             'This file was deleted from Google Drive and the list has been synced.'
           ), true);
-          if (typeof window.render === 'function') window.render();
+          if (typeof window.renderView === 'function') window.renderView(true);
           return;
         }
         if (res.ok) {
@@ -367,7 +367,7 @@ async function fetchDocumentStreamBlob(doc, signal = null) {
         'تم حذف هذا الملف من Google Drive وتمت مزامنة القائمة تلقائياً.',
         'This file was deleted from Google Drive and the list has been synced.'
       ), true);
-      if (typeof window.render === 'function') window.render();
+      if (typeof window.renderView === 'function') window.renderView(true);
       return {
         ok: false,
         status: 410,
