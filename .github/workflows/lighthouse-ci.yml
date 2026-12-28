@@ -32,5 +32,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lighthouse-report
-          path: .lighthouseci
+          path: lighthouse-report
+          include-hidden-files: true
           retention-days: 14
