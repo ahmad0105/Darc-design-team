@@ -22,15 +22,28 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      - name: Run Semgrep Security Rules
+      - name: Run Full Semgrep Report (ERROR + WARNING)
         run: >
           semgrep scan
           --config p/javascript
+          --config p/nodejs
           --config p/security-audit
           --config p/owasp-top-ten
           --exclude dist
           --exclude node_modules
           --exclude public/src/styles-backup-baseline
-          --error
+          public/src darc-cloud-backend/src
+
+      - name: Enforce Blocking Gate on ERROR Severity
+        run: >
+          semgrep scan
+          --config p/javascript
+          --config p/nodejs
+          --config p/security-audit
+          --config p/owasp-top-ten
+          --exclude dist
+          --exclude node_modules
+          --exclude public/src/styles-backup-baseline
           --severity ERROR
+          --error
           public/src darc-cloud-backend/src

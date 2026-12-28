@@ -17,6 +17,7 @@
     "test:visual:update": "node test/e2e/visual.mjs --update",
     "test:integration": "node --test test/integration/*.integration.test.mjs",
     "test:mutation": "npx --yes @stryker-mutator/core run",
+    "test:lhci": "npx --yes @lhci/cli@0.15.x autorun",
     "knip": "knip --reporter compact",
     "typecheck": "tsc -p tsconfig.checkjs.json",
     "audit": "npm audit --omit=dev --audit-level=high && npm --prefix darc-cloud-backend audit --omit=dev --audit-level=high",
