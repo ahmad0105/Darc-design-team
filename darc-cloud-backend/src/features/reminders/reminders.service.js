@@ -40,12 +40,16 @@ export async function processDueReminders(supabase) {
         }
 
         const targetUser = userMap.get(rem.user_id);
-        if (usersRes.data && (!targetUser || targetUser.deleted_at || targetUser.status !== 'active')) {
+        if (!usersRes.error && Array.isArray(usersRes.data) && (!targetUser || targetUser.deleted_at || targetUser.status !== 'active')) {
           try { await supabase.from('reminders').delete().eq('id', rem.id).eq('is_sent', false); } catch {}
           continue;
         }
 
         if (rem.task_id) {
+          // Never delete reminders if the tasks lookup failed transiently
+          if (tasksRes.error || !Array.isArray(tasksRes.data)) {
+            continue;
+          }
           const linkedTask = taskMap.get(rem.task_id);
           if (!linkedTask || linkedTask.deleted_at || linkedTask.status === 'done' || linkedTask.status === 'canceled') {
             try { await supabase.from('reminders').delete().eq('id', rem.id).eq('is_sent', false); } catch {}

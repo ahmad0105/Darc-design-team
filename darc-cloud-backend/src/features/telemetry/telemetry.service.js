@@ -1,7 +1,7 @@
 // Telemetry, Visitor Geolocation, Error Diagnostics & Automated Incident Alerting Service
 import crypto from 'node:crypto';
 import { createNotification, resolveDeveloperAccountId } from '../notifications/notifications.service.js';
-import { sendIncidentAlertEmail, sendEmail, isEmailGatewayConfigured, getAlertRecipientEmail } from '../email/email.service.js';
+import { sendIncidentAlertEmail, isEmailGatewayConfigured, getAlertRecipientEmail } from '../email/email.service.js';
 import { getDB } from '../../core/db.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 

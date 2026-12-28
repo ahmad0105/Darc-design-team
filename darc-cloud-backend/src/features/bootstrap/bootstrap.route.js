@@ -41,6 +41,7 @@ import { getBootstrapCache, setBootstrapCache, fetchBootstrapWithCoalescing, get
 import { getDemoPayload, getDemoVersion } from '../demo/demo.service.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
 import { isEmailGatewayConfigured } from '../email/email.service.js';
+import { maskStealthTask, maskStealthDocument, maskStealthProject } from '../../utils/stealth.js';
 
 const app = new Hono();
 
@@ -352,7 +353,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
       }
       return null;
     };
-    const exposedTasks = (isAhmad ? tasks : tasks.map(t => (t.assignee_id === 'usr_ahmad' ? { ...t, assignee_id: null } : t))).map(t => {
+    const exposedTasks = tasks.map(t => maskStealthTask(t, isAhmad)).map(t => {
       const candidates = [t.sort_order, t.sortOrder, t.custom_fields?.sortOrder, t.custom_fields?.sort_order];
       let sortOrder = 0;
       for (const cand of candidates) {
@@ -454,9 +455,9 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
       company: toCamelCase(exposedCompany),
       user: toCamelCase(currentUser),
       role: toCamelCase(userRole || {}),
-      projects: toCamelCase(projects),
+      projects: toCamelCase(projects.map(p => maskStealthProject(p, isAhmad))),
       tasks: toCamelCase(exposedTasks),
-      documents: toCamelCase(activeDocuments),
+      documents: toCamelCase(activeDocuments.map(d => maskStealthDocument(d, isAhmad))),
       comments: toCamelCase(isAhmad ? comments : comments.filter(cm => cm.user_id !== 'usr_ahmad')),
       templates: toCamelCase(templates),
       users: exposedUsers,

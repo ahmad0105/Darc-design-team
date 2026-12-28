@@ -5,6 +5,7 @@ import { toCamelCase } from '../../utils/transformers.js';
 import { createNotification, createBatchNotifications } from '../notifications/notifications.service.js';
 import { invalidateBootstrapCache, getCachedRoles } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
+import { isStealthUser, maskStealthTask } from '../../utils/stealth.js';
 import { runInBackground } from '../../core/security.js';
 import { autoTranslateTaskFields } from '../../core/translate.service.js';
 import { trashGoogleDriveFile, extractDriveFileId } from '../../core/gdrive.js';
@@ -295,13 +296,10 @@ app.get('/', async (c) => {
   const { data, error } = await query;
   if (error) throw error;
 
-  const isAhmad = userId === 'usr_ahmad';
+  const isAhmad = isStealthUser(userId);
   const safeTasks = (data || [])
     .filter(t => !String(t.id || '').startsWith('tsk_demo_') && !String(t.project_id || '').startsWith('prj_demo_'))
-    .map(t => {
-      const sanitized = (!isAhmad && t.assignee_id === 'usr_ahmad') ? { ...t, assignee_id: null } : t;
-      return formatTaskForResponse(sanitized);
-    })
+    .map(t => formatTaskForResponse(maskStealthTask(t, isAhmad)))
     .sort((a, b) => {
       const diff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
       if (diff !== 0) return diff;
@@ -1283,7 +1281,7 @@ app.get('/:id', async (c) => {
     return c.json({ error: 'غير مصرح' }, 403);
   }
 
-  const safeTask = (userId !== 'usr_ahmad' && task.assignee_id === 'usr_ahmad') ? { ...task, assignee_id: null } : task;
+  const safeTask = maskStealthTask(task, isStealthUser(userId));
   return c.json(formatTaskForResponse(safeTask));
 });
 

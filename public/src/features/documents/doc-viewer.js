@@ -101,6 +101,8 @@ export async function handleCopyDocLink(doc, btnElement = null) {
   }
 }
 
+const _downloadBlobUrls = new Set();
+
 /**
  * Universal Document Downloader
  */
@@ -198,7 +200,6 @@ export async function downloadDocument(docId) {
 }
 
 const _activeBlobUrls = new Set();
-const _downloadBlobUrls = new Set();
 let _previewOpenerEl = null;
 
 export function registerActiveBlobUrl(url) {

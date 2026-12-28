@@ -1,10 +1,10 @@
 import { state } from './state.js';
 import { api, invalidateBootstrapEtag } from './api.js';
-import { can, isAdmin, choose, t, esc, icon, avatar, roleName, currentViewTitle, hasSessionIndicator } from './utils.js';
-import { saveOfflineBootstrap, getOfflineBootstrap, getOfflineBootstrapAsync, clearOfflineBootstrap, getPendingMutations, isOnline } from './offline.js';
+import { can, isAdmin, choose, esc, icon, currentViewTitle, hasSessionIndicator } from './utils.js';
+import { saveOfflineBootstrap, getOfflineBootstrap, getOfflineBootstrapAsync, clearOfflineBootstrap, getPendingMutations } from './offline.js';
 import { showToast, hideSplashScreen } from '../shared/ui.js';
 import { recordBreadcrumb } from './telemetry.js';
-import { renderNavbar, renderSyncIndicator, initSyncIndicatorListener, updateNavbarTitle } from '../shared/navbar.js';
+import { renderNavbar, initSyncIndicatorListener } from '../shared/navbar.js';
 import { renderSidebar, renderSidebarBackdrop } from '../shared/sidebar.js';
 import { renderCache } from './render-cache.js';
 

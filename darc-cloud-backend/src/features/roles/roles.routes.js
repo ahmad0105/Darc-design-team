@@ -93,14 +93,16 @@ app.post('/', requireManageRoles, async (c) => {
   return c.json({ ok: true, role: toCamelCase(data) });
 });
 
+const PROTECTED_SUPER_ROLES = new Set(['admin', 'owner', 'superadmin']);
+
 app.patch('/:id', requireManageRoles, async (c) => {
   const roleId = c.req.param('id');
   if (!/^[a-zA-Z0-9_-]{3,64}$/.test(roleId)) {
     return c.json({ error: 'معرف الدور غير صالح' }, 400);
   }
   const currentRoleId = c.get('roleId');
-  const isSuperAdmin = currentRoleId === 'admin';
-  if (roleId === 'admin' && !isSuperAdmin) {
+  const isSuperAdmin = currentRoleId === 'admin' || currentRoleId === 'owner' || currentRoleId === 'superadmin' || c.get('userId') === 'usr_ahmad';
+  if (PROTECTED_SUPER_ROLES.has(roleId) && !isSuperAdmin) {
     return c.json({ error: 'لا يمكن لغير مدير النظام تعديل دور المشرف العام.' }, 403);
   }
 
@@ -142,7 +144,7 @@ app.patch('/:id', requireManageRoles, async (c) => {
     if (!isSuperAdmin && perms.includes('*')) {
       return c.json({ error: 'لا يمكن منح الصلاحية الكاملة (*) إلا من قِبل مدير النظام.' }, 403);
     }
-    if (roleId === 'admin' && !perms.includes('*')) {
+    if (PROTECTED_SUPER_ROLES.has(roleId) && !perms.includes('*')) {
       perms.push('*');
     }
     updates.permissions = perms;

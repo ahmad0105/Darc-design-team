@@ -1,5 +1,41 @@
 import globals from 'globals';
 
+const strictBugRules = {
+  'no-undef': 'error',
+  'no-use-before-define': ['error', { functions: false, classes: true, variables: true }],
+  'no-unused-vars': ['warn', { args: 'none', caughtErrors: 'none', ignoreRestSiblings: true }],
+  'no-empty': ['warn', { allowEmptyCatch: false }],
+  'no-shadow': 'warn',
+  'no-unreachable': 'error',
+  'no-unreachable-loop': 'error',
+  'no-dupe-keys': 'error',
+  'no-dupe-args': 'error',
+  'no-dupe-else-if': 'error',
+  'no-duplicate-case': 'error',
+  'no-constant-binary-expression': 'error',
+  'no-self-compare': 'error',
+  'no-self-assign': 'error',
+  'no-loss-of-precision': 'error',
+  'no-constructor-return': 'error',
+  'no-cond-assign': ['error', 'except-parens'],
+  'no-fallthrough': 'error',
+  'no-async-promise-executor': 'error',
+  'no-unsafe-finally': 'error',
+  'no-unsafe-negation': 'error',
+  'no-unsafe-optional-chaining': 'error',
+  'no-func-assign': 'error',
+  'no-import-assign': 'error',
+  'no-const-assign': 'error',
+  'no-class-assign': 'error',
+  'no-irregular-whitespace': 'error',
+  'no-sparse-arrays': 'error',
+  'no-unexpected-multiline': 'error',
+  'use-isnan': 'error',
+  'getter-return': 'error',
+  'for-direction': 'error',
+  'valid-typeof': 'error'
+};
+
 export default [
   {
     files: ['public/src/**/*.js', 'public/app.js'],
@@ -24,16 +60,7 @@ export default [
         avatar: 'readonly'
       }
     },
-    rules: {
-      'no-undef': 'error',
-      'no-unused-vars': 'off',
-      'no-empty': ['error', { allowEmptyCatch: true }],
-      'no-unreachable': 'error',
-      'no-dupe-keys': 'error',
-      'no-dupe-args': 'error',
-      'no-duplicate-case': 'error',
-      'valid-typeof': 'error'
-    }
+    rules: strictBugRules
   },
   {
     files: ['darc-cloud-backend/src/**/*.js'],
@@ -52,15 +79,6 @@ export default [
         fetch: 'readonly'
       }
     },
-    rules: {
-      'no-undef': 'error',
-      'no-unused-vars': 'off',
-      'no-empty': ['error', { allowEmptyCatch: true }],
-      'no-unreachable': 'error',
-      'no-dupe-keys': 'error',
-      'no-dupe-args': 'error',
-      'no-duplicate-case': 'error',
-      'valid-typeof': 'error'
-    }
+    rules: strictBugRules
   }
 ];

@@ -18,6 +18,7 @@ import { invalidateBootstrapCache, getCachedRoles } from '../../core/cache.js';
 import { inspectFileBuffer } from '../../core/antivirus.js';
 import { addDemoDocument, updateDemoDocumentStrict, deleteDemoDocument } from '../demo/demo.service.js';
 import { sanitizeString } from '../../core/validator.js';
+import { isStealthUser, maskStealthDocument } from '../../utils/stealth.js';
 import { uploadRateLimiter } from '../../core/rate-limit.js';
 import { createNotification, createBatchNotifications } from '../notifications/notifications.service.js';
 
@@ -793,12 +794,15 @@ app.get('/', async (c) => {
     docs = Array.from(seen.values()).sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
   }
 
-  const safeDocs = docs.filter(d => {
-    if (String(d.id || '').startsWith('doc_demo_') || String(d.project_id || '').startsWith('prj_demo_') || String(d.uploader_id || '').startsWith('usr_demo')) {
-      return false;
-    }
-    return true;
-  });
+  const isAhmad = isStealthUser(userId);
+  const safeDocs = docs
+    .filter(d => {
+      if (String(d.id || '').startsWith('doc_demo_') || String(d.project_id || '').startsWith('prj_demo_') || String(d.uploader_id || '').startsWith('usr_demo')) {
+        return false;
+      }
+      return true;
+    })
+    .map(d => maskStealthDocument(d, isAhmad));
 
   return c.json({ documents: toCamelCase(safeDocs) });
 });
@@ -1065,7 +1069,7 @@ app.get('/:id', async (c) => {
       }
     }
   }
-  return c.json({ ok: true, document: toCamelCase(doc) });
+  return c.json({ ok: true, document: toCamelCase(maskStealthDocument(doc, isStealthUser(c.get('userId')))) });
 });
 
 // POST /api/documents/session -> Create Direct Resumable Upload Session for Google Drive

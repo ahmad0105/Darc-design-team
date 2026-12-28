@@ -2,9 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { setSessionCookie, clearSessionCookie, getSessionToken } from './core/cookie.js';
 import { sign, verify } from 'hono/jwt';
-import { createClient } from '@supabase/supabase-js';
 import crypto from 'node:crypto';
-import { Buffer } from 'node:buffer';
 
 // Feature imports
 import projectsApp      from './features/projects/projects.routes.js';
@@ -37,9 +35,9 @@ import { verifyPassword, hashPassword, needsPasswordRehash, persistSessionRevoca
 // Core Security, Error Resilience & Performance
 import { createErrorHandler } from './core/errors.js';
 import { securityHeadersMiddleware, csrfGuardMiddleware, correlationIdMiddleware, payloadLimitMiddleware, edgeSentryMiddleware, computeClientFingerprint, computeDeviceFingerprint, isAllowedOrigin, runInBackground } from './core/security.js';
-import { authRateLimiter, forgotPasswordRateLimiter, passkeyOptionsRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter, isTurnstileMandatoryForAccount, getAccountAuthLockRemainingSeconds, recordAccountAuthFailure, clearAccountAuthFailure, isTurnstileMandatoryForIp, getIpFallbackLockRemainingSeconds, recordIpFallbackFailure, clearIpFallbackFailure } from './core/rate-limit.js';
+import { authRateLimiter, forgotPasswordRateLimiter, passkeyOptionsRateLimiter, recordAuthFailure, clearAuthFailure, getClientIp, mutationRateLimiter, recordAccountAuthFailure, clearAccountAuthFailure, recordIpFallbackFailure, clearIpFallbackFailure } from './core/rate-limit.js';
 import { getDB } from './core/db.js';
-import { getUserTokenRecord, invalidateBootstrapCache, getBootstrapCache, addRevokedJti } from './core/cache.js';
+import { getUserTokenRecord, invalidateBootstrapCache, getBootstrapCache } from './core/cache.js';
 import { 
   getDemoPayload, 
   resetDemoPayload,

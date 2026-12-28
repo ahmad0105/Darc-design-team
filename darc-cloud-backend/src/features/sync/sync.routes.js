@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
 import { toCamelCase } from '../../utils/transformers.js';
+import { isStealthUser, maskStealthTask, maskStealthDocument, maskStealthProject } from '../../utils/stealth.js';
 
 const syncApp = new Hono();
 
@@ -22,7 +23,7 @@ function parseFiniteSortOrder(val) {
 }
 
 function normalizeDeltaTask(t, isAhmad) {
-  const masked = (!isAhmad && t?.assignee_id === 'usr_ahmad') ? { ...t, assignee_id: null } : t;
+  const masked = maskStealthTask(t, isAhmad);
   const candidates = [
     masked?.sort_order,
     masked?.sortOrder,
@@ -213,7 +214,9 @@ syncApp.get('/delta', async (c) => {
     }
   }
 
+  const exposedProjects = enrichedProjects.map((p) => maskStealthProject(p, isAhmad));
   const exposedTasks = rawTasks.map((t) => normalizeDeltaTask(t, isAhmad));
+  const exposedDocs = rawDocs.map((d) => maskStealthDocument(d, isAhmad));
 
   return c.json({
     ok: true,
@@ -221,9 +224,9 @@ syncApp.get('/delta', async (c) => {
     serverTime,
     authorizedProjectIds,
     deltas: {
-      projects: toCamelCase(enrichedProjects),
+      projects: toCamelCase(exposedProjects),
       tasks: toCamelCase(exposedTasks),
-      documents: toCamelCase(rawDocs),
+      documents: toCamelCase(exposedDocs),
       comments: toCamelCase(scopedComments),
       notifications: toCamelCase(rawNotifs)
     }

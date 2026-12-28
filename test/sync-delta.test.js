@@ -197,7 +197,7 @@ test('Sync v3: frontend realtime engine enforces serverTime cursor, revocation p
 test('Sync v3: delta sync masks usr_ahmad assignee and normalizes numeric string sortOrder consistently with bootstrap', () => {
   const syncSrc = read('darc-cloud-backend/src/features/sync/sync.routes.js');
   const bootSrc = read('darc-cloud-backend/src/features/bootstrap/bootstrap.route.js');
-  assert.match(syncSrc, /!isAhmad && t\?\.assignee_id === 'usr_ahmad'/);
+  assert.match(syncSrc, /maskStealthTask\(t,\s*isAhmad\)/);
   assert.match(syncSrc, /function parseFiniteSortOrder\(/);
   assert.match(syncSrc, /tasks:\s*toCamelCase\(exposedTasks\)/);
   assert.match(bootSrc, /const parseFiniteSortOrder = \(val\) =>/);

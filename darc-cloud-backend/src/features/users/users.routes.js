@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
-import { invalidateUsersCache, invalidateBootstrapCache, setUserTokenVersion, getUserTokenVersion, setUserStatus, setUserRole } from '../../core/cache.js';
+import { invalidateUsersCache, invalidateBootstrapCache, setUserTokenVersion, setUserStatus, setUserRole } from '../../core/cache.js';
 import { logAudit } from '../../core/audit.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
 import { hasPermission } from '../../utils/permissions.js';

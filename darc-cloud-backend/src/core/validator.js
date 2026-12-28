@@ -14,8 +14,12 @@ export function sanitizeString(val) {
     prev = clean;
     clean = clean.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
   } while (clean !== prev);
-  // Strip javascript: pseudo-protocols
-  clean = clean.replace(/javascript\s*:/gi, '');
+  // Strip javascript: pseudo-protocols iteratively (handles nested javajavascript:script: patterns)
+  let prevProto;
+  do {
+    prevProto = clean;
+    clean = clean.replace(/javascript\s*:/gi, '');
+  } while (clean !== prevProto);
   return clean;
 }
 

@@ -6,9 +6,11 @@
   "description": "DARC Design Team construction project operations dashboard",
   "scripts": {
     "dev": "vite",
-    "lint": "eslint public/src/",
+    "lint": "eslint public/src/ darc-cloud-backend/src/",
     "pretest": "node -e \"import fs from 'node:fs'; import { execSync } from 'node:child_process'; if (!fs.existsSync('darc-cloud-backend/node_modules/@simplewebauthn/server')) execSync('npm --prefix darc-cloud-backend ci --no-audit --no-fund', { stdio: 'inherit' });\"",
     "test": "node --test test/*.test.js",
+    "test:coverage": "node --test --experimental-test-coverage test/*.test.js",
+    "test:e2e": "node test/e2e/smoke.mjs",
     "build": "npm run test && npm run lint && vite build",
     "preview": "vite preview",
     "start": "vite preview",
@@ -23,6 +25,7 @@
     "eslint": "^10.14.0",
     "globals": "^17.14.0",
     "hono": "^4.13.17",
+    "playwright-core": "^1.66.1",
     "vite": "^8.3.4",
     "wrangler": "^4.151.3"
   }
