@@ -358,6 +358,9 @@ export function diagnoseAutomatedSolution(report = {}) {
   if (text.includes('quota') || text.includes('localstorage') || text.includes('indexeddb') || text.includes('storage full')) {
     return 'امتلاء مساحة التخزين المؤقت المحلي للمتصفح. الحل: تفعيل التطهير التلقائي للبيانات القديمة وتوجيه كاش المستندات والمخططات الثقيلة إلى IndexedDB مع حد أقصى للحفظ.';
   }
+  if (text.includes('chunkloaderror') || text.includes('loading chunk failed') || text.includes('failed to fetch dynamically imported module')) {
+    return 'عدم تطابق في إصدار حزم الـ PWA بعد نشر تحديث جديد. الحل: تحديث Service Worker وإعادة تحميل التطبيق تلقائياً (Cache Invalidation & Reload).';
+  }
   if (text.includes('cors') || text.includes('failed to fetch') || text.includes('networkerror') || text.includes('err_connection')) {
     return 'فشل اتصال شبكي سحابي أو مشكلة في أذونات CORS. الحل: التحقق من استقرار الإنترنت، اعتماد نمط الـ Offline Outbox لحفظ التعديلات محلياً، والتأكد من إعدادات Allow-Origin.';
   }
@@ -366,9 +369,6 @@ export function diagnoseAutomatedSolution(report = {}) {
   }
   if (text.includes('429') || text.includes('rate limit') || text.includes('too many requests')) {
     return 'تم تجاوز معدل الطلبات المسموح به (Rate Limit 429). الحل: تفعيل آلية التراجع الأسي (Exponential Backoff) وتجميع طلبات التعديل (Batching) لتفادي حظر الـ IP.';
-  }
-  if (text.includes('chunkloaderror') || text.includes('loading chunk failed') || text.includes('failed to fetch dynamically imported module')) {
-    return 'عدم تطابق في إصدار حزم الـ PWA بعد نشر تحديث جديد. الحل: تحديث Service Worker وإعادة تحميل التطبيق تلقائياً (Cache Invalidation & Reload).';
   }
   if (text.includes('postgres') || text.includes('supabase') || text.includes('503') || text.includes('service unavailable')) {
     return 'انقطاع مؤقت في الاتصال بقاعدة بيانات Supabase. الحل: تفعيل إعادة المحاولة التلقائية (Circuit Breaker with Retry) وقراءة البيانات من الكاش المحلي المؤقت.';
@@ -422,6 +422,9 @@ export function diagnoseAutomatedSolutionEn(report = {}) {
   if (text.includes('quota') || text.includes('localstorage') || text.includes('indexeddb') || text.includes('storage full')) {
     return 'Browser local storage quota exceeded. Fix: prune stale cache entries automatically and route heavy document previews to LRU disk cache.';
   }
+  if (text.includes('chunkloaderror') || text.includes('loading chunk failed') || text.includes('failed to fetch dynamically imported module')) {
+    return 'Stale PWA bundle mismatch after a new deployment. Fix: refresh the Service Worker and reload the latest assets.';
+  }
   if (text.includes('cors') || text.includes('failed to fetch') || text.includes('networkerror') || text.includes('err_connection')) {
     return 'Network or CORS request failure. Fix: verify connectivity, queue mutations in the Offline Outbox, and confirm allowed origin headers.';
   }
@@ -430,9 +433,6 @@ export function diagnoseAutomatedSolutionEn(report = {}) {
   }
   if (text.includes('429') || text.includes('rate limit') || text.includes('too many requests')) {
     return 'Rate limit exceeded (HTTP 429). Fix: apply exponential backoff and batch rapid state updates.';
-  }
-  if (text.includes('chunkloaderror') || text.includes('loading chunk failed') || text.includes('failed to fetch dynamically imported module')) {
-    return 'Stale PWA bundle mismatch after a new deployment. Fix: refresh the Service Worker and reload the latest assets.';
   }
   if (text.includes('postgres') || text.includes('supabase') || text.includes('503') || text.includes('service unavailable')) {
     return 'Transient Supabase database connectivity issue. Fix: retry with circuit-breaker backoff and serve read-only cached workspace state.';
