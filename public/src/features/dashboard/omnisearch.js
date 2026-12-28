@@ -1,7 +1,7 @@
 import { state } from '../../core/state.js';
 import { choose, esc, icon, t, dateLabel, roleName, can, isAdmin, normalizeArabic } from '../../core/utils.js';
-import { openTaskModal } from '../tasks/tasks.js';
-import { openProjectModal } from '../projects/projects.js';
+const getTaskModal = () => import('../tasks/task-modal.js');
+const getProjectModals = () => import('../projects/project-modals.js');
 import { switchView, canAccessView } from '../../core/router.js';
 import { modalShell, closeModal } from '../../shared/ui.js';
 import { showNotifications } from '../notifications/notifications.js';
@@ -140,9 +140,9 @@ function executeResult(item) {
   if (item.type === 'action') {
     if (item.id === 'new-task') {
       const activePrj = (state.data?.projects || []).find(p => p.id === (state.activeProjectId || state.lastActiveProjectId)) || (state.data?.projects || [])[0];
-      openTaskModal(null, null, item.targetProjectId || activePrj?.id);
+      getTaskModal().then(({ openTaskModal }) => openTaskModal(null, null, item.targetProjectId || activePrj?.id));
     }
-    else if (item.id === 'new-project') openProjectModal();
+    else if (item.id === 'new-project') getProjectModals().then(({ openProjectModal }) => openProjectModal());
     else if (item.id === 'cheatsheet') openShortcutsCheatsheet();
     else if (item.id === 'show-notifications') showNotifications();
   } else if (item.type === 'project') {
@@ -151,7 +151,7 @@ function executeResult(item) {
     switchView('project-detail', item.id);
   } else if (item.type === 'task') {
     const task = state.data?.tasks?.find(t => t.id === item.id);
-    if (task) openTaskModal(task);
+    if (task) getTaskModal().then(({ openTaskModal }) => openTaskModal(task));
   } else if (item.type === 'user') {
     const user = state.data?.users?.find(u => u.id === item.id);
     if (user) {
@@ -477,7 +477,7 @@ export function setupGlobalShortcuts() {
         const otherModal = document.querySelector('.modal:not([data-modal="task"])');
         if (!otherModal) {
           const targetPrjId = (state.view === 'project-detail' && state.activeProjectId) ? state.activeProjectId : (state.data?.projects?.[0]?.id);
-          openTaskModal(null, null, targetPrjId);
+          getTaskModal().then(({ openTaskModal }) => openTaskModal(null, null, targetPrjId));
         }
       }
       return;
@@ -494,7 +494,7 @@ export function setupGlobalShortcuts() {
       } else {
         const otherModal = document.querySelector('.modal:not([data-modal="project"])');
         if (!otherModal) {
-          openProjectModal();
+          getProjectModals().then(({ openProjectModal }) => openProjectModal());
         }
       }
       return;

@@ -5,9 +5,8 @@ import { switchView, refreshView, renderView, renderApp, canAccessView, getFirst
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
 import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, docDiskCache, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
-import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, openTaskModal, renderTaskComments, drawTimelineArrows, buildAssigneeChipsHtml, renderCollaboratorDropdownHtml, renderLibraryDropdownHtml, renderPrimaryAssigneeDropdownHtml } from '../features/tasks/tasks.js';
+import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, renderTaskComments, drawTimelineArrows, buildAssigneeChipsHtml, renderCollaboratorDropdownHtml, renderLibraryDropdownHtml, renderPrimaryAssigneeDropdownHtml } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
-import { openProjectModal, openCloneModal } from '../features/projects/projects.js';
 import { renderActivation, renderLogin, renderResetPassword, openForcePasswordModal, getPendingActivationToken, getPendingResetToken, clearPendingAuthTokens } from '../features/auth/auth.js';
 import { registerAdminPasskey } from '../features/auth/passkey-client.js';
 import { playNotificationChime, isDemoSession, ensureRealtimeConnected, updateNotificationDotInDom, notifyStateMutation, recordRecentLocalMutation } from './realtime.js';
@@ -24,6 +23,8 @@ const getReports = () => import('../features/reports/reports.js');
 const getDocViewer = () => import('../features/documents/doc-viewer.js');
 const getDocuments = () => import('../features/documents/documents.js');
 const getProjectExports = () => import('../features/projects/project-exports.js');
+const getProjectModals = () => import('../features/projects/project-modals.js');
+const getTaskModal = () => import('../features/tasks/task-modal.js');
 
 function resolveAuthHashRoute(rawHash) {
   if (!rawHash) return null;
@@ -87,7 +88,7 @@ async function openDeepLinkedTask(taskId) {
       return;
     }
   }
-  if (task) openTaskModal(task);
+  if (task) { const { openTaskModal } = await getTaskModal(); openTaskModal(task); }
 }
 
 export async function handleSubmit(event) {
@@ -1700,6 +1701,7 @@ export async function handleClick(event) {
       let task = (state.data?.tasks || []).find(t => t.id === taskId);
       if (task) {
         if (task.projectId) state.activeProjectId = task.projectId;
+        const { openTaskModal } = await getTaskModal();
         openTaskModal(task);
         return;
       }
@@ -1711,6 +1713,7 @@ export async function handleClick(event) {
           if (!state.data.tasks) state.data.tasks = [];
           state.data.tasks.push(fetchedTask);
           if (fetchedTask.projectId) state.activeProjectId = fetchedTask.projectId;
+          const { openTaskModal } = await getTaskModal();
           openTaskModal(fetchedTask);
           return;
         }
@@ -1872,13 +1875,13 @@ export async function handleClick(event) {
   if (action === 'new-project') {
     const existing = document.querySelector('.modal[data-modal="project"], #project-form');
     if (existing) closeModal();
-    else openProjectModal();
+    else { const { openProjectModal } = await getProjectModals(); openProjectModal(); }
     return;
   }
-  if (action === 'edit-project') { const project = state.data.projects.find((item) => item.id === target.dataset.projectId); if (project) openProjectModal(project); return; }
+  if (action === 'edit-project') { const project = state.data.projects.find((item) => item.id === target.dataset.projectId); if (project) { const { openProjectModal } = await getProjectModals(); openProjectModal(project); } return; }
   if (action === 'clone-project') { 
     const project = state.data.projects.find((item) => item.id === target.dataset.projectId);
-    if (project) openCloneModal(project);
+    if (project) { const { openCloneModal } = await getProjectModals(); openCloneModal(project); }
     return;
   }
   if (action === 'rename-doc') {
@@ -2136,7 +2139,7 @@ export async function handleClick(event) {
   if (action === 'new-task') {
     const existing = document.querySelector('.modal[data-modal="task"], #task-form');
     if (existing) closeModal();
-    else openTaskModal(null, null, target.dataset.projectId);
+    else { const { openTaskModal } = await getTaskModal(); openTaskModal(null, null, target.dataset.projectId); }
     return;
   }
   if (action === 'new-user') {
@@ -2268,6 +2271,7 @@ export async function handleClick(event) {
     if (!taskId) return;
     let task = (state.data?.tasks || []).find((item) => item.id === taskId);
     if (task) {
+      const { openTaskModal } = await getTaskModal();
       openTaskModal(task);
       return;
     }
@@ -2277,7 +2281,7 @@ export async function handleClick(event) {
         if (!state.data.tasks.some(t => t.id === fetched.id)) {
           state.data.tasks.push(fetched);
         }
-        openTaskModal(fetched);
+        getTaskModal().then(({ openTaskModal }) => openTaskModal(fetched));
       } else {
         showToast(choose('تعذر العثور على المهمة أو تم نقلها لسلة المهملات.', 'Task not found or was moved to trash.'), true);
       }
@@ -2334,7 +2338,7 @@ export async function handleClick(event) {
     requestAnimationFrame(() => renderView());
     return;
   }
-  if (action === 'use-template') { if (!state.data.projects.length) return showToast(t('noProjects'), true); openTaskModal(null, target.dataset.templateId, state.activeProjectId); return; }
+  if (action === 'use-template') { if (!state.data.projects.length) return showToast(t('noProjects'), true); const { openTaskModal } = await getTaskModal(); openTaskModal(null, target.dataset.templateId, state.activeProjectId); return; }
   if (action === 'open-user-profile') {
     state.settingsSection = 'profile';
     switchView('settings');
