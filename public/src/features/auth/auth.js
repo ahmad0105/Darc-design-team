@@ -1,6 +1,6 @@
 import { state } from '../../core/state.js';
 import { api, invalidateBootstrapEtag, flushPendingLogout, clearAllClientSessionData } from '../../core/api.js';
-import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator, isSafeMediaUrl } from '../../core/utils.js';
+import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator, isSafeMediaUrl, applyCompanyFavicon } from '../../core/utils.js';
 import { recordBreadcrumb, sendHeartbeat } from '../../core/telemetry.js';
 import { modalShell, renderLoading, showToast, hideSplashScreen } from '../../shared/ui.js';
 import { loadData, renderApp } from '../../core/router.js';
@@ -18,6 +18,7 @@ function getAuthCompanyLogo() {
       }
     } catch (e) {}
   }
+  applyCompanyFavicon(logo);
   return logo;
 }
 

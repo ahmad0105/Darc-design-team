@@ -1,6 +1,6 @@
 import { state } from './state.js';
 import { api, invalidateBootstrapEtag } from './api.js';
-import { can, isAdmin, choose, esc, icon, currentViewTitle, hasSessionIndicator } from './utils.js';
+import { can, isAdmin, choose, esc, icon, currentViewTitle, hasSessionIndicator, applyCompanyFavicon } from './utils.js';
 import { saveOfflineBootstrap, getOfflineBootstrap, getOfflineBootstrapAsync, clearOfflineBootstrap, getPendingMutations } from './offline.js';
 import { showToast, hideSplashScreen } from '../shared/ui.js';
 import { recordBreadcrumb } from './telemetry.js';
@@ -47,6 +47,7 @@ function ensureDragDropLoaded() {
 }
 
 export function renderApp() {
+  applyCompanyFavicon();
   if (state.data && !canAccessView(state.view)) {
     state.view = getFirstAllowedView();
   }

@@ -1081,6 +1081,174 @@ export function getCompanyBranding() {
   };
 }
 
+const DEFAULT_FAVICON_URL = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='25' fill='%230d6269'/%3E%3Ctext x='50%25' y='67%25' font-size='52' font-family='sans-serif' font-weight='bold' fill='%23ffffff' text-anchor='middle'%3ED%3C/text%3E%3C/svg%3E";
+const DEFAULT_APPLE_TOUCH_ICON = '/company-logo.png';
+let _lastAppliedFaviconSource = null;
+
+function isDemoWorkspace() {
+  if (state.data?.isDemo || state.data?.user?.isDemo || state.data?.user?.id === 'usr_demo') {
+    return true;
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      return localStorage.getItem('darc_user_id') === 'usr_demo';
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function isCrossOriginUrl(url) {
+  if (!/^https?:\/\//i.test(url)) return false;
+  if (typeof window === 'undefined' || !window.location?.origin) return false;
+  try {
+    return new URL(url, window.location.origin).origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+function setFaviconLinks(href, type = 'image/png', appleHref = href) {
+  if (typeof document === 'undefined' || !document.head) return;
+  let iconLink = document.querySelector('link[rel="icon"]');
+  if (!iconLink) {
+    iconLink = document.createElement('link');
+    iconLink.setAttribute('rel', 'icon');
+    document.head.appendChild(iconLink);
+  }
+  iconLink.setAttribute('type', type);
+  iconLink.setAttribute('href', href);
+
+  let appleLink = document.querySelector('link[rel="apple-touch-icon"]');
+  if (!appleLink) {
+    appleLink = document.createElement('link');
+    appleLink.setAttribute('rel', 'apple-touch-icon');
+    document.head.appendChild(appleLink);
+  }
+  appleLink.setAttribute('href', href === DEFAULT_FAVICON_URL ? DEFAULT_APPLE_TOUCH_ICON : appleHref);
+}
+
+function renderRoundedLogoDataUrl(img, size, paddingRatio = 0) {
+  const natW = img.naturalWidth || img.width;
+  const natH = img.naturalHeight || img.height;
+  if (!natW || !natH) return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const radius = Math.round(size * 0.22);
+  ctx.beginPath();
+  ctx.moveTo(radius, 0);
+  ctx.lineTo(size - radius, 0);
+  ctx.quadraticCurveTo(size, 0, size, radius);
+  ctx.lineTo(size, size - radius);
+  ctx.quadraticCurveTo(size, size, size - radius, size);
+  ctx.lineTo(radius, size);
+  ctx.quadraticCurveTo(0, size, 0, size - radius);
+  ctx.lineTo(0, radius);
+  ctx.quadraticCurveTo(0, 0, radius, 0);
+  ctx.closePath();
+  ctx.clip();
+
+  const aspect = Math.max(natW, natH) / Math.min(natW, natH);
+  // Square/near-square logos fill cleanly with no forced white border; wide/tall logos stay centered with breathing room
+  const pad = aspect > 1.25 ? Math.round(size * Math.max(paddingRatio, 0.08)) : 0;
+  const maxDim = size - pad * 2;
+  const scale = aspect > 1.25
+    ? Math.min(maxDim / natW, maxDim / natH)
+    : Math.max(maxDim / natW, maxDim / natH);
+  const drawW = Math.round(natW * scale);
+  const drawH = Math.round(natH * scale);
+  const drawX = Math.round((size - drawW) / 2);
+  const drawY = Math.round((size - drawH) / 2);
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, drawX, drawY, drawW, drawH);
+
+  return canvas.toDataURL('image/png');
+}
+
+/**
+ * Scales and centers the company logo into crisp 64x64 (tab favicon) and
+ * 180x180 (Apple touch icon) rounded tiles without stretching or white-border distortion.
+ */
+export function applyCompanyFavicon(explicitLogoUrl) {
+  if (typeof document === 'undefined') return;
+
+  let rawUrl = explicitLogoUrl;
+  if (rawUrl === undefined) {
+    rawUrl = state.data?.company?.logoUrl || '';
+    if (!rawUrl && typeof localStorage !== 'undefined') {
+      try {
+        const key = isDemoWorkspace() ? 'darc_demo_company_logo' : 'darc_company_logo';
+        rawUrl = localStorage.getItem(key) || '';
+      } catch {
+        rawUrl = '';
+      }
+    }
+  }
+
+  const safeUrl = isSafeMediaUrl(rawUrl) ? rawUrl : '';
+  if (!safeUrl) {
+    if (_lastAppliedFaviconSource === DEFAULT_FAVICON_URL) return;
+    _lastAppliedFaviconSource = DEFAULT_FAVICON_URL;
+    setFaviconLinks(DEFAULT_FAVICON_URL, 'image/svg+xml', DEFAULT_APPLE_TOUCH_ICON);
+    return;
+  }
+
+  if (safeUrl === _lastAppliedFaviconSource) return;
+  _lastAppliedFaviconSource = safeUrl;
+
+  if (typeof Image === 'undefined') {
+    setFaviconLinks(safeUrl, 'image/png', safeUrl);
+    return;
+  }
+
+  const img = new Image();
+  const needsCors = isCrossOriginUrl(safeUrl);
+  if (needsCors) {
+    img.crossOrigin = 'anonymous';
+  }
+
+  img.onload = () => {
+    if (_lastAppliedFaviconSource !== safeUrl) return;
+    try {
+      const tabIcon = renderRoundedLogoDataUrl(img, 64, 0.08);
+      if (!tabIcon) {
+        setFaviconLinks(safeUrl, 'image/png', safeUrl);
+        return;
+      }
+      const touchIcon = renderRoundedLogoDataUrl(img, 180, 0.08) || tabIcon;
+      setFaviconLinks(tabIcon, 'image/png', touchIcon);
+    } catch {
+      // Cross-origin tainted canvas fallback
+      setFaviconLinks(safeUrl, 'image/png', safeUrl);
+    }
+  };
+
+  img.onerror = () => {
+    if (_lastAppliedFaviconSource !== safeUrl) return;
+    if (needsCors) {
+      // External host may lack CORS headers; use the validated URL directly instead of failing back to "D"
+      setFaviconLinks(safeUrl, 'image/png', safeUrl);
+      return;
+    }
+    // Keep _lastAppliedFaviconSource = safeUrl so broken URLs do not trigger retry storms on every renderApp()
+    setFaviconLinks(DEFAULT_FAVICON_URL, 'image/svg+xml', DEFAULT_APPLE_TOUCH_ICON);
+  };
+
+  img.src = safeUrl;
+}
+
+export function __resetFaviconStateForTests() {
+  _lastAppliedFaviconSource = null;
+}
+
 export function exportXLS(filename, htmlTable) {
   const html = `
     <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
