@@ -34,7 +34,7 @@ function getAuthCompanyLogo() {
   return logo;
 }
 
-export const AUTH_VERSION = '6.9.5';
+export const AUTH_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '6.9.5';
 
 // Cloudflare Turnstile Configuration & Dynamic Testing Keys
 const TURNSTILE_PROD_SITE_KEY = '0x4AAAAAAFr3zLr2zpRS2ah4';

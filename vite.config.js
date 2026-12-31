@@ -1,12 +1,35 @@
 import { defineConfig } from 'vite';
+import fs from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
+const pkg = JSON.parse(fs.readFileSync(resolve(__dirname, 'package.json'), 'utf8'));
+const APP_VERSION = pkg.version || '6.9.5';
+
+function syncSwVersionPlugin() {
+  return {
+    name: 'darc-sync-sw-version',
+    closeBundle() {
+      const swPath = resolve(__dirname, 'dist/sw.js');
+      if (!fs.existsSync(swPath)) return;
+      const src = fs.readFileSync(swPath, 'utf8');
+      const updated = src.replace(
+        /const CACHE_NAME = 'darc-cache-v[^']+';/,
+        `const CACHE_NAME = 'darc-cache-v${APP_VERSION}';`
+      );
+      if (updated !== src) fs.writeFileSync(swPath, updated, 'utf8');
+    }
+  };
+}
 
 export default defineConfig({
   root: 'public',
   publicDir: resolve(__dirname, 'static'),
+  plugins: [syncSwVersionPlugin()],
+  define: {
+    __APP_VERSION__: JSON.stringify(APP_VERSION)
+  },
   server: {
     port: 5173,
     proxy: {

@@ -57,7 +57,8 @@ export default [
         t: 'readonly',
         esc: 'readonly',
         icon: 'readonly',
-        avatar: 'readonly'
+        avatar: 'readonly',
+        __APP_VERSION__: 'readonly'
       }
     },
     rules: strictBugRules

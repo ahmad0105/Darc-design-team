@@ -1,6 +1,6 @@
 'use strict';
 
-window.__DARC_BUILD_VERSION__ = '6.9.5';
+window.__DARC_BUILD_VERSION__ = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '6.9.5';
 
 import './src/core/boot-styles.js';
 import { state } from './src/core/state.js';
