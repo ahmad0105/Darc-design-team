@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>الخصوصية والشروط — DARC Design Team</title>
+    <meta name="description" content="سياسة الخصوصية وشروط الاستخدام لمنصة فريق دارك للتصميم المعماري." />
+    <link rel="icon" type="image/png" href="/company-logo.png" />
+    <style>
+      @font-face {
+        font-family: 'Tajawal';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url('/fonts/tajawal/tajawal-v12-arabic-400.woff2') format('woff2');
+        unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+FB50-FDFF, U+FE70-FEFC;
+      }
+      @font-face {
+        font-family: 'Tajawal';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url('/fonts/tajawal/tajawal-v12-latin-400.woff2') format('woff2');
+        unicode-range: U+0000-00FF, U+2000-206F;
+      }
+      @font-face {
+        font-family: 'Tajawal';
+        font-style: normal;
+        font-weight: 700;
+        font-display: swap;
+        src: url('/fonts/tajawal/tajawal-v12-arabic-700.woff2') format('woff2');
+        unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+FB50-FDFF, U+FE70-FEFC;
+      }
+      @font-face {
+        font-family: 'Tajawal';
+        font-style: normal;
+        font-weight: 700;
+        font-display: swap;
+        src: url('/fonts/tajawal/tajawal-v12-latin-700.woff2') format('woff2');
+        unicode-range: U+0000-00FF, U+2000-206F;
+      }
+
+      :root {
+        --bg: #fafbfa;
+        --ink: #16292d;
+        --muted: #52676b;
+        --rule: #dce4e2;
+        --accent: #0d6269;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0c1315;
+          --ink: #e8efef;
+          --muted: #93a7aa;
+          --rule: #1f2e31;
+          --accent: #4ecdc4;
+        }
+      }
+
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: 'Tajawal', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        border-top: 3px solid var(--accent);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .page {
+        max-width: 680px;
+        margin: 0 auto;
+        padding: 40px 24px 80px;
+      }
+
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding-bottom: 24px;
+        border-bottom: 1px solid var(--rule);
+        margin-bottom: 44px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        text-decoration: none;
+        color: var(--ink);
+        font-weight: 700;
+        font-size: 15px;
+      }
+      .brand img {
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        object-fit: cover;
+        background: #0d6269;
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        font-size: 13.5px;
+      }
+      nav a {
+        color: var(--muted);
+        text-decoration: none;
+      }
+      nav a:hover { color: var(--accent); }
+
+      h1 {
+        font-size: 30px;
+        font-weight: 700;
+        line-height: 1.3;
+        margin: 0 0 8px;
+        letter-spacing: -0.01em;
+      }
+      .updated {
+        font-size: 13.5px;
+        color: var(--muted);
+        margin: 0 0 36px;
+      }
+      .lead {
+        font-size: 16.5px;
+        line-height: 1.8;
+        color: var(--ink);
+        margin: 0 0 36px;
+      }
+
+      h2 {
+        font-size: 16px;
+        font-weight: 700;
+        margin: 34px 0 10px;
+        color: var(--ink);
+      }
+      p {
+        font-size: 15.5px;
+        line-height: 1.85;
+        color: var(--muted);
+        margin: 0 0 14px;
+      }
+      a.inline {
+        color: var(--accent);
+        text-decoration: none;
+        border-bottom: 1px solid currentColor;
+      }
+
+      .lang-split {
+        direction: ltr;
+        text-align: left;
+        margin-top: 64px;
+        padding-top: 48px;
+        border-top: 1px solid var(--rule);
+      }
+      .lang-split .updated { margin-bottom: 32px; }
+
+      footer {
+        margin-top: 56px;
+        padding-top: 20px;
+        border-top: 1px solid var(--rule);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      footer a { color: var(--muted); text-decoration: none; }
+      footer a:hover { color: var(--accent); }
+
+      @media (max-width: 560px) {
+        .page { padding: 28px 20px 64px; }
+        h1 { font-size: 25px; }
+        header { margin-bottom: 32px; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header>
+        <a class="brand" href="/">
+          <img src="/company-logo.png" alt="DARC Design Team" width="28" height="28" />
+          <span>DARC Design Team</span>
+        </a>
+        <nav>
+          <a href="#en">English</a>
+          <a href="/">العودة للمنصة</a>
+        </nav>
+      </header>
+
+      <article id="ar" lang="ar" dir="rtl">
+        <h1>الخصوصية وشروط الاستخدام</h1>
+        <p class="updated">آخر تحديث: 31 ديسمبر 2026</p>
+        <p class="lead">هذه المنصة مخصّصة لتشغيل مشاريع فريق DARC فقط. نجمع أقل قدر ممكن من البيانات اللازمة لعمل الحساب وحمايته، ولا نستخدم أي إعلانات أو أدوات تتبّع خارجية.</p>
+
+        <h2>البيانات التي نحتفظ بها</h2>
+        <p>عند إنشاء حساب أو العمل داخل المنصة، نحفظ الاسم والبريد الإلكتروني والدور الوظيفي، إضافةً إلى المشاريع والمهام والتعليقات والملفات التي يرفعها الفريق. تُحفظ كلمات المرور مشفّرة بالكامل ولا يمكن قراءتها أو الاطلاع عليها.</p>
+        <p>لأغراض الأمان ومتابعة الأعطال، نسجّل نوع المتصفح ونظام التشغيل والمنطقة التقريبية مع إخفاء جزء من عنوان الشبكة (IP). لا تُعرض كلمات المرور أو مفاتيح الجلسات في سجلات النظام.</p>
+
+        <h2>ملفات الارتباط (Cookies)</h2>
+        <p>نعتمد على ملف ارتباط واحد ضروري لإبقاء جلستك مسجّلة بأمان، بالإضافة إلى حفظ اختيارك للغة والمظهر (النهاري أو الليلي). لا توجد ملفات تعريف ارتباط تسويقية، والخطوط محمّلة من نفس خادم المنصة دون الاتصال بجهات خارجية.</p>
+
+        <h2>البنية التحتية والنسخ الاحتياطي</h2>
+        <p>تعمل المنصة عبر خدمات Cloudflare وSupabase، وتُرسل التنبيهات عبر Resend، وتُحفظ النسخ الاحتياطية المشفّرة في Google Drive. قد تُعالج بعض البيانات على خوادم خارج بلد إقامتك مع تشفير كامل أثناء النقل والتخزين. أما حساب العرض التجريبي (Demo) فهو معزول تماماً ويُعاد ضبطه تلقائياً كل 15 دقيقة.</p>
+
+        <h2>حقوقك وطلب الحذف</h2>
+        <p>لا نبيع بياناتك ولا نشاركها مع أي طرف لأغراض تجارية. يحق لك في أي وقت طلب نسخة من بيانات حسابك، أو تعديلها، أو حذفها وفق الأنظمة المعمول بها مثل نظام حماية البيانات الشخصية في السعودية وقوانين الخصوصية المماثلة.</p>
+
+        <h2>الاستخدام المقبول</h2>
+        <p>المنصة للاستخدام المهني المصرّح به فقط. يُمنع محاولة الوصول إلى حسابات أو مشاريع لا تخصك أو رفع أي ملفات ضارة أو غير قانونية.</p>
+
+        <h2>التواصل</h2>
+        <p>لأي استفسار يخص الخصوصية أو لطلب حذف حسابك، راسلنا على <a class="inline" href="mailto:admin@darc-design.bond">admin@darc-design.bond</a>.</p>
+      </article>
+
+      <article id="en" class="lang-split" lang="en" dir="ltr">
+        <h1>Privacy &amp; Terms</h1>
+        <p class="updated">Last updated: December 31, 2026</p>
+        <p class="lead">This workspace is built for DARC Design Team operations. We collect only what is needed to run and protect your account, with no ads and no third-party tracking.</p>
+
+        <h2>What we store</h2>
+        <p>When you use the platform, we keep your name, email address, role, and the projects, tasks, comments, and files shared by your team. Passwords are always stored hashed and can never be read in plain text.</p>
+        <p>For security and troubleshooting, we record basic browser, OS, approximate region, and partially masked IP addresses. Sensitive fields such as passwords and session tokens are stripped from audit logs.</p>
+
+        <h2>Cookies</h2>
+        <p>We use only essential cookies to keep your session signed in securely and to remember your language and theme preference. There are no marketing cookies, and all fonts are served directly from this site.</p>
+
+        <h2>Infrastructure &amp; backups</h2>
+        <p>The service runs on Cloudflare and Supabase, sends email via Resend, and stores encrypted backups in Google Drive. Some data may be processed outside your country of residence using encryption in transit and at rest. The Demo sandbox is fully isolated and resets every 15 minutes.</p>
+
+        <h2>Your rights</h2>
+        <p>We never sell or rent personal data. You may request access to, correction of, or deletion of your account data at any time in line with applicable privacy laws, including Saudi Arabia's PDPL and similar frameworks.</p>
+
+        <h2>Acceptable use</h2>
+        <p>Access is limited to authorized team members. Attempting to access data you do not own or uploading harmful files is not permitted.</p>
+
+        <h2>Contact</h2>
+        <p>For privacy questions or data deletion requests, email <a class="inline" href="mailto:admin@darc-design.bond">admin@darc-design.bond</a>.</p>
+      </article>
+
+      <footer>
+        <span>© 2026 DARC Design Team</span>
+        <a href="/">panel.darc-design.bond</a>
+      </footer>
+    </main>
+  </body>
+</html>
