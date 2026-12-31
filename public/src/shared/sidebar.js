@@ -44,7 +44,7 @@ export function renderSidebar() {
       </nav>
       <div class="sidebar-bottom">
         <div class="admin-badge">${avatar(user)}<div class="admin-info"><strong>${esc(choose(user.name, user.nameEn || user.name))}</strong><span>${esc(roleName(user))}</span></div></div>
-        <div class="sidebar-footer"><span>v1.0 · ${choose('نسخة عمل', 'Workspace build')}</span><button data-action="logout" title="${t('signOut')}">${icon('logout', 15)}</button></div>
+        <div class="sidebar-footer"><span>v${esc((typeof window !== 'undefined' && window.__DARC_BUILD_VERSION__) || '6.9.5')} · ${choose('نسخة عمل', 'Workspace build')}</span><button data-action="logout" title="${t('signOut')}">${icon('logout', 15)}</button></div>
       </div>
     </aside>
   `;
