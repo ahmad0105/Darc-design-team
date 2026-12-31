@@ -14,6 +14,7 @@ import {
   ACCOUNT_FALLBACK_BACKOFF_LADDER_MS
 } from '../darc-cloud-backend/src/core/rate-limit.js';
 import { getActiveTurnstileSiteKey } from '../public/src/features/auth/auth.js';
+import worker from '../darc-cloud-backend/src/index.js';
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -136,5 +137,63 @@ test('Turnstile Resilience & Selective Account Challenge Escalation Suite', asyn
 
     assert.ok(!emojiRegex.test(authCode), 'public/src/features/auth/auth.js must strictly contain zero emojis');
     assert.ok(!emojiRegex.test(rateLimitCode), 'darc-cloud-backend/src/core/rate-limit.js must strictly contain zero emojis');
+  });
+
+  await t.test('6. Turnstile UX Resilience Guards: no fake 30s lock, DOM token fallback, auto-retry, loader reset & no pre-password IP lockout', () => {
+    const authCode = fs.readFileSync(path.resolve('public/src/features/auth/auth.js'), 'utf8');
+    const backendCode = fs.readFileSync(path.resolve('darc-cloud-backend/src/index.js'), 'utf8');
+
+    // Never invent a fake 30-second countdown on TURNSTILE_CHALLENGE_REQUIRED
+    assert.ok(!authCode.includes('Number(error.retryAfter) || 30'), 'auth.js must not impose a fake 30s countdown when backend sends no retryAfter');
+
+    // Wait window covers real mobile/VPN Turnstile solve latency (12s) and checks DOM hidden input
+    assert.ok(authCode.includes('TURNSTILE_TOKEN_TIMEOUT_MS = 12000'), 'getTurnstileToken timeout must be 12000ms');
+    assert.ok(authCode.includes('[name="cf-turnstile-response"]'), 'auth.js must fall back to reading the DOM hidden Turnstile input');
+
+    // Loader resets _turnstileLoadPromise on failure/timeout instead of sticking permanently
+    assert.ok(authCode.includes('TURNSTILE_SCRIPT_TIMEOUT_MS = 10000'), 'loadTurnstileScript must enforce a load timeout');
+    const loaderMatch = authCode.match(/export function loadTurnstileScript\(\) \{[\s\S]*?return _turnstileLoadPromise;\s*\}/);
+    assert.ok(loaderMatch && loaderMatch[0].includes('_turnstileLoadPromise = null;'), 'loadTurnstileScript must clear cached promise on error/timeout');
+    assert.ok(loaderMatch && loaderMatch[0].includes('targetScript.remove()'), 'loadTurnstileScript must remove failed/timed-out script tag so retry can reload');
+
+    // Auto-retry transient Turnstile errors (e.g. 110600) and surface inline retry button
+    assert.ok(authCode.includes('MAX_TURNSTILE_AUTO_RETRIES = 2'), 'error-callback must auto-retry transient Turnstile failures');
+    assert.ok(authCode.includes('data-action="retry-turnstile"'), 'auth.js must render an inline retry-turnstile recovery button');
+    assert.ok(authCode.includes('clearRateLimitCountdown()'), 'auth.js must track and clear single active countdown timer');
+
+    // Render teardown clears renewal + auto-retry timers and flushes waiting token promises
+    assert.ok(authCode.includes('clearTurnstileAutoRetryTimer()'), 'renderLogin/cleanupTurnstile must clear auto-retry timers');
+
+    // Missing Turnstile token must not burn IP brute-force lockout quota before password check
+    const missingTsBlock = backendCode.match(/if \(!hasGenuineTurnstile\) \{[\s\S]*?\}/);
+    assert.ok(missingTsBlock, 'Backend must guard !hasGenuineTurnstile');
+    assert.ok(!missingTsBlock[0].includes('recordAuthFailure(ip)'), 'Missing Turnstile must not trigger recordAuthFailure(ip) 429 lockout before password verification');
+  });
+
+  await t.test('7. Runtime Check: 6 missing-Turnstile login attempts from same IP return 403 TURNSTILE_CHALLENGE_REQUIRED (never 429 lockout)', async () => {
+    const env = {
+      JWT_SECRET: 'dummy-jwt-secret-placeholder-32chars-minimum',
+      ENVIRONMENT: 'production',
+      TURNSTILE_SECRET_KEY: 'dummy-turnstile-secret-placeholder'
+    };
+    for (let i = 0; i < 6; i++) {
+      const res = await worker.fetch(new Request('https://api.darc-design.bond/api/auth/login', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://panel.darc-design.bond',
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': '198.51.100.77'
+        },
+        body: JSON.stringify({
+          email: `slow-turnstile-${i}@darc-design.bond`,
+          password: 'ValidFormatPassword#2026',
+          turnstileToken: ''
+        })
+      }), env);
+      assert.strictEqual(res.status, 403, `Attempt #${i + 1} with missing Turnstile must return 403, not 429`);
+      const payload = await res.json();
+      assert.strictEqual(payload.code, 'TURNSTILE_CHALLENGE_REQUIRED');
+      assert.strictEqual(payload.retryAfter, undefined, 'TURNSTILE_CHALLENGE_REQUIRED must not force a retryAfter button lock');
+    }
   });
 });

@@ -1,5 +1,5 @@
 // DARC Design Team — Enterprise Resilient Service Worker & Offline PWA Engine
-const CACHE_NAME = 'darc-cache-v6.9.5';
+const CACHE_NAME = 'darc-cache-v6.9.6';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',

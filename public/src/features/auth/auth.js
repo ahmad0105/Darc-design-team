@@ -50,11 +50,18 @@ export function getActiveTurnstileSiteKey() {
   return TURNSTILE_PROD_SITE_KEY;
 }
 
+const MAX_TURNSTILE_AUTO_RETRIES = 2;
+const TURNSTILE_SCRIPT_TIMEOUT_MS = 10000;
+const TURNSTILE_TOKEN_TIMEOUT_MS = 12000;
+
 let _turnstileWidgetId = null;
 let _turnstileLoadPromise = null;
 let _turnstileInitPromise = null;
 let _cachedTurnstileToken = null;
 let _turnstileSilentRenewalTimer = null;
+let _turnstileAutoRetryTimer = null;
+let _turnstileErrorRetries = 0;
+let _rateLimitTimer = null;
 let _loginAbortController = null;
 let _isLoginSubmitting = false;
 let _isForgotSubmitting = false;
@@ -75,19 +82,103 @@ export function clearPendingAuthTokens() {
   _pendingResetToken = null;
 }
 
+function clearTurnstileAutoRetryTimer() {
+  if (_turnstileAutoRetryTimer) {
+    clearTimeout(_turnstileAutoRetryTimer);
+    _turnstileAutoRetryTimer = null;
+  }
+}
+
+function clearRateLimitCountdown() {
+  if (_rateLimitTimer) {
+    clearInterval(_rateLimitTimer);
+    _rateLimitTimer = null;
+  }
+}
+
+function readTurnstileDomToken() {
+  if (typeof document === 'undefined') return '';
+  try {
+    const input = document.querySelector('#turnstile-container [name="cf-turnstile-response"]');
+    return typeof input?.value === 'string' ? input.value.trim() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function renderTurnstileNoticeHtml(msg, { showRetry = false, isInfo = false } = {}) {
+  const color = isInfo ? 'var(--ink-soft)' : 'var(--red)';
+  const bg = isInfo ? 'var(--surface-soft, rgba(13,98,105,0.06))' : 'rgba(239,68,68,0.08)';
+  const border = isInfo ? 'var(--line)' : 'rgba(239,68,68,0.3)';
+  const iconName = isInfo ? 'clock' : 'alert';
+  const retryBtnHtml = showRetry ? `
+    <button type="button" class="btn btn-sm btn-soft" data-action="retry-turnstile" style="align-self:flex-start;padding:5px 12px;font-size:12px;border:1px solid var(--line);border-radius:6px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
+      ${icon('refresh', 13)}
+      <span>${choose('إعادة تحميل التحقق الأمني', 'Reload security check')}</span>
+    </button>` : '';
+  return `
+    <div class="login-demo" data-turnstile-notice="true" style="border-color:${border};background:${bg};color:${color};margin-top:0;margin-bottom:15px;padding:10px 14px;border-radius:8px;font-size:12.5px;display:flex;flex-direction:column;gap:8px;line-height:1.5;">
+      <div style="display:flex;align-items:flex-start;gap:8px;">
+        ${icon(iconName, 16)}
+        <span>${esc(msg)}</span>
+      </div>
+      ${retryBtnHtml}
+    </div>`;
+}
+
+function clearActiveTurnstileNotice() {
+  if (typeof document === 'undefined') return;
+  const errBox = document.getElementById('login-error-container');
+  if (errBox && errBox.querySelector('[data-turnstile-notice="true"]')) {
+    errBox.innerHTML = '';
+  }
+}
+
 export function loadTurnstileScript() {
   if (typeof window === 'undefined') return Promise.resolve();
   if (window.turnstile) return Promise.resolve();
   if (_turnstileLoadPromise) return _turnstileLoadPromise;
 
   _turnstileLoadPromise = new Promise((resolve) => {
-    window.onloadTurnstileCallback = () => {
+    let settled = false;
+    let loadTimeout = null;
+    const finish = (failed = false, targetScript = null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(loadTimeout);
+      if (failed) {
+        _turnstileLoadPromise = null;
+        if (targetScript && typeof targetScript.remove === 'function') {
+          try { targetScript.remove(); } catch (e) {}
+        }
+      }
       resolve();
+    };
+
+    window.onloadTurnstileCallback = () => {
+      finish(false);
     };
 
     const existing = document.getElementById('cf-turnstile-script');
     if (existing) {
-      if (window.turnstile) resolve();
+      if (window.turnstile) {
+        finish(false);
+        return;
+      }
+      existing.addEventListener('load', () => {
+        if (window.turnstile) finish(false);
+        else finish(true, existing);
+      }, { once: true });
+      existing.addEventListener('error', () => {
+        console.warn('[Turnstile] Existing script failed to load, resetting loader');
+        finish(true, existing);
+      }, { once: true });
+      loadTimeout = setTimeout(() => {
+        if (!window.turnstile) {
+          console.warn('[Turnstile] Existing script timed out, resetting loader');
+          finish(true, existing);
+        }
+      }, TURNSTILE_SCRIPT_TIMEOUT_MS);
       return;
     }
 
@@ -104,10 +195,19 @@ export function loadTurnstileScript() {
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onloadTurnstileCallback';
     script.async = true;
     script.defer = true;
-    script.onerror = () => {
-      console.warn('[Turnstile] Script failed to load, fallback mode enabled');
-      resolve();
+    script.onload = () => {
+      if (window.turnstile) finish(false);
     };
+    script.onerror = () => {
+      console.warn('[Turnstile] Script failed to load, retry unlocked');
+      finish(true, script);
+    };
+    loadTimeout = setTimeout(() => {
+      if (!window.turnstile) {
+        console.warn('[Turnstile] Script load timed out, retry unlocked');
+        finish(true, script);
+      }
+    }, TURNSTILE_SCRIPT_TIMEOUT_MS);
     document.body.appendChild(script);
   });
 
@@ -117,10 +217,13 @@ export function loadTurnstileScript() {
 export function cleanupTurnstile() {
   if (typeof window === 'undefined') return;
   _cachedTurnstileToken = null;
+  _turnstileErrorRetries = 0;
+  clearTurnstileAutoRetryTimer();
   if (_turnstileSilentRenewalTimer) {
     clearTimeout(_turnstileSilentRenewalTimer);
     _turnstileSilentRenewalTimer = null;
   }
+  notifyTurnstileTokenResolved('');
   if (window.turnstile && _turnstileWidgetId !== null) {
     try {
       window.turnstile.remove(_turnstileWidgetId);
@@ -168,6 +271,7 @@ export async function initTurnstile() {
       }
 
       _cachedTurnstileToken = null;
+      clearTurnstileAutoRetryTimer();
 
       _turnstileWidgetId = window.turnstile.render(freshContainer, {
         sitekey: getActiveTurnstileSiteKey(),
@@ -176,6 +280,8 @@ export async function initTurnstile() {
         language: state.lang === 'ar' ? 'ar' : 'en',
         appearance: 'always',
         callback: (token) => {
+          _turnstileErrorRetries = 0;
+          clearTurnstileAutoRetryTimer();
           notifyTurnstileTokenResolved(token);
           // Schedule proactive silent renewal at 4 minutes (240s) before Cloudflare 300s expiration
           if (_turnstileSilentRenewalTimer) clearTimeout(_turnstileSilentRenewalTimer);
@@ -191,10 +297,41 @@ export async function initTurnstile() {
         'error-callback': (err) => {
           console.warn('[Turnstile] Handshake notice:', err);
           _cachedTurnstileToken = null;
+          const errCode = String(err || 'handshake_error');
+          const isNonRetryable = ['110100', '110110', '110200'].includes(errCode);
+          if (!isNonRetryable && _turnstileErrorRetries < MAX_TURNSTILE_AUTO_RETRIES && window.turnstile && _turnstileWidgetId !== null) {
+            _turnstileErrorRetries += 1;
+            const retryDelayMs = 800 * _turnstileErrorRetries;
+            clearTurnstileAutoRetryTimer();
+            _turnstileAutoRetryTimer = setTimeout(() => {
+              _turnstileAutoRetryTimer = null;
+              if (window.turnstile && _turnstileWidgetId !== null) {
+                try {
+                  _cachedTurnstileToken = null;
+                  window.turnstile.reset(_turnstileWidgetId);
+                } catch (e) {}
+              }
+            }, retryDelayMs);
+            return;
+          }
+          clearTurnstileAutoRetryTimer();
           notifyTurnstileTokenResolved('');
+          if (typeof document !== 'undefined') {
+            const errBox = document.getElementById('login-error-container');
+            if (errBox && (!errBox.innerHTML.trim() || errBox.querySelector('[data-turnstile-notice="true"]'))) {
+              errBox.innerHTML = renderTurnstileNoticeHtml(
+                choose(
+                  'تعذر إتمام التحقق الأمني التلقائي. اضغط إعادة التحميل أو تحقق من عدم حجب أداة الحماية.',
+                  'Automatic security check could not complete. Tap Reload or make sure the security widget is not blocked.'
+                ),
+                { showRetry: true }
+              );
+            }
+          }
         },
         'expired-callback': () => {
           _cachedTurnstileToken = null;
+          clearTurnstileAutoRetryTimer();
           if (window.turnstile && _turnstileWidgetId !== null) {
             try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
           }
@@ -214,11 +351,54 @@ export async function initTurnstile() {
 let _turnstileResolverQueue = [];
 
 function notifyTurnstileTokenResolved(token) {
-  _cachedTurnstileToken = token;
+  _cachedTurnstileToken = token || null;
+  if (token) {
+    _turnstileErrorRetries = 0;
+    clearTurnstileAutoRetryTimer();
+    clearActiveTurnstileNotice();
+  }
   if (_turnstileResolverQueue.length > 0) {
     const queue = _turnstileResolverQueue.slice();
     _turnstileResolverQueue = [];
-    queue.forEach(resolve => resolve(token));
+    queue.forEach(resolve => resolve(token || ''));
+  }
+}
+
+async function retryTurnstileChallenge() {
+  if (typeof window === 'undefined') return;
+  _turnstileErrorRetries = 0;
+  _cachedTurnstileToken = null;
+  clearTurnstileAutoRetryTimer();
+  const errBox = document.getElementById('login-error-container');
+  if (errBox) {
+    errBox.innerHTML = renderTurnstileNoticeHtml(
+      choose('جاري إعادة تحميل التحقق الأمني...', 'Reloading security check...'),
+      { isInfo: true }
+    );
+  }
+  try {
+    if (!window.turnstile) {
+      cleanupTurnstile();
+      await initTurnstile();
+    } else if (_turnstileWidgetId !== null) {
+      try {
+        window.turnstile.reset(_turnstileWidgetId);
+      } catch (e) {
+        cleanupTurnstile();
+        await initTurnstile();
+      }
+    } else {
+      await initTurnstile();
+    }
+  } catch (e) {}
+  if (!window.turnstile && errBox) {
+    errBox.innerHTML = renderTurnstileNoticeHtml(
+      choose(
+        'تعذر تحميل أداة التحقق الأمني (قد يكون بسبب مانع الإعلانات أو ضعف الشبكة). أوقفه ثم اضغط إعادة التحميل.',
+        'Security check script could not load (possibly due to an ad-blocker or weak connection). Disable it and tap Reload.'
+      ),
+      { showRetry: true }
+    );
   }
 }
 
@@ -227,7 +407,7 @@ if (typeof window !== 'undefined') {
   window.cleanupTurnstile = cleanupTurnstile;
 }
 
-async function getTurnstileToken() {
+async function getTurnstileToken(onWaiting) {
   if (typeof window === 'undefined') return '';
 
   // If Turnstile hasn't been initialized yet, trigger it now
@@ -235,6 +415,11 @@ async function getTurnstileToken() {
     try {
       await initTurnstile();
     } catch (e) {}
+  }
+
+  // If the Turnstile script could not load at all (e.g. ad-blocker / offline), fail fast instead of hanging
+  if (!window.turnstile) {
+    return '';
   }
 
   // 1. Instant check: token pre-resolved during render (0ms latency)
@@ -252,7 +437,16 @@ async function getTurnstileToken() {
     } catch (e) {}
   }
 
+  const domExisting = readTurnstileDomToken();
+  if (domExisting) {
+    _cachedTurnstileToken = domExisting;
+    return domExisting;
+  }
+
   // 2. High-efficiency event-driven resolution with bounded polling fallback
+  if (typeof onWaiting === 'function') {
+    onWaiting();
+  }
   return new Promise((resolve) => {
     let settled = false;
     let timer = null;
@@ -262,19 +456,28 @@ async function getTurnstileToken() {
         settled = true;
         clearTimeout(timer);
         clearInterval(checkInterval);
-        resolve(tok || '');
+        const idx = _turnstileResolverQueue.indexOf(onDone);
+        if (idx >= 0) _turnstileResolverQueue.splice(idx, 1);
+        const cleanTok = typeof tok === 'string' ? tok.trim() : '';
+        if (cleanTok) {
+          _cachedTurnstileToken = cleanTok;
+          _turnstileErrorRetries = 0;
+          clearTurnstileAutoRetryTimer();
+          clearActiveTurnstileNotice();
+        }
+        resolve(cleanTok);
       }
     };
 
     // Push into event-driven callback queue (resolved as soon as Turnstile callback fires)
     _turnstileResolverQueue.push(onDone);
 
-    // Timeout boundary at 3500ms
+    // Timeout boundary at 12000ms to accommodate mobile/VPN/cold Turnstile handshakes
     timer = setTimeout(() => {
-      onDone(_cachedTurnstileToken || '');
-    }, 3500);
+      onDone(_cachedTurnstileToken || readTurnstileDomToken() || '');
+    }, TURNSTILE_TOKEN_TIMEOUT_MS);
 
-    // Lightweight 50ms verification in case Turnstile SDK solved token without triggering callback
+    // Lightweight 50ms verification checking both Turnstile SDK response and hidden DOM input
     checkInterval = setInterval(() => {
       if (settled) {
         clearInterval(checkInterval);
@@ -285,8 +488,13 @@ async function getTurnstileToken() {
           const resp = window.turnstile.getResponse(_turnstileWidgetId);
           if (resp) {
             onDone(resp);
+            return;
           }
         } catch (e) {}
+      }
+      const domTok = readTurnstileDomToken();
+      if (domTok) {
+        onDone(domTok);
       }
     }, 50);
   });
@@ -403,29 +611,40 @@ function bindUniversalPasswordToggles() {
   });
 }
 
-// Rate-limiting Countdown Timer
+// Rate-limiting Countdown Timer (single active timer guard)
 function startRateLimitCountdown(buttonEl, seconds = 60) {
-  if (!buttonEl) return;
+  if (!buttonEl || !(seconds > 0)) return;
+  clearRateLimitCountdown();
   buttonEl.disabled = true;
-  let remaining = seconds;
+  let remaining = Math.ceil(seconds);
   const originalText = buttonEl.innerHTML;
-  
-  const timer = setInterval(() => {
+  buttonEl.innerHTML = `<span>${state.lang === 'ar' ? `يرجى الانتظار (${remaining} ثانية)...` : `Please wait (${remaining}s)...`}</span>`;
+
+  _rateLimitTimer = setInterval(() => {
     if (!buttonEl.isConnected) {
-      clearInterval(timer);
+      clearRateLimitCountdown();
       return;
     }
     remaining--;
-    buttonEl.innerHTML = `<span>${state.lang === 'ar' ? `يرجى الانتظار (${remaining} ثانية)...` : `Please wait (${remaining}s)...`}</span>`;
     if (remaining <= 0) {
-      clearInterval(timer);
+      clearRateLimitCountdown();
       buttonEl.disabled = false;
       buttonEl.innerHTML = originalText;
+      return;
     }
+    buttonEl.innerHTML = `<span>${state.lang === 'ar' ? `يرجى الانتظار (${remaining} ثانية)...` : `Please wait (${remaining}s)...`}</span>`;
   }, 1000);
 }
 
 export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false) {
+  clearRateLimitCountdown();
+  clearTurnstileAutoRetryTimer();
+  if (_turnstileSilentRenewalTimer) {
+    clearTimeout(_turnstileSilentRenewalTimer);
+    _turnstileSilentRenewalTimer = null;
+  }
+  _turnstileErrorRetries = 0;
+  notifyTurnstileTokenResolved('');
   state.view = 'login';
   hideSplashScreen();
 
@@ -557,22 +776,37 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
 
   bindUniversalPasswordToggles();
 
-  const showLoginError = (msg, isSuccess = false) => {
+  const showLoginError = (msg, isSuccess = false, options = {}) => {
     const errBox = document.getElementById('login-error-container');
     if (errBox) {
+      if (!msg) {
+        errBox.innerHTML = '';
+        return;
+      }
+      if (options.isTurnstileNotice) {
+        errBox.innerHTML = renderTurnstileNoticeHtml(msg, { showRetry: Boolean(options.showTurnstileRetry), isInfo: Boolean(options.isInfo) });
+        return;
+      }
       const color = isSuccess ? 'var(--mint-strong)' : 'var(--red)';
       const bg = isSuccess ? 'var(--mint)' : 'rgba(239,68,68,0.08)';
       const border = isSuccess ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)';
       const iconName = isSuccess ? 'check' : 'alert';
-      errBox.innerHTML = msg ? `
+      errBox.innerHTML = `
         <div class="login-demo" style="border-color:${border};background:${bg};color:${color};margin-top:0;margin-bottom:15px;padding:10px 14px;border-radius:8px;font-size:12.5px;display:flex;align-items:center;gap:8px;line-height:1.5;">
           ${icon(iconName, 16)}
           <span>${esc(msg)}</span>
-        </div>` : '';
+        </div>`;
     } else if (msg) {
       showToast(msg, !isSuccess);
     }
   };
+
+  document.getElementById('login-error-container')?.addEventListener('click', (event) => {
+    if (event.target?.closest?.('[data-action="retry-turnstile"]')) {
+      event.preventDefault();
+      retryTurnstileChallenge();
+    }
+  });
 
   document.getElementById('login-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -604,7 +838,14 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
     const isDemo = email.trim().toLowerCase() === 'demo@darc-design.bond' || email.trim().toLowerCase() === 'demo@darc.local';
     let turnstileToken = '';
     if (!isDemo) {
-      turnstileToken = await getTurnstileToken();
+      turnstileToken = await getTurnstileToken(() => {
+        if (button) {
+          button.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${icon('clock', 15)} ${choose('جاري إتمام التحقق الأمني...', 'Completing security check...')}</span>`;
+        }
+      });
+      if (button && _isLoginSubmitting) {
+        button.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${icon('clock', 15)} ${choose('جاري التحقق وتسجيل الدخول...', 'Verifying & signing in...')}</span>`;
+      }
     }
 
     try {
@@ -690,47 +931,80 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       _isLoginSubmitting = false;
     } catch (error) {
       _isLoginSubmitting = false;
-      console.error("Login Error:", error);
-      _cachedTurnstileToken = null;
-      if (typeof window !== 'undefined' && window.turnstile && _turnstileWidgetId !== null) {
-        try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
-      }
       if (siblingPasskeyBtn) siblingPasskeyBtn.disabled = false;
       if (button) {
         button.disabled = false;
         button.innerHTML = defaultBtnHtml;
       }
+      if (error?.name === 'AbortError') {
+        return;
+      }
+      console.error("Login Error:", error);
+
+      const isTurnstileChallengeMissing =
+        error.code === 'TURNSTILE_CHALLENGE_REQUIRED' ||
+        Boolean(error.message && (error.message.includes('متكررة') || error.message.includes('TURNSTILE_CHALLENGE_REQUIRED') || error.message.includes('أوقف مانع الإعلانات')));
+
+      if (isTurnstileChallengeMissing) {
+        const freshAfterFail = _cachedTurnstileToken || readTurnstileDomToken();
+        if (!freshAfterFail && !_turnstileAutoRetryTimer && typeof window !== 'undefined' && window.turnstile && _turnstileWidgetId !== null) {
+          _cachedTurnstileToken = null;
+          try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
+        }
+      } else {
+        _cachedTurnstileToken = null;
+        if (typeof window !== 'undefined' && window.turnstile && _turnstileWidgetId !== null) {
+          try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
+        }
+      }
 
       // User-friendly, crystal-clear Arabic error clarification
       let friendlyMessage = error.message;
+      let errorOptions = {};
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         friendlyMessage = choose(
           'لا يوجد اتصال بالإنترنت. يرجى التحقق من الشبكة وإعادة المحاولة.',
           'No internet connection. Please check your network and try again.'
         );
-      } else if (error.code === 'TURNSTILE_CHALLENGE_REQUIRED' || (error.message && (error.message.includes('متكررة') || error.message.includes('TURNSTILE_CHALLENGE_REQUIRED') || error.message.includes('أوقف مانع الإعلانات')))) {
-        friendlyMessage = choose(
-          'يلزم إتمام التحقق الأمني للمتابعة (أوقف مانع الإعلانات إن وُجد).',
-          'Security check required to proceed (disable ad-blocker if active).'
-        );
-        const retrySec = Number(error.retryAfter) || 30;
+      } else if (isTurnstileChallengeMissing) {
+        const scriptBlocked = typeof window !== 'undefined' && !window.turnstile;
+        const freshNow = _cachedTurnstileToken || readTurnstileDomToken();
+        friendlyMessage = scriptBlocked
+          ? choose(
+              'تعذر تحميل أداة التحقق الأمني (قد يكون بسبب مانع الإعلانات أو ضعف الشبكة). أوقفه ثم اضغط إعادة التحميل.',
+              'Security check script could not load (possibly due to an ad-blocker or weak connection). Disable it and tap Reload.'
+            )
+          : freshNow
+            ? choose(
+                'اكتمل التحقق الأمني الآن، يمكنك الضغط على تسجيل الدخول للمتابعة.',
+                'Security check completed — click Sign In to continue.'
+              )
+            : choose(
+                'لم يكتمل التحقق الأمني بعد. انتظر لحظة أو اضغط إعادة تحميل التحقق الأمني ثم حاول مجدداً.',
+                'Security check is not complete yet. Wait a moment or reload the security check, then try again.'
+              );
+        errorOptions = { isTurnstileNotice: true, showTurnstileRetry: !freshNow, isInfo: Boolean(freshNow) };
+        const realRetrySec = Number(error.retryAfter);
         const newBtn = document.querySelector('#login-form button[type="submit"]');
-        if (newBtn && retrySec > 0) {
-          startRateLimitCountdown(newBtn, retrySec);
+        if (newBtn && Number.isFinite(realRetrySec) && realRetrySec > 0) {
+          startRateLimitCountdown(newBtn, realRetrySec);
         }
       } else if (error.message && (error.message.includes('Turnstile') || error.message.includes('التحقق الأمني'))) {
         friendlyMessage = choose(
-          'فشل التحقق الأمني التلقائي (Cloudflare Turnstile). يرجى تحديث الصفحة والمحاولة مجدداً.',
-          'Security check (Turnstile) failed. Please refresh the page and try again.'
+          'انتهت صلاحية رمز التحقق الأمني أو تعذر التحقق منه. اضغط إعادة تحميل التحقق الأمني ثم حاول مجدداً.',
+          'Security check token expired or could not be verified. Reload the security check and try again.'
         );
+        errorOptions = { isTurnstileNotice: true, showTurnstileRetry: true };
       } else if (error.message && (error.message.includes('429') || error.message.includes('كثيرة') || error.message.includes('rate'))) {
+        const realRetrySec = Number(error.retryAfter);
+        const waitSec = Number.isFinite(realRetrySec) && realRetrySec > 0 ? realRetrySec : 60;
         friendlyMessage = choose(
           'تم تجاوز عدد محاولات الدخول المسموحة لحماية الحساب. يرجى الانتظار دقيقة واحدة قبل المحاولة مجدداً.',
           'Too many login attempts. For security, please wait one minute before trying again.'
         );
         const newBtn = document.querySelector('#login-form button[type="submit"]');
-        startRateLimitCountdown(newBtn, 60);
+        startRateLimitCountdown(newBtn, waitSec);
       } else if (error.message && (error.message.includes('401') || error.message.includes('غير صحيحة') || error.message.includes('credentials'))) {
         friendlyMessage = choose(
           'البريد الإلكتروني أو كلمة المرور غير صحيحة. يرجى التحقق من صحة المدخلات وإعادة المحاولة.',
@@ -753,7 +1027,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         );
       }
 
-      showLoginError(friendlyMessage);
+      showLoginError(friendlyMessage, false, errorOptions);
     }
   });
 

@@ -208,7 +208,6 @@ app.post('/api/auth/login', async (c) => {
 
   if (turnstileSecret && isProd && !isDemoUser) {
     if (!hasGenuineTurnstile) {
-      recordAuthFailure(ip);
       if (cleanEmail) recordAccountAuthFailure(cleanEmail, true);
       recordIpFallbackFailure(ip, true);
       return c.json({
