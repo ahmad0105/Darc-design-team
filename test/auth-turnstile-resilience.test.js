@@ -161,8 +161,12 @@ test('Turnstile Resilience & Selective Account Challenge Escalation Suite', asyn
     assert.ok(authCode.includes('data-action="retry-turnstile"'), 'auth.js must render an inline retry-turnstile recovery button');
     assert.ok(authCode.includes('clearRateLimitCountdown()'), 'auth.js must track and clear single active countdown timer');
 
-    // Render teardown clears renewal + auto-retry timers and flushes waiting token promises
+    // Render teardown clears renewal + auto-retry + manual-retry timers and flushes waiting token promises
     assert.ok(authCode.includes('clearTurnstileAutoRetryTimer()'), 'renderLogin/cleanupTurnstile must clear auto-retry timers');
+    assert.ok(authCode.includes('TURNSTILE_MANUAL_RETRY_TIMEOUT_MS = 8000'), 'retryTurnstileChallenge must enforce an 8s timeout so reloading never hangs forever');
+    assert.ok(authCode.includes('clearTurnstileManualRetryTimer()'), 'auth.js must clear manual retry timer on completion/teardown');
+    assert.ok(authCode.includes('cleanupTurnstile({ keepManualRetry: true })'), 'manual retry must cleanly remove and re-render the widget instead of silent reset()');
+    assert.ok(authCode.includes("errCode === '600010' ? (_isManualTurnstileRetry ? 0 : 1)"), '600010 must fail fast on manual retry and surface diagnostic code');
 
     // Missing Turnstile token must not burn IP brute-force lockout quota before password check
     const missingTsBlock = backendCode.match(/if \(!hasGenuineTurnstile\) \{[\s\S]*?\}/);
