@@ -33,6 +33,46 @@ export function hasSessionIndicator() {
   return getCookieVal('darc_logged_in') === '1';
 }
 
+export function isDemoSession() {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    state.data?.isDemo ||
+    state.currentUser?.isDemo ||
+    (state.data?.user && (state.data.user.id === 'usr_demo' || state.data.user.isDemo)) ||
+    (state.currentUser && (state.currentUser.id === 'usr_demo' || state.currentUser.isDemo)) ||
+    (typeof localStorage !== 'undefined' && localStorage.getItem('darc_user_id') === 'usr_demo')
+  );
+}
+
+export function resolveAuthHashRoute(rawHash = '', rawSearch = '') {
+  const cleanHash = String(rawHash || '').replace(/^#/, '');
+  const cleanSearch = String(rawSearch || '').replace(/^\?/, '');
+
+  if (cleanHash) {
+    const [viewPart, queryPart] = cleanHash.split('?');
+    const params = new URLSearchParams(queryPart || (cleanHash.includes('=') ? cleanHash : ''));
+    if (viewPart === 'activate' || viewPart.startsWith('activate=') || params.has('activate')) {
+      return { mode: 'activate', token: params.get('token') || params.get('activate') || '' };
+    }
+    if (viewPart === 'reset-password' || viewPart === 'reset' || viewPart.startsWith('reset=') || params.has('reset')) {
+      return { mode: 'reset', token: params.get('token') || params.get('reset') || '' };
+    }
+    if (viewPart === 'forgot') return { mode: 'forgot', token: '' };
+    if (viewPart === 'login') return { mode: 'login', token: '' };
+  }
+
+  if (cleanSearch) {
+    const searchParams = new URLSearchParams(cleanSearch);
+    if (searchParams.has('activate')) {
+      return { mode: 'activate', token: searchParams.get('activate') || searchParams.get('token') || '' };
+    }
+    if (searchParams.has('reset')) {
+      return { mode: 'reset', token: searchParams.get('reset') || searchParams.get('token') || '' };
+    }
+  }
+  return null;
+}
+
 export function setSessionIndicator(active = true) {
   if (typeof document === 'undefined') return;
   const secure = (typeof window !== 'undefined' && window.location.protocol === 'https:') ? '; Secure' : '';

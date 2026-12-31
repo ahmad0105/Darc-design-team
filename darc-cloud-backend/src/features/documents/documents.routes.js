@@ -1330,7 +1330,7 @@ app.post('/finalize', async (c) => {
     return c.json({ ok: true, document: toCamelCase(data), supersededIds });
   } catch (err) {
     console.error('[Documents] Finalize Error:', err);
-    return c.json({ error: 'فشل حفظ بيانات الملف: ' + err.message }, 500);
+    return c.json({ error: 'فشل حفظ بيانات الملف، يرجى المحاولة لاحقاً.' }, 500);
   }
 });
 
@@ -1434,6 +1434,9 @@ app.put('/chunk', async (c) => {
 
   let resolvedProjectId = null;
   const uploadTokenHeader = c.req.header('x-upload-token');
+  if (c.env?.JWT_SECRET && !uploadTokenHeader) {
+    return c.json({ error: 'رمز جلسة الرفع مفقود أو غير مصرح به.' }, 403);
+  }
   if (uploadTokenHeader) {
     const tokenCheck = await verifyUploadSessionToken(c.env?.JWT_SECRET, uploadTokenHeader, {
       userId,

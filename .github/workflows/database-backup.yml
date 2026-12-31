@@ -10,6 +10,9 @@ concurrency:
   group: backup-daily
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   backup:
     name: Database Dump, AES-256 Encrypt & Drive Upload
@@ -37,7 +40,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends postgresql-client-17
           /usr/lib/postgresql/17/bin/pg_dump --version
 
-      - name: Extract Atomic Database Dump, Validate & Encrypt (AES-256-CBC)
+      - name: Extract Atomic Database Dump, Validate & Encrypt (AES-256-GCM)
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
@@ -53,25 +56,34 @@ jobs:
             exit 1
           fi
 
-          # Sanitize SUPABASE_DB_URL: trim leading/trailing whitespace/newlines and percent-encode stray spaces
-          CLEAN_DB_URL=$(node -e "
-            const raw = process.env.SUPABASE_DB_URL || '';
-            const trimmed = raw.replace(/[\r\n]+/g, '').trim();
-            const encoded = trimmed.replace(/ /g, '%20');
-            if (!/^postgres(ql)?:\/\//i.test(encoded)) {
-              console.error('ERROR: SUPABASE_DB_URL must start with postgres:// or postgresql://');
-              process.exit(1);
-            }
-            process.stdout.write(encoded);
-          ")
-
           TIMESTAMP=$(date -u +"%Y-%m-%d_%H-%M-UTC")
           BACKUP_NAME="darc_backup_${TIMESTAMP}"
           echo "TIMESTAMP=${TIMESTAMP}" >> "$GITHUB_ENV"
           echo "BACKUP_NAME=${BACKUP_NAME}" >> "$GITHUB_ENV"
 
           echo "Extracting consistent database dump from Supabase (PostgreSQL 17 client)..."
-          /usr/lib/postgresql/17/bin/pg_dump --clean --if-exists --no-owner --no-privileges --schema=public -d "$CLEAN_DB_URL" -f "${BACKUP_NAME}.sql"
+          BACKUP_NAME="${BACKUP_NAME}" node -e '
+            const { execFileSync } = require("child_process");
+            const raw = (process.env.SUPABASE_DB_URL || "").replace(/[\r\n]+/g, "").trim();
+            if (!/^postgres(ql)?:\/\//i.test(raw)) {
+              console.error("ERROR: SUPABASE_DB_URL must start with postgres:// or postgresql://");
+              process.exit(1);
+            }
+            const u = new URL(raw);
+            const env = {
+              ...process.env,
+              PGHOST: u.hostname,
+              PGPORT: u.port || "5432",
+              PGUSER: decodeURIComponent(u.username || ""),
+              PGPASSWORD: decodeURIComponent(u.password || ""),
+              PGDATABASE: decodeURIComponent((u.pathname || "/postgres").replace(/^\//, "") || "postgres"),
+              PGSSLMODE: u.searchParams.get("sslmode") || "require"
+            };
+            execFileSync("/usr/lib/postgresql/17/bin/pg_dump", [
+              "--clean", "--if-exists", "--no-owner", "--no-privileges", "--schema=public",
+              "-f", `${process.env.BACKUP_NAME}.sql`
+            ], { env, stdio: "inherit" });
+          '
 
           # Strict non-empty SQL dump validation (prevents uploading empty 0.05 KB corrupt snapshots)
           SQL_SIZE=$(stat -c%s "${BACKUP_NAME}.sql" 2>/dev/null || wc -c < "${BACKUP_NAME}.sql")

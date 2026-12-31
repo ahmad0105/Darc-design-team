@@ -76,7 +76,7 @@ function clearWebAuthnChallengeCookies(c) {
 
 function isStepUpFresh(c) {
   const authTime = Number(c.get('authTime') || 0);
-  if (!authTime) return true;
+  if (!authTime) return false;
   const ageSec = Math.floor(Date.now() / 1000) - authTime;
   return ageSec <= STEP_UP_MAX_AGE_SECONDS;
 }

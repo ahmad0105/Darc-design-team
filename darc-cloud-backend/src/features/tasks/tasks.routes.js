@@ -7,6 +7,7 @@ import { invalidateBootstrapCache, getCachedRoles } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
 import { isStealthUser, maskStealthTask } from '../../utils/stealth.js';
 import { runInBackground } from '../../core/security.js';
+import { logAudit } from '../../core/audit.js';
 import { autoTranslateTaskFields } from '../../core/translate.service.js';
 import { trashGoogleDriveFile, extractDriveFileId } from '../../core/gdrive.js';
 import {
@@ -1134,19 +1135,13 @@ app.patch('/:id', async (c) => {
     newAssigneeId: updates.assignee_id
   }]));
 
-  // Sanitize audit details to prevent any sensitive fields from leaking into logs
-  const safeAuditDetails = { ...body };
-  delete safeAuditDetails.password;
-  delete safeAuditDetails.password_hash;
-  delete safeAuditDetails.token;
-  delete safeAuditDetails.apiKey;
-  runInBackground(c, Promise.resolve(supabase.from('audit_logs').insert([{
-    user_id: userId,
+  runInBackground(c, logAudit(supabase, {
+    userId,
     action: 'update',
-    entity_type: 'task',
-    entity_id: taskId,
-    details: safeAuditDetails
-  }])));
+    entityType: 'task',
+    entityId: taskId,
+    payload: body
+  }));
 
   const titleChanged = updates.title_ar !== undefined && updates.title_ar !== task.title_ar;
   const titleEnExplicitlyChanged = updates.title_en !== undefined && updates.title_en !== task.title_en;

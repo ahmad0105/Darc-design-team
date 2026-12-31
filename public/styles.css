@@ -1,22 +1,10 @@
 /**
  * @darc-module styles.css
- * @darc-role Master Architectural CSS Aggregator
- * @darc-authority Root CSS Import Pipeline
- * @darc-dependencies all public/src/styles/*.css
- * @darc-consumer index.html, Vite Bundler
+ * @darc-role Post-Workspace Overrides (Settings, Dark Theme, Responsive & Print)
+ * Linked last in <head> so workspace-bundle.css always inserts BEFORE it,
+ * preserving 100% original CSS cascade precedence across mobile, dark mode, and print.
  */
 
-/* ==========================================================================
-   DARC Design Team — Master Design System & Architectural Stylesheet
-   Modularized Architecture (Tokens, Base, Auth, Components, Workspace,
-   Documents, Reports, Settings, Dark Mode & Responsive Breakpoints)
-   ========================================================================== */
-
-@import './src/styles/fonts.css';
-@import './src/styles/tokens.css';
-@import './src/styles/base.css';
-@import './src/styles/auth.css';
-@import './src/styles/components.css';
 @import './src/styles/settings.css';
 @import './src/styles/dark.css';
 @import './src/styles/responsive.css';

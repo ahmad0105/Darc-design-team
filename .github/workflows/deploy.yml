@@ -10,6 +10,9 @@ concurrency:
   group: deploy-cloudflare
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   test-build-deploy:
     name: Test, Lint, Build & Deploy to Cloudflare

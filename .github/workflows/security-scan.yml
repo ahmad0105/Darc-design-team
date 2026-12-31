@@ -17,7 +17,7 @@ jobs:
     name: Semgrep SAST Scan
     runs-on: ubuntu-24.04
     container:
-      image: semgrep/semgrep
+      image: semgrep/semgrep:1.118.0
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7

@@ -10,6 +10,9 @@ on:
       - 'test/integration/**'
       - '.github/workflows/postgres-integration.yml'
 
+permissions:
+  contents: read
+
 jobs:
   postgres-integration:
     name: Real Postgres 17 Integration Tests

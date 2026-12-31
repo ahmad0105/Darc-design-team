@@ -1,6 +1,6 @@
 import { state } from './state.js';
 import { api, API_BASE } from './api.js';
-import { isDemoSession } from './realtime.js';
+import { isDemoSession } from './utils.js';
 
 let _sessionStartTime = Date.now();
 let _activeSeconds = 0;

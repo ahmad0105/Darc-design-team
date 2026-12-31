@@ -1,9 +1,9 @@
-import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,Rt as G,Tn as O,U as W,V as le,W as de,Wt as V,Y as Z,Zt as X,an as H,kn as ae,pn as P,q as J,rn as l,sn as ne,y as ie}from"./core-boot-3kghRNH7.js";function pe(){const D=w.data?.documents||[],d=w.data?.projects||[],M=w.data?.tasks||[],S=(w.searches?.documents||"").trim().toLowerCase(),u=w.docProjectFilter||"all",p=w.docDisciplineFilter||"all",m=w.docStatusFilter||"all",k=w.docSortOrder||"newest",b=w.docViewMode||"grid",E=w.data?.user?.id,t=H(),i=t||c("approve_tasks")||c("review_tasks")||c("edit_tasks"),g=c("upload_documents")||t,v=new Map(d.map(a=>[a.id,a]));new Map(M.map(a=>[a.id,a])),new Map(D.map(a=>[a.id,a]));const x=new Set(M.filter(a=>!a.deletedAt&&!a.deleted_at).map(a=>a.id)),A=new Set(d.filter(a=>!a.deletedAt&&!a.deleted_at).map(a=>a.id)),s=D.filter(a=>{if(a.deletedAt||a.deleted_at||a.projectId&&!A.has(a.projectId)||!a.projectId&&a.taskId&&!x.has(a.taskId)||u!=="all"&&a.projectId!==u||p!=="all"&&G(a)!==p||m!=="all"&&(a.status||"draft")!==m)return!1;if(S){const y=P(S),T=P(a.originalName||a.name||""),I=v.get(a.projectId),R=P(I?.code||""),U=P(e(I?.nameAr,I?.nameEn||"")),C=P(V(a.originalName)||""),o=(N(a.originalName,a.mimeType).ext||"").toLowerCase();if(!(T.includes(y)||R.includes(y)||U.includes(y)||C.includes(y)||o.includes(y)))return!1}return!0});s.sort((a,y)=>k==="oldest"?new Date(a.createdAt||0)-new Date(y.createdAt||0):k==="name"?(a.originalName||"").localeCompare(y.originalName||""):k==="size"?(y.size||0)-(a.size||0):new Date(y.createdAt||0)-new Date(a.createdAt||0));const j=s.reduce((a,y)=>a+(y.size||0),0),$=j>1073741824?(j/1073741824).toFixed(1)+" GB":j>1048576?(j/1048576).toFixed(1)+" MB":Math.round(j/1024)+" KB",z=s.filter(a=>a.status==="approved").length,B=s.filter(a=>(a.status||"draft")==="review").length;return`
+import{F as c,H as O,Ht as ee,J as V,K as n,Lt as te,Pt as G,V as Q,Wt as w,dt as H,lt as l,mt as ae,nt as N,pt as ne,tt as q,xt as T,z as e,zt as ie}from"./core-boot-BFqYOYmJ.js";import{C as W,S as X,_ as Z,h as de,v as pe,x as J}from"./core-events-BsvP71nC.js";function ce(){const D=w.data?.documents||[],d=w.data?.projects||[],A=w.data?.tasks||[],M=(w.searches?.documents||"").trim().toLowerCase(),u=w.docProjectFilter||"all",p=w.docDisciplineFilter||"all",m=w.docStatusFilter||"all",k=w.docSortOrder||"newest",b=w.docViewMode||"grid",E=w.data?.user?.id,t=H(),i=t||c("approve_tasks")||c("review_tasks")||c("edit_tasks"),g=c("upload_documents")||t,v=new Map(d.map(a=>[a.id,a]));new Map(A.map(a=>[a.id,a])),new Map(D.map(a=>[a.id,a]));const x=new Set(A.filter(a=>!a.deletedAt&&!a.deleted_at).map(a=>a.id)),S=new Set(d.filter(a=>!a.deletedAt&&!a.deleted_at).map(a=>a.id)),s=D.filter(a=>{if(a.deletedAt||a.deleted_at||a.projectId&&!S.has(a.projectId)||!a.projectId&&a.taskId&&!x.has(a.taskId)||u!=="all"&&a.projectId!==u||p!=="all"&&O(a)!==p||m!=="all"&&(a.status||"draft")!==m)return!1;if(M){const y=T(M),P=T(a.originalName||a.name||""),I=v.get(a.projectId),C=T(I?.code||""),_=T(e(I?.nameAr,I?.nameEn||"")),R=T(V(a.originalName)||""),o=(N(a.originalName,a.mimeType).ext||"").toLowerCase();if(!(P.includes(y)||C.includes(y)||_.includes(y)||R.includes(y)||o.includes(y)))return!1}return!0});s.sort((a,y)=>k==="oldest"?new Date(a.createdAt||0)-new Date(y.createdAt||0):k==="name"?(a.originalName||"").localeCompare(y.originalName||""):k==="size"?(y.size||0)-(a.size||0):new Date(y.createdAt||0)-new Date(a.createdAt||0));const z=s.reduce((a,y)=>a+(y.size||0),0),$=z>1073741824?(z/1073741824).toFixed(1)+" GB":z>1048576?(z/1048576).toFixed(1)+" MB":Math.round(z/1024)+" KB",j=s.filter(a=>a.status==="approved").length,B=s.filter(a=>(a.status||"draft")==="review").length;return`
     <!-- Header -->
     <div class="page-head documents-page-head">
       <div class="documents-page-copy">
         <p class="eyebrow">${e("مركز المخرجات والمخططات الهندسية","DELIVERABLES & BLUEPRINTS CENTER")}</p>
-        <h1>${O("documents")}</h1>
+        <h1>${G("documents")}</h1>
         <p>${e("إدارة وتحميل ومعاينة المخططات المعمارية والإنشائية، ومتابعة إصدارات المخرجات (V1, V2, V3) واعتماداتها.","Manage, upload, and preview architectural drawings, track revisions (V1, V2, V3), and engineering approvals.")}</p>
       </div>
       <div class="page-actions documents-page-actions">
@@ -35,7 +35,7 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
     <div class="documents-stats-strip" style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
       <div class="mini-badge" style="padding:6px 12px;background:var(--surface);border:1px solid var(--line);font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:6px;">
         <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--teal);"></span>
-        <span>${e("معتمد للتنفيذ:","Approved:")} <strong>${z}</strong></span>
+        <span>${e("معتمد للتنفيذ:","Approved:")} <strong>${j}</strong></span>
       </div>
       <div class="mini-badge" style="padding:6px 12px;background:var(--surface);border:1px solid var(--line);font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:6px;">
         <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);"></span>
@@ -140,15 +140,15 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
     </div>
 
     <!-- Active Documents Presentation Mode -->
-    ${b==="grid"?oe(s,d,M,i,t,E):se(s,d,M,i,t,E)}
-  `}function oe(D,d,M,S,u,p){if(!D.length)return Y();const m=new Map(d.map(t=>[t.id,t])),k=new Map(M.map(t=>[t.id,t])),b=new Map(D.map(t=>[t.id,t])),E=u||c("approve_tasks");return`
+    ${b==="grid"?oe(s,d,A,i,t,E):se(s,d,A,i,t,E)}
+  `}function oe(D,d,A,M,u,p){if(!D.length)return Y();const m=new Map(d.map(t=>[t.id,t])),k=new Map(A.map(t=>[t.id,t])),b=new Map(D.map(t=>[t.id,t])),E=u||c("approve_tasks");return`
     <div class="documents-grid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(260px, 1fr));gap:16px;margin-top:14px;">
-      ${D.map(t=>{const i=m.get(t.projectId),g=k.get(t.taskId),v=N(t.originalName,t.mimeType),x=V(t.originalName)||"V1",A=G(t),s=X(A),j=t.size>1048576?(t.size/1048576).toFixed(1)+" MB":Math.round((t.size||0)/1024)+" KB",$=u||c("delete_documents")||t.uploaderId===p,z=u||c("upload_documents")||c("edit_tasks")||t.uploaderId===p,B=W(t);return`
+      ${D.map(t=>{const i=m.get(t.projectId),g=k.get(t.taskId),v=N(t.originalName,t.mimeType),x=V(t.originalName)||"V1",S=O(t),s=q(S),z=t.size>1048576?(t.size/1048576).toFixed(1)+" MB":Math.round((t.size||0)/1024)+" KB",$=u||c("delete_documents")||t.uploaderId===p,j=u||c("upload_documents")||c("edit_tasks")||t.uploaderId===p,B=Z(t);return`
           <div class="doc-blueprint-card" data-doc-id="${n(t.id)}">
             
             <!-- Blueprint Thumbnail Banner -->
             <div class="doc-card-banner" data-action="preview-doc" data-doc-id="${n(t.id)}">
-              ${Q(t,v,"card")}
+              ${X(t,v,"card")}
 
               <!-- Top Floating Badges (Discipline & Version) -->
               <div style="position:absolute;top:10px;left:10px;right:10px;display:flex;align-items:center;justify-content:space-between;pointer-events:none;z-index:3;">
@@ -182,9 +182,9 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
                   ${n(t.originalName)}
                 </h4>
                 <div class="doc-card-meta" style="display:flex;align-items:center;gap:6px;margin-top:3px;font-size:11px;color:var(--muted);">
-                  <span>${n(j)} · ${n(q(t.createdAt,!0))}</span>
+                  <span>${n(z)} · ${n(Q(t.createdAt,!0))}</span>
                 </div>
-                ${Z(t,b)}
+                ${W(t,b)}
               </div>
 
               <!-- Project & Task Attribution Tags -->
@@ -219,7 +219,7 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
 
               <!-- Approval Status Selector / Badge -->
               <div style="margin-top:auto;padding-top:6px;">
-                ${J(t,S,E,!1)}
+                ${J(t,M,E,!1)}
               </div>
 
             </div>
@@ -253,7 +253,7 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
               </div>
 
               <div style="display:inline-flex;align-items:center;gap:4px;">
-                ${z?`
+                ${j?`
                   <button 
                     type="button" 
                     class="btn btn-sm btn-ghost" 
@@ -295,15 +295,15 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
           </div>
         `}).join("")}
     </div>
-  `}function se(D,d,M,S,u,p){if(!D.length)return Y();const m=new Map(d.map(t=>[t.id,t])),k=new Map(M.map(t=>[t.id,t])),b=new Map(D.map(t=>[t.id,t])),E=u||c("approve_tasks");return`
+  `}function se(D,d,A,M,u,p){if(!D.length)return Y();const m=new Map(d.map(t=>[t.id,t])),k=new Map(A.map(t=>[t.id,t])),b=new Map(D.map(t=>[t.id,t])),E=u||c("approve_tasks");return`
     <div class="panel" style="margin-top:14px;">
       <div class="table-wrap">
         <table class="data-table documents-table">
           <thead>
             <tr>
               <th>${e("المخطط / المخرج الهندسي","Drawing / Deliverable")}</th>
-              <th>${O("projects")}</th>
-              <th>${O("tasks")}</th>
+              <th>${G("projects")}</th>
+              <th>${G("tasks")}</th>
               <th>${e("الإصدار","Revision")}</th>
               <th>${e("التخصص","Discipline")}</th>
               <th>${e("الحالة الهندسية","Status")}</th>
@@ -313,17 +313,17 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
             </tr>
           </thead>
           <tbody>
-            ${D.map(t=>{const i=m.get(t.projectId),g=k.get(t.taskId),v=N(t.originalName,t.mimeType),x=V(t.originalName)||"V1",A=G(t),s=X(A),j=t.size>1048576?(t.size/1048576).toFixed(1)+" MB":Math.round((t.size||0)/1024)+" KB",$=u||c("delete_documents")||t.uploaderId===p,z=u||c("upload_documents")||c("edit_tasks")||t.uploaderId===p,B=W(t);return`
+            ${D.map(t=>{const i=m.get(t.projectId),g=k.get(t.taskId),v=N(t.originalName,t.mimeType),x=V(t.originalName)||"V1",S=O(t),s=q(S),z=t.size>1048576?(t.size/1048576).toFixed(1)+" MB":Math.round((t.size||0)/1024)+" KB",$=u||c("delete_documents")||t.uploaderId===p,j=u||c("upload_documents")||c("edit_tasks")||t.uploaderId===p,B=Z(t);return`
                 <tr data-doc-id="${n(t.id)}" class="doc-row">
                   <td>
                     <div style="display:flex;align-items:center;gap:10px;cursor:pointer;" data-action="preview-doc" data-doc-id="${n(t.id)}">
-                      ${Q(t,v,"mini")}
+                      ${X(t,v,"mini")}
                       <div style="min-width:0;">
                         <strong style="display:block;font-size:13px;color:var(--ink);max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${n(t.originalName)}">
                           ${n(t.originalName)}
                         </strong>
                         <span style="font-size:11px;color:var(--muted);">${v.label}</span>
-                        ${Z(t,b)}
+                        ${W(t,b)}
                       </div>
                     </div>
                   </td>
@@ -345,11 +345,11 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
                   </td>
                   <td>
                     <div class="doc-status-cell">
-                      ${J(t,S,E,!0)}
+                      ${J(t,M,E,!0)}
                     </div>
                   </td>
-                  <td style="font-size:12px;color:var(--ink-soft);">${j}</td>
-                  <td style="font-size:12px;color:var(--ink-soft);">${q(t.createdAt,!0)}</td>
+                  <td style="font-size:12px;color:var(--ink-soft);">${z}</td>
+                  <td style="font-size:12px;color:var(--ink-soft);">${Q(t.createdAt,!0)}</td>
                   <td style="text-align:end;">
                     <div style="display:inline-flex;align-items:center;gap:4px;">
                       <button class="btn btn-ghost btn-sm" data-action="preview-doc" data-doc-id="${n(t.id)}" style="padding:5px;" title="${e("معاينة","Preview")}">
@@ -358,7 +358,7 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
                       <a href="${n(B)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm" style="padding:5px;color:var(--teal);text-decoration:none;" title="${e("فتح في Google Drive","Open in Google Drive")}">
                         ${l("external",13)}
                       </a>
-                      ${z?`
+                      ${j?`
                         <button class="btn btn-ghost btn-sm" data-action="rename-doc" data-doc-id="${n(t.id)}" style="padding:5px;color:var(--ink-soft);" title="${e("إعادة تسمية الملف","Rename")}">
                           ${l("edit",14)}
                         </button>
@@ -393,7 +393,7 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
         </button>
       `:""}
     </div>
-  `}function ce(D=null){const d=(w.data?.projects||[]).filter(i=>!i.deletedAt&&!i.deleted_at),M=D||d[0]?.id||"",S=w.data?.tasks?.filter(i=>i.projectId===M&&!i.deletedAt&&!i.deleted_at)||[],u=H()||c("approve_tasks"),p=u||c("review_tasks"),m=ie(),k=m?10485760:10737418240,b=m?"10MB":"10GB",E=`
+  `}function ue(D=null){const d=(w.data?.projects||[]).filter(i=>!i.deletedAt&&!i.deleted_at),A=D||d[0]?.id||"",M=w.data?.tasks?.filter(i=>i.projectId===A&&!i.deletedAt&&!i.deleted_at)||[],u=H()||c("approve_tasks"),p=u||c("review_tasks"),m=ae(),k=m?10485760:10737418240,b=m?"10MB":"10GB",E=`
     <form id="upload-drawing-form" style="padding:16px 20px 20px;display:grid;gap:16px;">
       ${d.length?"":`
         <div style="padding:10px 14px;border-radius:10px;background:rgba(217,119,6,0.1);border:1px solid rgba(217,119,6,0.3);color:var(--amber, #d97706);font-size:12px;font-weight:700;">
@@ -404,7 +404,7 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
         <div class="field">
           <label style="font-size:12px;font-weight:700;">${e("المشروع المستهدف *","Target Project *")}</label>
           <select id="drawing-upload-project" required ${d.length?"":"disabled"}>
-            ${d.length?d.map(i=>`<option value="${n(i.id)}" ${i.id===M?"selected":""}>${n(i.code)} - ${n(e(i.nameAr,i.nameEn))}</option>`).join(""):`<option value="">${e("لا توجد مشاريع نشطة","No active projects")}</option>`}
+            ${d.length?d.map(i=>`<option value="${n(i.id)}" ${i.id===A?"selected":""}>${n(i.code)} - ${n(e(i.nameAr,i.nameEn))}</option>`).join(""):`<option value="">${e("لا توجد مشاريع نشطة","No active projects")}</option>`}
           </select>
         </div>
 
@@ -412,7 +412,7 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
           <label style="font-size:12px;font-weight:700;">${e("المهمة الهندسية (اختياري)","Engineering Task (Optional)")}</label>
           <select id="drawing-upload-task" ${d.length?"":"disabled"}>
             <option value="">${e("مخطط عام لكامل المشروع","General Project Drawing")}</option>
-            ${S.map(i=>`<option value="${n(i.id)}">${n(e(i.titleAr,i.titleEn))}</option>`).join("")}
+            ${M.map(i=>`<option value="${n(i.id)}">${n(e(i.titleAr,i.titleEn))}</option>`).join("")}
           </select>
         </div>
       </div>
@@ -460,7 +460,7 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
         </button>
       </div>
     </form>
-  `,t=document.getElementById("modal-root");if(t){t.innerHTML=ae(e("رفع مخطط أو مخرج هندسي جديد","Upload Architectural Deliverable / Drawing"),e("رفع ملفات CAD و BIM و PDF مع توثيق الإصدارات والتخصص الهندسي.","Upload CAD, BIM, and PDF files with revision numbering and discipline tagging."),E,"upload-drawing","modal-lg");const i=document.getElementById("drawing-upload-project"),g=document.getElementById("drawing-upload-task");i&&g&&i.addEventListener("change",()=>{const o=i.value,f=w.data?.tasks?.filter(r=>r.projectId===o&&!r.deletedAt&&!r.deleted_at)||[];g.innerHTML=`<option value="">${e("مخطط عام لكامل المشروع","General Project Drawing")}</option>`+f.map(r=>`<option value="${n(r.id)}">${n(e(r.titleAr,r.titleEn))}</option>`).join("")});const v=document.getElementById("drawing-dropzone"),x=document.getElementById("drawing-file-input"),A=document.getElementById("drawing-selected-files-list"),s=document.getElementById("drawing-upload-validation-error"),j=document.getElementById("start-drawing-upload-btn");let $=[];const z=new Map,B=new Set(["jpg","jpeg","png","webp","gif"]),a=o=>`${o.name}|${o.size}|${o.lastModified}`,y=o=>{const f=a(o),r=z.get(f);if(r){try{URL.revokeObjectURL(r)}catch{}z.delete(f)}},T=()=>{for(const o of z.values())try{URL.revokeObjectURL(o)}catch{}z.clear()};let I=null;typeof MutationObserver<"u"&&(I=new MutationObserver(()=>{document.getElementById("upload-drawing-form")||(T(),I.disconnect())}),I.observe(t,{childList:!0})),t.querySelector('[data-action="close-modal"]')?.addEventListener("click",T);const R=()=>{if(!$.length){A.innerHTML="",j.disabled=!0;return}j.disabled=!d.length||!i?.value,A.innerHTML=$.map((o,f)=>{const r=N(o.name,o.type),F=(o.name||"").split(".").pop()?.toLowerCase()||"",h=o.size>1048576?(o.size/1048576).toFixed(1)+" MB":Math.round(o.size/1024)+" KB";let L=`<span class="file-format-badge" style="background:${r.bg};color:${r.color};border:1px solid ${r.border};font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;flex-shrink:0;">${n(r.ext)}</span>`;if(B.has(F)&&typeof URL<"u"&&typeof URL.createObjectURL=="function"){const K=a(o);let _=z.get(K);_||(_=URL.createObjectURL(o),z.set(K,_)),L=`<img src="${n(_)}" alt="" style="width:32px;height:32px;border-radius:6px;object-fit:cover;border:1px solid var(--line);flex-shrink:0;" />`}return`
+  `,t=document.getElementById("modal-root");if(t){t.innerHTML=ie(e("رفع مخطط أو مخرج هندسي جديد","Upload Architectural Deliverable / Drawing"),e("رفع ملفات CAD و BIM و PDF مع توثيق الإصدارات والتخصص الهندسي.","Upload CAD, BIM, and PDF files with revision numbering and discipline tagging."),E,"upload-drawing","modal-lg");const i=document.getElementById("drawing-upload-project"),g=document.getElementById("drawing-upload-task");i&&g&&i.addEventListener("change",()=>{const o=i.value,f=w.data?.tasks?.filter(r=>r.projectId===o&&!r.deletedAt&&!r.deleted_at)||[];g.innerHTML=`<option value="">${e("مخطط عام لكامل المشروع","General Project Drawing")}</option>`+f.map(r=>`<option value="${n(r.id)}">${n(e(r.titleAr,r.titleEn))}</option>`).join("")});const v=document.getElementById("drawing-dropzone"),x=document.getElementById("drawing-file-input"),S=document.getElementById("drawing-selected-files-list"),s=document.getElementById("drawing-upload-validation-error"),z=document.getElementById("start-drawing-upload-btn");let $=[];const j=new Map,B=new Set(["jpg","jpeg","png","webp","gif"]),a=o=>`${o.name}|${o.size}|${o.lastModified}`,y=o=>{const f=a(o),r=j.get(f);if(r){try{URL.revokeObjectURL(r)}catch{}j.delete(f)}},P=()=>{for(const o of j.values())try{URL.revokeObjectURL(o)}catch{}j.clear()};let I=null;typeof MutationObserver<"u"&&(I=new MutationObserver(()=>{document.getElementById("upload-drawing-form")||(P(),I.disconnect())}),I.observe(t,{childList:!0})),t.querySelector('[data-action="close-modal"]')?.addEventListener("click",P);const C=()=>{if(!$.length){S.innerHTML="",z.disabled=!0;return}z.disabled=!d.length||!i?.value,S.innerHTML=$.map((o,f)=>{const r=N(o.name,o.type),F=(o.name||"").split(".").pop()?.toLowerCase()||"",h=o.size>1048576?(o.size/1048576).toFixed(1)+" MB":Math.round(o.size/1024)+" KB";let L=`<span class="file-format-badge" style="background:${r.bg};color:${r.color};border:1px solid ${r.border};font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;flex-shrink:0;">${n(r.ext)}</span>`;if(B.has(F)&&typeof URL<"u"&&typeof URL.createObjectURL=="function"){const K=a(o);let U=j.get(K);U||(U=URL.createObjectURL(o),j.set(K,U)),L=`<img src="${n(U)}" alt="" style="width:32px;height:32px;border-radius:6px;object-fit:cover;border:1px solid var(--line);flex-shrink:0;" />`}return`
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:var(--surface);border:1px solid var(--line);border-radius:8px;font-size:12px;max-width:100%;min-width:0;box-sizing:border-box;">
             <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
               ${L}
@@ -469,4 +469,4 @@ import{Ht as n,It as e,J as Q,Lt as q,Mn as ee,Mt as c,On as te,Pn as w,Qt as N,
             </div>
             <button type="button" data-file-remove="${f}" style="background:transparent;border:0;color:var(--red);cursor:pointer;font-size:16px;flex-shrink:0;" title="${e("إزالة الملف","Remove file")}">&times;</button>
           </div>
-        `}).join(""),A.querySelectorAll("[data-file-remove]").forEach(o=>{o.addEventListener("click",()=>{const f=parseInt(o.dataset.fileRemove,10),[r]=$.splice(f,1);r&&y(r),x&&(x.value=""),s&&!$.length&&(s.style.display="none",s.innerHTML=""),R()})})},U=o=>{const f=new Set($.map(a)),r=[];let F=0;for(const h of Array.from(o||[])){if(!h)continue;if(h.size<=0){r.push(`${n(h.name)}: ${e("الملف فارغ (0 بايت).","File is empty (0 bytes).")}`);continue}if(h.size>k){r.push(`${n(h.name)}: ${e(`يتجاوز الحد الأقصى (${b}).`,`Exceeds ${b} limit.`)}`);continue}if(ne(h,h.type)){r.push(`${n(h.name)}: ${e("نوع الملف محظور لأسباب أمنية.","File type blocked for security.")}`);continue}const L=a(h);f.has(L)||(f.add(L),$.push(h),F++)}s&&(r.length?(s.innerHTML=r.join("<br>"),s.style.display="block",ee(e(`تم استبعاد ${r.length} ملف غير صالح.`,`Rejected ${r.length} invalid file(s).`),!0)):F>0&&(s.style.display="none",s.innerHTML="")),R()};v&&x&&(v.addEventListener("click",()=>x.click()),x.addEventListener("change",()=>{x.files?.length&&(U(x.files),x.value="")}),v.addEventListener("dragover",o=>{o.preventDefault(),v.style.borderColor="var(--teal)"}),v.addEventListener("dragleave",()=>{v.style.borderColor="var(--line)"}),v.addEventListener("drop",o=>{o.preventDefault(),v.style.borderColor="var(--line)",o.dataTransfer?.files?.length&&U(o.dataTransfer.files)}));const C=document.getElementById("upload-drawing-form");C&&C.addEventListener("submit",async o=>{if(o.preventDefault(),!$.length)return;const f=i.value;if(!f)return;const r=g.value||null,F=document.getElementById("drawing-upload-discipline")?.value||"architectural",h=document.getElementById("drawing-upload-status")?.value||"draft",L=[...$];T(),I?.disconnect(),te(),typeof window.uploadDirectFiles=="function"&&window.uploadDirectFiles({files:L,projectId:f,taskId:r,discipline:F,status:h})})}}export{le as buildApiDocumentUrl,de as getRealAssetUrl,ce as openUploadDrawingModal,J as renderDocStatusControl,Q as renderDocThumbnail,pe as renderDocuments,Z as renderSupersededNotice};
+        `}).join(""),S.querySelectorAll("[data-file-remove]").forEach(o=>{o.addEventListener("click",()=>{const f=parseInt(o.dataset.fileRemove,10),[r]=$.splice(f,1);r&&y(r),x&&(x.value=""),s&&!$.length&&(s.style.display="none",s.innerHTML=""),C()})})},_=o=>{const f=new Set($.map(a)),r=[];let F=0;for(const h of Array.from(o||[])){if(!h)continue;if(h.size<=0){r.push(`${n(h.name)}: ${e("الملف فارغ (0 بايت).","File is empty (0 bytes).")}`);continue}if(h.size>k){r.push(`${n(h.name)}: ${e(`يتجاوز الحد الأقصى (${b}).`,`Exceeds ${b} limit.`)}`);continue}if(ne(h,h.type)){r.push(`${n(h.name)}: ${e("نوع الملف محظور لأسباب أمنية.","File type blocked for security.")}`);continue}const L=a(h);f.has(L)||(f.add(L),$.push(h),F++)}s&&(r.length?(s.innerHTML=r.join("<br>"),s.style.display="block",ee(e(`تم استبعاد ${r.length} ملف غير صالح.`,`Rejected ${r.length} invalid file(s).`),!0)):F>0&&(s.style.display="none",s.innerHTML="")),C()};v&&x&&(v.addEventListener("click",()=>x.click()),x.addEventListener("change",()=>{x.files?.length&&(_(x.files),x.value="")}),v.addEventListener("dragover",o=>{o.preventDefault(),v.style.borderColor="var(--teal)"}),v.addEventListener("dragleave",()=>{v.style.borderColor="var(--line)"}),v.addEventListener("drop",o=>{o.preventDefault(),v.style.borderColor="var(--line)",o.dataTransfer?.files?.length&&_(o.dataTransfer.files)}));const R=document.getElementById("upload-drawing-form");R&&R.addEventListener("submit",async o=>{if(o.preventDefault(),!$.length)return;const f=i.value;if(!f)return;const r=g.value||null,F=document.getElementById("drawing-upload-discipline")?.value||"architectural",h=document.getElementById("drawing-upload-status")?.value||"draft",L=[...$];P(),I?.disconnect(),te(),typeof window.uploadDirectFiles=="function"&&window.uploadDirectFiles({files:L,projectId:f,taskId:r,discipline:F,status:h})})}}export{de as buildApiDocumentUrl,pe as getRealAssetUrl,ue as openUploadDrawingModal,J as renderDocStatusControl,X as renderDocThumbnail,ce as renderDocuments,W as renderSupersededNotice};

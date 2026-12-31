@@ -1,7 +1,7 @@
-import{Ht as e,It as t,Kt as T,Mn as w,Pn as f,Ut as F,Yt as A,mn as X,qt as U,rn as z,wn as $,yn as g,yt as S}from"./core-boot-3kghRNH7.js";function W(){const d=(f.data?.projects||[]).filter(r=>!r.deletedAt&&!r.deleted_at);if(!d||!d.length){w(t("لا توجد بيانات لتصديرها.","No data to export."),!0);return}const i=A(),s=T(),l=11;let p="<table>";p+=`<tr><td colspan="${l}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
+import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as q,Wt as f,X as _,Z as F,lt as z,p as A,q as B,z as t}from"./core-boot-BFqYOYmJ.js";function Y(){const d=(f.data?.projects||[]).filter(r=>!r.deletedAt&&!r.deleted_at);if(!d||!d.length){w(t("لا توجد بيانات لتصديرها.","No data to export."),!0);return}const i=T(),l=_(),s=11;let c="<table>";c+=`<tr><td colspan="${s}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
     ${i.logoUrl?`<img src="${e(i.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />`:""}
-    <span style="vertical-align:middle;">${e(i.displayName)}</span>
-  </td></tr>`,p+=`<tr><td colspan="${l}" class="subtitle">${t("تقرير حالة مشاريع المحفظة الهندسية","Portfolio Projects Status Report")}</td></tr>`,p+=`<tr><td colspan="${l}" class="meta">${t("تاريخ الإصدار:","Generated on:")} ${s}</td></tr>`,p+=`<tr><td colspan="${l}" style="border:none;"></td></tr>`,p+=`<tr class="header">
+    <span style="vertical-align:middle;">${e(p(i.displayName))}</span>
+  </td></tr>`,c+=`<tr><td colspan="${s}" class="subtitle">${t("تقرير حالة مشاريع المحفظة الهندسية","Portfolio Projects Status Report")}</td></tr>`,c+=`<tr><td colspan="${s}" class="meta">${t("تاريخ الإصدار:","Generated on:")} ${l}</td></tr>`,c+=`<tr><td colspan="${s}" style="border:none;"></td></tr>`,c+=`<tr class="header">
     <td>${t("كود المشروع","Code")}</td>
     <td>${t("اسم المشروع (عربي)","Project Name (Ar)")}</td>
     <td>${t("اسم المشروع (إنجليزي)","Project Name (En)")}</td>
@@ -13,21 +13,21 @@ import{Ht as e,It as t,Kt as T,Mn as w,Pn as f,Ut as F,Yt as A,mn as X,qt as U,r
     <td>${t("تاريخ التسليم","Due Date")}</td>
     <td>${t("نسبة الإنجاز","Progress %")}</td>
     <td>${t("عدد أعضاء الفريق","Team Size")}</td>
-  </tr>`,d.forEach(r=>{const h=r.manager?t(r.manager.name,r.manager.nameEn||r.manager.name):"";p+=`<tr>
-      <td>${e(g(r.code))}</td>
-      <td>${e(g(r.nameAr))}</td>
-      <td>${e(g(r.nameEn))}</td>
-      <td>${e(g(t(r.clientAr,r.clientEn)))}</td>
-      <td>${e(g(h))}</td>
-      <td>${e(g($(r.lifecycle)))}</td>
-      <td>${e(g($(r.health)))}</td>
-      <td>${e(g(r.startDate||""))}</td>
-      <td>${e(g(r.dueDate||""))}</td>
-      <td>${r.progress||0}%</td>
-      <td>${r.memberCount||0}</td>
-    </tr>`}),p+="</table>",F(`DARC_Portfolio_Report_${new Date().toISOString().split("T")[0]}`,p),w(t("تم بدء تحميل تقرير المحفظة.","Portfolio report download started.")),S("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",details:{title:t("تقرير حالة مشاريع المحفظة (Excel)","Portfolio Projects Report (Excel)"),count:d.length}})}).catch(()=>{})}function K(d){const i=(f.data?.projects||[]).find(a=>a.id===d&&!a.deletedAt&&!a.deleted_at);if(!i)return;const s=(f.data?.tasks||[]).filter(a=>a.projectId===d&&!a.deletedAt&&!a.deleted_at);if(!s.length){w(t("لا توجد مهام لهذا المشروع لتصديرها.","No tasks to export."),!0);return}const l=A(),p=f.data?.users||[],r=new Map(p.map(a=>[a.id,a]));function h(a){if(!a)return"—";const x=r.get(a);return x?t(x.name,x.nameEn||x.name):a}const v=T(),y=11;let b="<table>";b+=`<tr><td colspan="${y}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
-    ${l.logoUrl?`<img src="${e(l.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />`:""}
-    <span style="vertical-align:middle;">${e(l.displayName)}</span>
+  </tr>`,d.forEach(r=>{const h=r.manager?t(r.manager.name,r.manager.nameEn||r.manager.name):"";c+=`<tr>
+      <td>${e(p(r.code))}</td>
+      <td>${e(p(r.nameAr))}</td>
+      <td>${e(p(r.nameEn))}</td>
+      <td>${e(p(t(r.clientAr,r.clientEn)))}</td>
+      <td>${e(p(h))}</td>
+      <td>${e(p($(r.lifecycle)))}</td>
+      <td>${e(p($(r.health)))}</td>
+      <td>${e(p(r.startDate||""))}</td>
+      <td>${e(p(r.dueDate||""))}</td>
+      <td>${Number(r.progress)||0}%</td>
+      <td>${Number(r.memberCount)||0}</td>
+    </tr>`}),c+="</table>",B(`DARC_Portfolio_Report_${new Date().toISOString().split("T")[0]}`,c),w(t("تم بدء تحميل تقرير المحفظة.","Portfolio report download started.")),A("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",details:{title:t("تقرير حالة مشاريع المحفظة (Excel)","Portfolio Projects Report (Excel)"),count:d.length}})}).catch(()=>{})}function K(d){const i=(f.data?.projects||[]).find(a=>a.id===d&&!a.deletedAt&&!a.deleted_at);if(!i)return;const l=(f.data?.tasks||[]).filter(a=>a.projectId===d&&!a.deletedAt&&!a.deleted_at);if(!l.length){w(t("لا توجد مهام لهذا المشروع لتصديرها.","No tasks to export."),!0);return}const s=T(),c=f.data?.users||[],r=new Map(c.map(a=>[a.id,a]));function h(a){if(!a)return"—";const x=r.get(a);return x?t(x.name,x.nameEn||x.name):a}const v=_(),y=11;let b="<table>";b+=`<tr><td colspan="${y}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
+    ${s.logoUrl?`<img src="${e(s.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />`:""}
+    <span style="vertical-align:middle;">${e(p(s.displayName))}</span>
   </td></tr>`,b+=`<tr><td colspan="${y}" class="subtitle">${t("تقرير مهام ومخرجات المشروع:","Project Tasks & Deliverables Report:")} ${e(t(i.nameAr,i.nameEn))} (${e(i.code)})</td></tr>`,b+=`<tr><td colspan="${y}" class="meta">${t("العميل / المالك:","Client:")} ${e(t(i.clientAr,i.clientEn))||"—"} | ${t("تاريخ الإصدار:","Generated on:")} ${v}</td></tr>`,b+=`<tr><td colspan="${y}" style="border:none;"></td></tr>`,b+=`<tr class="header">
     <td>${t("كود المخرج","Code")}</td>
     <td>${t("المهمة (عربي)","Task (Ar)")}</td>
@@ -40,47 +40,47 @@ import{Ht as e,It as t,Kt as T,Mn as w,Pn as f,Ut as F,Yt as A,mn as X,qt as U,r
     <td>${t("تاريخ البدء","Start Date")}</td>
     <td>${t("تاريخ التسليم","Due Date")}</td>
     <td>${t("الإنجاز","Progress %")}</td>
-  </tr>`,s.forEach((a,x)=>{const m=a.templateId?a.templateId.replace("tpl-","#"):a.id?`#${a.id.slice(-6)}`:`#${x+1}`,n=h(a.assigneeId||a.assignee_id),k=h(a.reviewerId||a.reviewer_id),P=h(a.approverId||a.approver_id);b+=`<tr>
-      <td style="text-align:center;font-weight:bold;">${e(g(m))}</td>
-      <td>${e(g(a.titleAr))}</td>
-      <td>${e(g(a.titleEn))}</td>
-      <td>${e(g(t(a.categoryAr,a.categoryEn)))}</td>
-      <td>${e(g(n))}</td>
-      <td style="color:#0369a1;">${e(g(k))}</td>
-      <td style="color:#047857;">${e(g(P))}</td>
-      <td>${e(g($(a.status)))}</td>
-      <td>${e(g(a.startDate||""))}</td>
-      <td>${e(g(a.dueDate||""))}</td>
-      <td style="font-weight:bold;">${a.progress||0}%</td>
-    </tr>`}),b+="</table>",F(`DARC_Project_${i.code}_${new Date().toISOString().split("T")[0]}`,b),w(t("تم بدء تحميل تقرير المهام.","Report download started.")),S("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"project",entityId:d,details:{title:t(`تقرير مهام مشروع: ${i.nameAr}`,`Project Tasks Report: ${i.nameEn||i.nameAr}`),taskCount:s.length}})}).catch(()=>{})}function Q(d,i=!1){const s=(f.data?.projects||[]).find(o=>o.id===d&&!o.deletedAt&&!o.deleted_at);if(!s)return;const l=(f.data?.tasks||[]).filter(o=>o.projectId===d&&!o.deletedAt&&!o.deleted_at);if(!l.length){w(t("لا توجد مهام لهذا المشروع لطباعة التقرير.","No tasks to print report."),!0);return}const p=A(),r=f.data?.users||[],h=new Map(r.map(o=>[o.id,o]));function v(o){if(!o)return"—";const c=h.get(o);return c?t(c.name,c.nameEn||c.name):o}function y(o){if(!o?.dueDate||["done","completed","canceled"].includes(o.status))return!1;const c=X(o.dueDate);return c?c<new Date:!1}const b=l.length,a=l.filter(o=>["done","completed"].includes(o.status)).length,x=l.filter(o=>["review","approval"].includes(o.status)).length;l.filter(o=>o.status==="in_progress").length;const m=l.filter(o=>y(o)).length,n=new Date,k=T(n),P=U(n),_=new Map;l.forEach(o=>{const c=t(o.categoryAr,o.categoryEn)||t(o.typeAr,o.typeEn)||t("عام","General"),u=_.get(c)||{total:0,completed:0,weight:0,progressSum:0},j=Number(o.weight||1);u.total++,["done","completed"].includes(o.status)&&u.completed++,u.weight+=j,u.progressSum+=(o.progress||0)*j,_.set(c,u)});const R=Array.from(_.entries()).map(([o,c])=>({name:o,percent:c.weight?Math.round(c.progressSum/c.weight):0,completed:c.completed,total:c.total})),O=i?t("تقرير تسليمات ومخرجات المشروع للمالك والعميل","Client Deliverables & Milestone Brief"):t("تقرير الإنجاز التنفيذي والمخرجات والاعتمادات الهندسية","Official Executive Engineering & Deliverables Audit");i?t("ملخص رسمي لمخرجات ومخططات المشروع المعتمدة وتواريخ التسليم التعاقدية.","Official summary of approved architectural drawings, milestones, and deliverables."):t("بيان تفصيلي بمسار التنفيذ ومسؤوليات المراجعة والاعتماد لكافة مخرجات المشروع.","Detailed execution readout with review and approval sign-offs for all project assets.");const H=l.map((o,c)=>{const u=o.templateId?o.templateId.replace("tpl-","#"):o.id?`#${o.id.slice(-6)}`:`#${c+1}`,j=t(o.titleAr,o.titleEn),M=t(o.categoryAr,o.categoryEn)||t(o.typeAr,o.typeEn)||"—",I=$(o.status),E=o.progress||0,L=o.dueDate||"—";if(i)return`
+  </tr>`,l.forEach((a,x)=>{const m=a.templateId?a.templateId.replace("tpl-","#"):a.id?`#${a.id.slice(-6)}`:`#${x+1}`,n=h(a.assigneeId||a.assignee_id),k=h(a.reviewerId||a.reviewer_id),P=h(a.approverId||a.approver_id);b+=`<tr>
+      <td style="text-align:center;font-weight:bold;">${e(p(m))}</td>
+      <td>${e(p(a.titleAr))}</td>
+      <td>${e(p(a.titleEn))}</td>
+      <td>${e(p(t(a.categoryAr,a.categoryEn)))}</td>
+      <td>${e(p(n))}</td>
+      <td style="color:#0369a1;">${e(p(k))}</td>
+      <td style="color:#047857;">${e(p(P))}</td>
+      <td>${e(p($(a.status)))}</td>
+      <td>${e(p(a.startDate||""))}</td>
+      <td>${e(p(a.dueDate||""))}</td>
+      <td style="font-weight:bold;">${Number(a.progress)||0}%</td>
+    </tr>`}),b+="</table>",B(`DARC_Project_${i.code}_${new Date().toISOString().split("T")[0]}`,b),w(t("تم بدء تحميل تقرير المهام.","Report download started.")),A("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"project",entityId:d,details:{title:t(`تقرير مهام مشروع: ${i.nameAr}`,`Project Tasks Report: ${i.nameEn||i.nameAr}`),taskCount:l.length}})}).catch(()=>{})}function Z(d,i=!1){const l=(f.data?.projects||[]).find(o=>o.id===d&&!o.deletedAt&&!o.deleted_at);if(!l)return;const s=(f.data?.tasks||[]).filter(o=>o.projectId===d&&!o.deletedAt&&!o.deleted_at);if(!s.length){w(t("لا توجد مهام لهذا المشروع لطباعة التقرير.","No tasks to print report."),!0);return}const c=T(),r=f.data?.users||[],h=new Map(r.map(o=>[o.id,o]));function v(o){if(!o)return"—";const g=h.get(o);return g?t(g.name,g.nameEn||g.name):o}function y(o){if(!o?.dueDate||["done","completed","canceled"].includes(o.status))return!1;const g=q(o.dueDate);return g?g<new Date:!1}const b=s.length,a=s.filter(o=>["done","completed"].includes(o.status)).length,x=s.filter(o=>["review","approval"].includes(o.status)).length;s.filter(o=>o.status==="in_progress").length;const m=s.filter(o=>y(o)).length,n=new Date,k=_(n),P=F(n),S=new Map;s.forEach(o=>{const g=t(o.categoryAr,o.categoryEn)||t(o.typeAr,o.typeEn)||t("عام","General"),u=S.get(g)||{total:0,completed:0,weight:0,progressSum:0},E=Number(o.weight||1);u.total++,["done","completed"].includes(o.status)&&u.completed++,u.weight+=E,u.progressSum+=(o.progress||0)*E,S.set(g,u)});const C=Array.from(S.entries()).map(([o,g])=>({name:o,percent:g.weight?Math.round(g.progressSum/g.weight):0,completed:g.completed,total:g.total})),O=i?t("تقرير تسليمات ومخرجات المشروع للمالك والعميل","Client Deliverables & Milestone Brief"):t("تقرير الإنجاز التنفيذي والمخرجات والاعتمادات الهندسية","Official Executive Engineering & Deliverables Audit");i?t("ملخص رسمي لمخرجات ومخططات المشروع المعتمدة وتواريخ التسليم التعاقدية.","Official summary of approved architectural drawings, milestones, and deliverables."):t("بيان تفصيلي بمسار التنفيذ ومسؤوليات المراجعة والاعتماد لكافة مخرجات المشروع.","Detailed execution readout with review and approval sign-offs for all project assets.");const U=s.map((o,g)=>{const u=o.templateId?o.templateId.replace("tpl-","#"):o.id?`#${o.id.slice(-6)}`:`#${g+1}`,E=t(o.titleAr,o.titleEn),M=t(o.categoryAr,o.categoryEn)||t(o.typeAr,o.typeEn)||"—",I=$(o.status),j=o.progress||0,L=o.dueDate||"—";if(i)return`
         <tr>
-          <td style="text-align:center;font-weight:bold;color:#475569;">${c+1}</td>
+          <td style="text-align:center;font-weight:bold;color:#475569;">${g+1}</td>
           <td style="text-align:center;font-weight:600;color:#0d6269;">${e(u)}</td>
-          <td style="font-weight:600;">${e(j)}</td>
+          <td style="font-weight:600;">${e(E)}</td>
           <td style="text-align:center;">${e(M)}</td>
           <td style="text-align:center;"><span class="badge ${e(o.status)}">${e(I)}</span></td>
           <td style="text-align:center;direction:ltr;">${e(L)}</td>
-          <td style="text-align:center;font-weight:bold;color:${E===100?"#0d6269":"#1e293b"};">${E}%</td>
+          <td style="text-align:center;font-weight:bold;color:${j===100?"#0d6269":"#1e293b"};">${j}%</td>
         </tr>
-      `;const G=v(o.assigneeId||o.assignee_id),J=v(o.reviewerId||o.reviewer_id),q=v(o.approverId||o.approver_id);return`
+      `;const G=v(o.assigneeId||o.assignee_id),J=v(o.reviewerId||o.reviewer_id),X=v(o.approverId||o.approver_id);return`
       <tr>
-        <td style="text-align:center;font-weight:bold;color:#475569;">${c+1}</td>
+        <td style="text-align:center;font-weight:bold;color:#475569;">${g+1}</td>
         <td style="text-align:center;font-weight:600;color:#0d6269;">${e(u)}</td>
-        <td style="font-weight:600;">${e(j)}</td>
+        <td style="font-weight:600;">${e(E)}</td>
         <td style="text-align:center;">${e(M)}</td>
         <td>${e(G)}</td>
         <td style="color:#0369a1;font-weight:600;">${e(J)}</td>
-        <td style="color:#047857;font-weight:600;">${e(q)}</td>
+        <td style="color:#047857;font-weight:600;">${e(X)}</td>
         <td style="text-align:center;"><span class="badge ${e(o.status)}">${e(I)}</span></td>
         <td style="text-align:center;direction:ltr;">${e(L)}</td>
-        <td style="text-align:center;font-weight:bold;color:${E===100?"#0d6269":"#1e293b"};">${E}%</td>
+        <td style="text-align:center;font-weight:bold;color:${j===100?"#0d6269":"#1e293b"};">${j}%</td>
       </tr>
-    `}).join(""),N=`
+    `}).join(""),R=`
     <!DOCTYPE html>
     <html lang="${f.lang}" dir="${f.lang==="ar"?"rtl":"ltr"}">
     <head>
       <meta charset="utf-8" />
-      <title>${e(p.displayName)} - ${e(s.code)} - ${i?"Client_Report":"Executive_Report"}</title>
+      <title>${e(c.displayName)} - ${e(l.code)} - ${i?"Client_Report":"Executive_Report"}</title>
       <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet" />
       <style>
         @page { size: A4 portrait; margin: 12mm 14mm 15mm 14mm; }
@@ -373,44 +373,44 @@ import{Ht as e,It as t,Kt as T,Mn as w,Pn as f,Ut as F,Yt as A,mn as X,qt as U,r
 
       <header class="report-header">
         <div>
-          ${p.logoUrl?`
-            <img src="${e(p.logoUrl)}" alt="Logo" loading="lazy" decoding="async" class="brand-logo-img" />
+          ${c.logoUrl?`
+            <img src="${e(c.logoUrl)}" alt="Logo" loading="lazy" decoding="async" class="brand-logo-img" />
           `:`
             <div class="brand-logo-fallback">D</div>
           `}
-          <h1 class="brand-title">${e(p.displayName)}</h1>
+          <h1 class="brand-title">${e(c.displayName)}</h1>
           <div class="brand-sub">${t("مكتب الاستشارات والتصميم الهندسي","Architecture & Engineering Consultancy")}</div>
         </div>
         <div class="report-meta-box">
           <div class="report-type-badge">${e(O)}</div>
-          <div><strong>${t("كود المشروع:","Project Code:")}</strong> ${e(s.code)}</div>
+          <div><strong>${t("كود المشروع:","Project Code:")}</strong> ${e(l.code)}</div>
           <div><strong>${t("تاريخ التقرير:","Report Date:")}</strong> ${e(k)} - ${e(P)}</div>
-          <div><strong>${t("حالة المشروع:","Project Status:")}</strong> ${e($(s.lifecycle))} (${e($(s.health))})</div>
+          <div><strong>${t("حالة المشروع:","Project Status:")}</strong> ${e($(l.lifecycle))} (${e($(l.health))})</div>
         </div>
       </header>
 
       <div class="info-strip">
         <div class="info-cell">
           <strong>${t("اسم المشروع","Project Name")}</strong>
-          <span>${e(t(s.nameAr,s.nameEn))}</span>
+          <span>${e(t(l.nameAr,l.nameEn))}</span>
         </div>
         <div class="info-cell">
           <strong>${t("العميل / المالك","Client / Owner")}</strong>
-          <span>${e(t(s.clientAr,s.clientEn))||"—"}</span>
+          <span>${e(t(l.clientAr,l.clientEn))||"—"}</span>
         </div>
         <div class="info-cell">
           <strong>${t("الجدول الزمني","Schedule Timeline")}</strong>
-          <span>${e(s.startDate||"—")} → ${e(s.dueDate||"—")}</span>
+          <span>${e(l.startDate||"—")} → ${e(l.dueDate||"—")}</span>
         </div>
         <div class="info-cell">
           <strong>${t("مدير المشروع المسؤول","Project Manager")}</strong>
-          <span>${e(v(s.managerId))}</span>
+          <span>${e(v(l.managerId))}</span>
         </div>
       </div>
 
       <div class="kpi-row">
         <div class="kpi-card">
-          <div class="kpi-val">${s.progress||0}%</div>
+          <div class="kpi-val">${l.progress||0}%</div>
           <div class="kpi-label">${t("نسبة الإنجاز الإجمالية","Overall Progress")}</div>
         </div>
         <div class="kpi-card">
@@ -427,11 +427,11 @@ import{Ht as e,It as t,Kt as T,Mn as w,Pn as f,Ut as F,Yt as A,mn as X,qt as U,r
         </div>
       </div>
 
-      ${R.length?`
+      ${C.length?`
         <div class="disc-section">
           <strong style="font-size:11px;color:#334155;">${t("مؤشرات الإنجاز بحسب التخصص الهندسي:","Engineering Discipline Progress Breakdown:")}</strong>
           <div class="disc-grid">
-            ${R.map(o=>`
+            ${C.map(o=>`
               <div class="disc-item">
                 <div style="display:flex;justify-content:space-between;font-weight:600;">
                   <span>${e(o.name)}</span>
@@ -464,7 +464,7 @@ import{Ht as e,It as t,Kt as T,Mn as w,Pn as f,Ut as F,Yt as A,mn as X,qt as U,r
           </tr>
         </thead>
         <tbody>
-          ${H}
+          ${U}
         </tbody>
       </table>
 
@@ -474,24 +474,24 @@ import{Ht as e,It as t,Kt as T,Mn as w,Pn as f,Ut as F,Yt as A,mn as X,qt as U,r
         </div>
         <div class="signature-box">
           <div class="signature-title">${t("مهندس ومدير المشروع","Project Manager")}</div>
-          <div style="font-weight:600;font-size:11px;color:#334155;margin-top:6px;">${e(v(s.managerId))}</div>
+          <div style="font-weight:600;font-size:11px;color:#334155;margin-top:6px;">${e(v(l.managerId))}</div>
           <div class="signature-line">${t("التوقيع والمصادقة","Sign & Date")}</div>
         </div>
         <div class="signature-box">
           <div class="signature-title">${t("الاعتماد والاستشاري العام","Approved By Lead Consultant")}</div>
-          <div style="font-weight:600;font-size:11px;color:#334155;margin-top:6px;">${e(p.displayName)}</div>
+          <div style="font-weight:600;font-size:11px;color:#334155;margin-top:6px;">${e(c.displayName)}</div>
           <div class="signature-line">${t("التوقيع والاعتماد النهائي","Sign & Authorization")}</div>
         </div>
       </div>
 
       <footer class="report-footer">
-        <div>${e(p.displayName)} — ${t("وثيقة إدارية معتمدة صادرة عبر منصة دارك","Official Governance Document via DARC Platform")}</div>
+        <div>${e(c.displayName)} — ${t("وثيقة إدارية معتمدة صادرة عبر منصة دارك","Official Governance Document via DARC Platform")}</div>
         <div>${t("صفحة 1 من 1","Page 1 of 1")}</div>
         <div>${e(k)}</div>
       </footer>
     </body>
     </html>
-  `,D=window.open("","_blank","width=1100,height=900");D?(D.document.open(),D.document.write(N),D.document.close(),C(D)):B(N),w(t("تم تجهيز التقرير الرسمي للطباعة والتصدير PDF.","Executive report ready for Print / PDF export.")),S("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"project",entityId:d,details:{title:O,type:i?"client_pdf":"executive_pdf",taskCount:b}})}).catch(()=>{})}function V(){const d=(f.data?.projects||[]).filter(n=>!n.deletedAt&&!n.deleted_at);if(!d||!d.length){w(t("لا توجد مشاريع لتصدير التقرير.","No projects to export."),!0);return}const i=A(),s=new Date,l=T(s),p=U(s),r=d.length,h=d.filter(n=>n.health==="on_track").length,v=d.filter(n=>n.health==="at_risk").length,y=d.filter(n=>n.health==="off_track").length,b=d.map((n,k)=>{const P=n.manager?t(n.manager.name,n.manager.nameEn||n.manager.name):"—";return`
+  `,D=window.open("","_blank","width=1100,height=900");D?(D.document.open(),D.document.write(R),D.document.close(),N(D)):H(R),w(t("تم تجهيز التقرير الرسمي للطباعة والتصدير PDF.","Executive report ready for Print / PDF export.")),A("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"project",entityId:d,details:{title:O,type:i?"client_pdf":"executive_pdf",taskCount:b}})}).catch(()=>{})}function Q(){const d=(f.data?.projects||[]).filter(n=>!n.deletedAt&&!n.deleted_at);if(!d||!d.length){w(t("لا توجد مشاريع لتصدير التقرير.","No projects to export."),!0);return}const i=T(),l=new Date,s=_(l),c=F(l),r=d.length,h=d.filter(n=>n.health==="on_track").length,v=d.filter(n=>n.health==="at_risk").length,y=d.filter(n=>n.health==="off_track").length,b=d.map((n,k)=>{const P=n.manager?t(n.manager.name,n.manager.nameEn||n.manager.name):"—";return`
       <tr>
         <td style="text-align:center;font-weight:bold;color:#475569;">${k+1}</td>
         <td style="text-align:center;font-weight:700;color:#0d6269;">${e(n.code)}</td>
@@ -629,7 +629,7 @@ import{Ht as e,It as t,Kt as T,Mn as w,Pn as f,Ut as F,Yt as A,mn as X,qt as U,r
         </div>
         <div style="text-align:${f.lang==="ar"?"left":"right"};font-size:11px;color:#334155;line-height:1.6;">
           <div style="display:inline-block;background:#e6f4f5;color:#0d6269;font-weight:800;padding:3px 10px;border-radius:4px;font-size:11px;border:1px solid #bce1e4;margin-bottom:4px;">${t("تقرير حالة المحفظة","Portfolio Status Report")}</div>
-          <div><strong>${t("تاريخ التقرير:","Report Date:")}</strong> ${e(l)} - ${e(p)}</div>
+          <div><strong>${t("تاريخ التقرير:","Report Date:")}</strong> ${e(s)} - ${e(c)}</div>
           <div><strong>${t("إجمالي المشاريع:","Total Projects:")}</strong> ${r}</div>
         </div>
       </header>
@@ -688,11 +688,11 @@ import{Ht as e,It as t,Kt as T,Mn as w,Pn as f,Ut as F,Yt as A,mn as X,qt as U,r
       <footer class="report-footer">
         <div>${e(i.displayName)} — ${t("تقرير إداري معتمد لمحفظة المشاريع","Official Portfolio Readout")}</div>
         <div>${t("صفحة 1 من 1","Page 1 of 1")}</div>
-        <div>${e(l)}</div>
+        <div>${e(s)}</div>
       </footer>
     </body>
     </html>
-  `,m=window.open("","_blank","width=1200,height=900");m?(m.document.open(),m.document.write(x),m.document.close(),C(m)):B(x),w(t("تم تجهيز تقرير المحفظة للطباعة والتصدير PDF.","Portfolio report ready for Print / PDF export.")),S("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",details:{title:a,type:"portfolio_pdf",count:r}})}).catch(()=>{})}function C(d,i=null){!d||!d.document||(d.document.querySelector('[data-print-action="print"]')?.addEventListener("click",()=>{d.focus(),d.print()}),d.document.querySelector('[data-print-action="close"]')?.addEventListener("click",()=>{typeof i=="function"?i():d.close()}))}function B(d){let i=document.getElementById("print-modal-overlay");i||(i=document.createElement("div"),i.id="print-modal-overlay",i.style.position="fixed",i.style.inset="0",i.style.zIndex="1400",i.style.background="rgba(0, 0, 0, 0.75)",i.style.backdropFilter="blur(4px)",i.style.display="flex",i.style.flexDirection="column",i.style.alignItems="center",i.style.justifyContent="center",i.style.padding="15px",document.body.appendChild(i)),i.innerHTML=`
+  `,m=window.open("","_blank","width=1200,height=900");m?(m.document.open(),m.document.write(x),m.document.close(),N(m)):H(x),w(t("تم تجهيز تقرير المحفظة للطباعة والتصدير PDF.","Portfolio report ready for Print / PDF export.")),A("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",details:{title:a,type:"portfolio_pdf",count:r}})}).catch(()=>{})}function N(d,i=null){!d||!d.document||(d.document.querySelector('[data-print-action="print"]')?.addEventListener("click",()=>{d.focus(),d.print()}),d.document.querySelector('[data-print-action="close"]')?.addEventListener("click",()=>{typeof i=="function"?i():d.close()}))}function H(d){let i=document.getElementById("print-modal-overlay");i||(i=document.createElement("div"),i.id="print-modal-overlay",i.style.position="fixed",i.style.inset="0",i.style.zIndex="1400",i.style.background="rgba(0, 0, 0, 0.75)",i.style.backdropFilter="blur(4px)",i.style.display="flex",i.style.flexDirection="column",i.style.alignItems="center",i.style.justifyContent="center",i.style.padding="15px",document.body.appendChild(i)),typeof i._cleanupEsc=="function"&&i._cleanupEsc(),i.innerHTML=`
     <div style="background:var(--surface, #ffffff);color:var(--ink);width:95%;max-width:1150px;height:92vh;border-radius:12px;box-shadow:0 25px 50px rgba(0,0,0,0.4);overflow:hidden;display:flex;flex-direction:column;border:1px solid var(--line);">
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--surface-soft);flex-wrap:wrap;gap:8px;">
         <strong style="color:var(--brand-teal);font-size:14px;">${t("معاينة التقرير الرسمي المعتمد (PDF Preview)","Official Approved Report (PDF Preview)")}</strong>
@@ -704,7 +704,7 @@ import{Ht as e,It as t,Kt as T,Mn as w,Pn as f,Ut as F,Yt as A,mn as X,qt as U,r
         </div>
       </div>
       <div style="flex:1;overflow:hidden;position:relative;background:#ffffff;">
-        <iframe id="print-preview-iframe" style="width:100%;height:100%;border:none;background:#ffffff;" srcdoc="${e(d)}"></iframe>
+        <iframe id="print-preview-iframe" sandbox="allow-same-origin allow-modals" style="width:100%;height:100%;border:none;background:#ffffff;" srcdoc="${e(d)}"></iframe>
       </div>
     </div>
-  `,i.style.display="flex";let s;const l=()=>{i.style.display="none",i.innerHTML="",window.removeEventListener("keydown",s)};s=r=>{r.key==="Escape"&&l()},window.addEventListener("keydown",s),document.getElementById("btn-close-print-modal")?.addEventListener("click",l),document.getElementById("btn-print-iframe")?.addEventListener("click",()=>{const r=document.getElementById("print-preview-iframe");r&&r.contentWindow&&(r.contentWindow.focus(),r.contentWindow.print())});const p=document.getElementById("print-preview-iframe");p?.addEventListener("load",()=>{p.contentWindow&&C(p.contentWindow,l)})}export{V as exportPortfolioPDF,W as exportPortfolioXLS,Q as exportProjectPDF,K as exportProjectXLS,B as renderInPagePrintModal};
+  `,i.style.display="flex";let l;const s=()=>{i.style.display="none",i.innerHTML="",window.removeEventListener("keydown",l),i._cleanupEsc=null};l=r=>{r.key==="Escape"&&s()},i._cleanupEsc=()=>{window.removeEventListener("keydown",l),i._cleanupEsc=null},window.addEventListener("keydown",l),document.getElementById("btn-close-print-modal")?.addEventListener("click",s),document.getElementById("btn-print-iframe")?.addEventListener("click",()=>{const r=document.getElementById("print-preview-iframe");r&&r.contentWindow&&(r.contentWindow.focus(),r.contentWindow.print())});const c=document.getElementById("print-preview-iframe");c?.addEventListener("load",()=>{c.contentWindow&&N(c.contentWindow,s)})}export{Q as exportPortfolioPDF,Y as exportPortfolioXLS,Z as exportProjectPDF,K as exportProjectXLS,H as renderInPagePrintModal};

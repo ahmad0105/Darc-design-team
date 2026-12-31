@@ -17,6 +17,14 @@ vaultApp.use('*', async (c, next) => {
   c.set('traceId', traceId);
   c.header('x-darc-trace-id', traceId);
 
+  if (!isDemo && (c.get('isImpersonating') || c.get('impersonatedBy'))) {
+    return c.json({
+      error: 'غير مصرح: لا يمكن الوصول إلى مركز النسخ الاحتياطي أثناء جلسة انتحال الشخصية',
+      code: 'VAULT_E02_IMPERSONATION_BLOCKED',
+      traceId
+    }, 403);
+  }
+
   if (!isDemo && !isAdmin) {
     return c.json({
       error: 'غير مصرح: الوصول لمركز النسخ الاحتياطي والتعافي محصور بمدير النظام فقط',
@@ -74,7 +82,7 @@ vaultApp.get('/backups', async (c) => {
   } catch (err) {
     console.error('[Vault API Error]:', err);
     return c.json({
-      error: err.message || 'فشل في استرجاع قائمة النسخ الاحتياطية',
+      error: 'فشل في استرجاع قائمة النسخ الاحتياطية',
       code: 'VAULT_E03_DRIVE_UNREACHABLE'
     }, 500);
   }

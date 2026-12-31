@@ -17,6 +17,13 @@ let _holdProgress = 0;
 let _recentRuns = [];
 let _pollingInterval = null;
 
+if (typeof window !== 'undefined' && !window._darcVaultRunsClearBound) {
+  window._darcVaultRunsClearBound = true;
+  window.addEventListener('darc:session-cleared', () => {
+    _recentRuns = [];
+  });
+}
+
 function formatVaultDate(value) {
   const dt = formatDateTime(value, { includeSeconds: false });
   if (!dt || dt.date === '—') return { date: '—', time: '', full: '—' };
@@ -126,7 +133,8 @@ function renderRunsTable(runs) {
               ? choose('تشغيل يدوي', 'Manual')
               : (r.event === 'schedule' ? choose('مجدول تلقائياً', 'Scheduled') : esc(r.event || choose('مجدول تلقائياً', 'Scheduled')));
 
-            const runUrl = r.htmlUrl || 'https://github.com/ahmad0105/Darc-design-team/actions';
+            const rawRunUrl = typeof r.htmlUrl === 'string' ? r.htmlUrl.trim() : '';
+            const runUrl = /^https:\/\//i.test(rawRunUrl) ? rawRunUrl : 'https://github.com/ahmad0105/Darc-design-team/actions';
 
             return `
               <tr>

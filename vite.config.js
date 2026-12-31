@@ -70,6 +70,8 @@ export default defineConfig({
           if (id.includes('/core/dragdrop')) return undefined;
           if (id.includes('/core/events') || id.includes('/core/workspace-boot')) return 'core-events';
           if (
+            id.includes('/core/boot-styles') ||
+            id.includes('/styles-base.css') ||
             id.includes('/core/state') ||
             id.includes('/core/api') ||
             id.includes('/core/utils') ||

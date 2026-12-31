@@ -25,7 +25,7 @@ jobs:
           cache: 'npm'
 
       - name: Run Lighthouse CI
-        run: npx --yes @lhci/cli@0.15.x autorun
+        run: npx --yes @lhci/cli@0.15.1 autorun
 
       - name: Upload Lighthouse Report Artifact
         if: always()

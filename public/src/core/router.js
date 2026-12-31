@@ -48,14 +48,45 @@ function ensureDragDropLoaded() {
 
 let _workspaceCssReady = false;
 let _workspaceCssPromise = null;
-function ensureWorkspaceCss() {
+function positionWorkspaceCssBeforeOverrides() {
+  if (typeof document === 'undefined') return;
+  try {
+    const links = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
+    const wsLink = links.find((l) => (l.getAttribute('href') || '').includes('workspace-bundle'));
+    const overrideLink = links.find((l) => {
+      const h = l.getAttribute('href') || '';
+      return h.includes('/main-') || h.endsWith('/styles.css');
+    });
+    if (wsLink && overrideLink && overrideLink.parentNode && wsLink !== overrideLink) {
+      overrideLink.parentNode.insertBefore(wsLink, overrideLink);
+    }
+  } catch (_) {}
+}
+
+export function ensureWorkspaceCss() {
   if (_workspaceCssReady || typeof document === 'undefined') return Promise.resolve();
   if (!_workspaceCssPromise) {
     _workspaceCssPromise = import('../styles/workspace-bundle.css')
-      .then(() => { _workspaceCssReady = true; })
+      .then(() => {
+        positionWorkspaceCssBeforeOverrides();
+        _workspaceCssReady = true;
+        if (state.view === 'project-detail' && state.projectTab === 'timeline' && typeof window !== 'undefined' && typeof window.drawTimelineArrows === 'function') {
+          window._lastArrowsFingerprint = null;
+          requestAnimationFrame(() => window.drawTimelineArrows());
+        }
+      })
       .catch(() => { _workspaceCssPromise = null; });
   }
   return _workspaceCssPromise;
+}
+
+if (typeof window !== 'undefined' && !window._darcCssOnlineRetryBound) {
+  window._darcCssOnlineRetryBound = true;
+  window.addEventListener('online', () => {
+    if (!_workspaceCssReady && state.data?.user) {
+      ensureWorkspaceCss();
+    }
+  });
 }
 
 export function renderApp() {
@@ -125,7 +156,7 @@ export function renderApp() {
         <main id="main-content" class="workspace-content"></main>
       </section>
     </div>
-    <div id="modal-root"></div><div id="toast-root" class="toast-stack"></div>`;
+    <div id="modal-root"></div>`;
   renderCache.invalidate();
   renderView(true);
   ensureDragDropLoaded();
@@ -161,6 +192,14 @@ export function schedulePermissionGatedPrefetch() {
     // Documents: Gated dynamically by upload/delete permissions or isAdmin
     if (canAccessView('documents') && !_loadedModules.has('documents')) {
       tasks.push(ensureViewLoaded('documents'));
+    }
+
+    // Warm core offline modal chunks quietly into Service Worker cache once idle
+    if (canAccessView('tasks')) {
+      tasks.push(import('../features/tasks/task-modal.js'));
+    }
+    if (canAccessView('projects')) {
+      tasks.push(import('../features/projects/project-modals.js'));
     }
 
     if (tasks.length) {
@@ -287,6 +326,9 @@ export function renderView(force = false) {
 }
 
 export function switchView(view, projectId = undefined, options = {}) {
+  if (!_workspaceCssReady && state.data?.user) {
+    ensureWorkspaceCss();
+  }
   if (state.data && !canAccessView(view)) {
     view = getFirstAllowedView();
   }

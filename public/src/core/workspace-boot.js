@@ -13,13 +13,13 @@ import * as Tasks from '../features/tasks/tasks.js';
 import * as Templates from '../features/templates/templates.js';
 import * as Notifications from '../features/notifications/notifications.js';
 import * as Router from './router.js';
-import { loadData, renderApp, schedulePermissionGatedPrefetch } from './router.js';
+import { loadData, renderApp, schedulePermissionGatedPrefetch, ensureWorkspaceCss } from './router.js';
 import * as Events from './events.js';
-import { handleClick, handleSubmit, handleInput, handleChange, init } from './events.js';
+import { handleClick, handleSubmit, handleInput, handleChange, init, bindWorkspaceDomListeners, bindSystemThemeListener, hydrateWorkspacePreferences } from './events.js';
 import * as Utils from './utils.js';
 import { setupGlobalShortcuts } from '../features/dashboard/omnisearch.js';
 import { initRealtimeConnection, ensureRealtimeConnected } from './realtime.js';
-import { initTelemetryEngine, recordBreadcrumb, reportClientError } from './telemetry.js';
+import { recordBreadcrumb, reportClientError } from './telemetry.js';
 
 // Enterprise Modular Registry: cleanly encapsulate all sub-modules
 export const DarcApp = Object.freeze({
@@ -62,16 +62,19 @@ if (typeof window !== 'undefined') {
 let _workspaceRuntimeInitialized = false;
 export function initWorkspaceRuntime({ runInit = false } = {}) {
   if (_workspaceRuntimeInitialized) {
+    hydrateWorkspacePreferences();
     if (runInit) init();
     return;
   }
-  _workspaceRuntimeInitialized = true;
+
   if (typeof window !== 'undefined') {
-    window.__darcWorkspaceBooted = true;
     window._recentlyMovedTasks = window._recentlyMovedTasks || new Map();
   }
 
   setupGlobalShortcuts();
+  bindWorkspaceDomListeners();
+  bindSystemThemeListener();
+  hydrateWorkspacePreferences();
 
   if (typeof document !== 'undefined') {
     document.addEventListener('click', (event) => {
@@ -116,10 +119,14 @@ export function initWorkspaceRuntime({ runInit = false } = {}) {
     });
   }
 
+  _workspaceRuntimeInitialized = true;
+  if (typeof window !== 'undefined') {
+    window.__darcWorkspaceBooted = true;
+  }
+
   initRealtimeConnection();
-  initTelemetryEngine();
   if (runInit) init();
   schedulePermissionGatedPrefetch();
 }
 
-export { loadData, renderApp, ensureRealtimeConnected, init };
+export { loadData, renderApp, ensureRealtimeConnected, ensureWorkspaceCss, hydrateWorkspacePreferences, init };

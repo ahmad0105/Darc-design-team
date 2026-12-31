@@ -42,6 +42,11 @@ darc-cloud-backend/test-*.js
 
 # Local uploads & DB
 data/
+*.sql.gz
+*.sql.gz.enc
+*.sha256
+pre_restore_safety_snapshot_*
+darc_backup_*
 
 # Context mode
 .github/context-mode/

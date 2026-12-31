@@ -1,5 +1,9 @@
 import { state } from '../../core/state.js';
 import { choose, esc, icon, t, dateLabel, roleName, can, isAdmin, normalizeArabic } from '../../core/utils.js';
+import { switchView, canAccessView } from '../../core/router.js';
+import { modalShell, closeModal, showToast } from '../../shared/ui.js';
+import { showNotifications } from '../notifications/notifications.js';
+
 const getTaskModal = () => import('../tasks/task-modal.js');
 const getProjectModals = () => import('../projects/project-modals.js');
 const _omniModalLocks = new Set();
@@ -10,14 +14,17 @@ function openLazyModal(key, loader, invoke) {
     .then((mod) => invoke(mod))
     .catch((err) => {
       console.warn(`[Omnisearch] Failed to load "${key}":`, err);
+      showToast(choose('تعذر تحميل النافذة — تحقق من الاتصال أو أعد تحميل الصفحة.', 'Failed to load dialog — check your connection or reload.'), true);
     })
     .finally(() => {
       _omniModalLocks.delete(key);
     });
 }
-import { switchView, canAccessView } from '../../core/router.js';
-import { modalShell, closeModal } from '../../shared/ui.js';
-import { showNotifications } from '../notifications/notifications.js';
+
+function getActiveNonDeletedProject() {
+  const projects = (state.data?.projects || []).filter(p => !p.deletedAt && !p.deleted_at);
+  return projects.find(p => p.id === (state.activeProjectId || state.lastActiveProjectId)) || projects[0] || null;
+}
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
 export const SHORTCUT_KEY = isMac ? '⌘K' : 'Ctrl+K';
@@ -152,10 +159,14 @@ function executeResult(item) {
   closeOmnisearch();
   if (item.type === 'action') {
     if (item.id === 'new-task') {
-      const activePrj = (state.data?.projects || []).find(p => p.id === (state.activeProjectId || state.lastActiveProjectId)) || (state.data?.projects || [])[0];
+      if (!can('create_tasks') && !isAdmin()) return;
+      const activePrj = getActiveNonDeletedProject();
       openLazyModal('task-modal', getTaskModal, ({ openTaskModal }) => openTaskModal(null, null, item.targetProjectId || activePrj?.id));
     }
-    else if (item.id === 'new-project') openLazyModal('project-modal', getProjectModals, ({ openProjectModal }) => openProjectModal());
+    else if (item.id === 'new-project') {
+      if (!can('create_projects') && !isAdmin()) return;
+      openLazyModal('project-modal', getProjectModals, ({ openProjectModal }) => openProjectModal());
+    }
     else if (item.id === 'cheatsheet') openShortcutsCheatsheet();
     else if (item.id === 'show-notifications') showNotifications();
   } else if (item.type === 'project') {
@@ -184,7 +195,7 @@ export function renderOmnisearchResults(rawQuery) {
   const results = [];
   
   // 1. Quick Actions
-  const activePrj = (state.data?.projects || []).find(p => p.id === (state.activeProjectId || state.lastActiveProjectId)) || (state.data?.projects || [])[0];
+  const activePrj = getActiveNonDeletedProject();
   const prjName = activePrj ? choose(activePrj.nameAr, activePrj.nameEn) : '';
 
   const actions = [];
@@ -450,7 +461,10 @@ export function openShortcutsCheatsheet() {
 }
 
 export function setupGlobalShortcuts() {
+  if (typeof window === 'undefined' || window._darcGlobalShortcutsBound) return;
+  window._darcGlobalShortcutsBound = true;
   window.addEventListener('keydown', (e) => {
+    if (!state.data?.user || state.view === 'login') return;
     const activeEl = document.activeElement;
     const isInput = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT' || activeEl.isContentEditable);
 
@@ -481,16 +495,18 @@ export function setupGlobalShortcuts() {
     // 3. New Task on 'N' (Toggle open/close) when not typing
     const isKeyN = e.code === 'KeyN' || e.key?.toLowerCase() === 'n' || e.key === 'ى';
     if (isKeyN && !isInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (!can('create_tasks') && !isAdmin()) return;
       e.preventDefault();
       if (document.querySelector('.modal.is-closing')) return;
       const taskModal = document.querySelector('.modal[data-modal="task"], #task-form');
       if (taskModal) {
+        if (typeof window.confirmCloseDirtyTaskModal === 'function' && !window.confirmCloseDirtyTaskModal()) return;
         closeModal();
       } else {
         const otherModal = document.querySelector('.modal:not([data-modal="task"])');
         if (!otherModal) {
-          const targetPrjId = (state.view === 'project-detail' && state.activeProjectId) ? state.activeProjectId : (state.data?.projects?.[0]?.id);
-          openLazyModal('task-modal', getTaskModal, ({ openTaskModal }) => openTaskModal(null, null, targetPrjId));
+          const activePrj = getActiveNonDeletedProject();
+          openLazyModal('task-modal', getTaskModal, ({ openTaskModal }) => openTaskModal(null, null, activePrj?.id));
         }
       }
       return;
@@ -499,6 +515,7 @@ export function setupGlobalShortcuts() {
     // 4. New Project on 'P' (Toggle open/close) when not typing
     const isKeyP = e.code === 'KeyP' || e.key?.toLowerCase() === 'p' || e.key === 'ح';
     if (isKeyP && !isInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (!can('create_projects') && !isAdmin()) return;
       e.preventDefault();
       if (document.querySelector('.modal.is-closing')) return;
       const projectModal = document.querySelector('.modal[data-modal="project"], #project-form');

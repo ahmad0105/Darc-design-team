@@ -5,7 +5,8 @@ import { state } from './state.js';
 import { loadData, renderView, renderApp } from './router.js';
 import { syncPendingMutations, getPendingMutations } from './offline.js';
 import { API_BASE, invalidateBootstrapEtag, flushPendingLogout, PENDING_LOGOUT_KEY } from './api.js';
-import { choose, esc, isNotificationRead, hasSessionIndicator, getTaskSortOrder, matchesTaskFilters } from './utils.js';
+import { choose, esc, isNotificationRead, hasSessionIndicator, getTaskSortOrder, matchesTaskFilters, isDemoSession } from './utils.js';
+export { isDemoSession };
 import { showToast, closeModal } from '../shared/ui.js';
 import { showNotifications } from '../features/notifications/notifications.js';
 import { dispatchUniversalNotification } from '../features/notifications/notification-manager.js';
@@ -104,20 +105,6 @@ export function recordRecentLocalMutation(id) {
  */
 function isAuthenticated() {
   return hasSessionIndicator();
-}
-
-/**
- * Check if current session is isolated in Demo Showcase sandbox
- */
-export function isDemoSession() {
-  if (typeof window === 'undefined') return false;
-  return Boolean(
-    state.data?.isDemo ||
-    state.currentUser?.isDemo ||
-    (state.data?.user && (state.data.user.id === 'usr_demo' || state.data.user.isDemo)) ||
-    (state.currentUser && (state.currentUser.id === 'usr_demo' || state.currentUser.isDemo)) ||
-    (typeof localStorage !== 'undefined' && localStorage.getItem('darc_user_id') === 'usr_demo')
-  );
 }
 
 /**
@@ -1284,39 +1271,46 @@ function wakeUpFromHibernation(source = 'wake_up') {
 /**
  * Connect to Supabase Realtime WebSocket engine
  */
+let _inFlightRealtimeAuth = null;
 async function fetchRealtimeAuth() {
   if (_realtimeAuthCache && _realtimeAuthCache.expiresAt && Date.now() < _realtimeAuthCache.expiresAt - 60000) {
     return _realtimeAuthCache;
   }
-  try {
-    const res = await fetch(`${API_BASE}/api/auth/realtime-token`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: { Accept: 'application/json' }
-    });
-    if (!res.ok) return { configured: false };
-    const data = await res.json();
-    if (!data?.configured || !data?.token) {
-      _realtimeAuthCache = { configured: false, expiresAt: Date.now() + 60000 };
+  if (_inFlightRealtimeAuth) return _inFlightRealtimeAuth;
+  _inFlightRealtimeAuth = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/realtime-token`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok) return { configured: false };
+      const data = await res.json();
+      if (!data?.configured || !data?.token) {
+        _realtimeAuthCache = { configured: false, expiresAt: Date.now() + 60000 };
+        return _realtimeAuthCache;
+      }
+      const ttlMs = Math.max(120, Number(data.expiresIn) || 600) * 1000;
+      const rawChannels = Array.isArray(data.channels) && data.channels.length > 0
+        ? data.channels
+        : ['org_global', ...(data.userId ? [`user:${data.userId}`] : []), ...(Array.isArray(data.projectIds) ? data.projectIds.map((pid) => `project:${pid}`) : [])];
+      _realtimeAuthCache = {
+        configured: true,
+        token: data.token,
+        userId: data.userId || null,
+        isAdmin: Boolean(data.isAdmin),
+        projectIds: Array.isArray(data.projectIds) ? data.projectIds : [],
+        channels: rawChannels,
+        expiresAt: Date.now() + ttlMs
+      };
       return _realtimeAuthCache;
+    } catch {
+      return { configured: false };
+    } finally {
+      _inFlightRealtimeAuth = null;
     }
-    const ttlMs = Math.max(120, Number(data.expiresIn) || 600) * 1000;
-    const rawChannels = Array.isArray(data.channels) && data.channels.length > 0
-      ? data.channels
-      : ['org_global', ...(data.userId ? [`user:${data.userId}`] : []), ...(Array.isArray(data.projectIds) ? data.projectIds.map((pid) => `project:${pid}`) : [])];
-    _realtimeAuthCache = {
-      configured: true,
-      token: data.token,
-      userId: data.userId || null,
-      isAdmin: Boolean(data.isAdmin),
-      projectIds: Array.isArray(data.projectIds) ? data.projectIds : [],
-      channels: rawChannels,
-      expiresAt: Date.now() + ttlMs
-    };
-    return _realtimeAuthCache;
-  } catch {
-    return { configured: false };
-  }
+  })();
+  return _inFlightRealtimeAuth;
 }
 
 function resolveDesiredTopics(auth) {

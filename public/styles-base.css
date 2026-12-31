@@ -1,0 +1,10 @@
+/**
+ * @darc-module styles-base.css
+ * @darc-role Core & Auth Base Stylesheet (loaded first in <head> via core-boot)
+ */
+
+@import './src/styles/fonts.css';
+@import './src/styles/tokens.css';
+@import './src/styles/base.css';
+@import './src/styles/auth.css';
+@import './src/styles/components.css';

@@ -251,7 +251,7 @@
     overflow-x: auto;
   }
 }
-@media (max-width: 1279px) and (min-width: 881px) {
+@media screen and (max-width: 1279px) and (min-width: 881px) {
   .board {
     display: flex !important;
     grid-template-columns: none !important;
@@ -273,7 +273,7 @@
     min-height: 280px;
   }
 }
-@media (max-width: 880px) {
+@media screen and (max-width: 880px) {
   .board {
     display: flex !important;
     grid-template-columns: none !important;

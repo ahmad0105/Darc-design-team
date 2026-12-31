@@ -2,10 +2,12 @@
 
 window.__DARC_BUILD_VERSION__ = '6.9.1';
 
+import './src/core/boot-styles.js';
 import { state } from './src/core/state.js';
-import { hasSessionIndicator, savePreferencesCookies, icon, choose } from './src/core/utils.js';
+import { flushPendingLogout, PENDING_LOGOUT_KEY } from './src/core/api.js';
+import { hasSessionIndicator, savePreferencesCookies, icon, choose, resolveAuthHashRoute } from './src/core/utils.js';
 import { showToast } from './src/shared/ui.js';
-import { initTelemetryEngine, reportClientError } from './src/core/telemetry.js';
+import { initTelemetryEngine } from './src/core/telemetry.js';
 import { renderLogin } from './src/features/auth/auth.js';
 
 // Protect runtime state from arbitrary external tampering while preserving read compatibility
@@ -16,6 +18,11 @@ if (typeof window !== 'undefined' && !('state' in window)) {
     configurable: true,
     enumerable: false
   });
+}
+
+// Expose renderLogin early so api.js 401/cookie-clear guards work even before workspace-boot loads
+if (typeof window !== 'undefined' && typeof window.renderLogin !== 'function') {
+  window.renderLogin = renderLogin;
 }
 
 if (typeof document !== 'undefined') {
@@ -29,7 +36,7 @@ if (typeof document !== 'undefined') {
   }
 }
 
-// Global runtime error boundaries with automated reporting & email alert trigger
+// Lightweight user-facing error toast boundary (telemetry.js owns single-source error reporting)
 const _noisePatterns = [
   'Turnstile', 'turnstile', 'Script error',
   'challenges.cloudflare.com', 'SafariExtensionMessageEvent',
@@ -45,17 +52,9 @@ const _isExtensionError = (filename, stack, msg) =>
 if (typeof window !== 'undefined') {
   window.addEventListener('error', (event) => {
     const msg = event?.message || event?.error?.message || '';
-    if (_isNoise(msg) || _isExtensionError(event?.filename, event?.error?.stack, msg)) return;
+    if (!msg || _isNoise(msg) || _isExtensionError(event?.filename, event?.error?.stack, msg)) return;
     console.error('Runtime Error:', event.error);
-    reportClientError(event.error || { message: msg }, { source: 'window.onerror' });
-    if (typeof showToast === 'function') showToast(`خطأ برمجي: ${event.message}`, true);
-  });
-
-  window.addEventListener('unhandledrejection', (event) => {
-    const msg = event?.reason?.message || event?.reason || '';
-    if (_isNoise(msg) || _isExtensionError('', event?.reason?.stack, msg)) return;
-    console.error('Unhandled Rejection:', event.reason);
-    reportClientError(event.reason || { message: msg }, { source: 'unhandledrejection', errorType: 'UnhandledRejection' });
+    if (typeof showToast === 'function') showToast(`خطأ برمجي: ${msg}`, true);
   });
 
   // Register Service Worker for Offline-First PWA capabilities
@@ -125,6 +124,11 @@ if (typeof document !== 'undefined') {
       document.documentElement.dataset.theme = state.theme;
       savePreferencesCookies({ theme: state.theme });
       target.innerHTML = icon(state.theme === 'dark' ? 'sun' : 'moon', 16);
+      const nextLabel = state.theme === 'dark'
+        ? choose('التبديل إلى الوضع النهاري', 'Switch to light theme')
+        : choose('التبديل إلى الوضع الليلي', 'Switch to dark theme');
+      target.title = state.theme === 'dark' ? choose('الوضع النهاري', 'Light mode') : choose('الوضع الليلي', 'Dark mode');
+      target.setAttribute('aria-label', nextLabel);
       return;
     }
     if (action === 'toggle-lang') {
@@ -136,7 +140,11 @@ if (typeof document !== 'undefined') {
       const currentEmail = document.getElementById('login-email')?.value || document.getElementById('forgot-email')?.value || '';
       const currentPass = document.getElementById('login-password')?.value || '';
       const isForgot = !!document.getElementById('forgot-form');
-      renderLogin('', isForgot ? 'forgot' : 'login', false, currentEmail, currentPass);
+      renderLogin('', isForgot ? 'forgot' : 'login', false);
+      const emailEl = document.getElementById(isForgot ? 'forgot-email' : 'login-email');
+      const passEl = document.getElementById('login-password');
+      if (emailEl && currentEmail) emailEl.value = currentEmail;
+      if (passEl && currentPass) passEl.value = currentPass;
       return;
     }
     if (action === 'quick-fill-login') {
@@ -171,10 +179,8 @@ if (typeof document !== 'undefined') {
 function isSimpleUnauthRoute() {
   if (typeof window === 'undefined') return false;
   if (hasSessionIndicator()) return false;
-  const rawHash = (window.location.hash || '').replace(/^#/, '');
-  const [viewPart] = rawHash.split('?');
-  const search = window.location.search || '';
-  if (viewPart === 'activate' || viewPart === 'reset' || viewPart === 'reset-password' || search.includes('activate=') || search.includes('reset=')) {
+  const authRoute = resolveAuthHashRoute(window.location.hash, window.location.search);
+  if (authRoute?.mode === 'activate' || authRoute?.mode === 'reset') {
     return false;
   }
   return true;
@@ -183,14 +189,42 @@ function isSimpleUnauthRoute() {
 if (typeof window !== 'undefined') {
   initTelemetryEngine();
 
-  if (isSimpleUnauthRoute()) {
-    const rawHash = (window.location.hash || '').replace(/^#/, '').split('?')[0];
-    renderLogin('', rawHash === 'forgot' ? 'forgot' : 'login');
+  // Flush any pending offline logout immediately on unauthenticated boot or reconnect
+  const flushPendingLogoutIfOnline = () => {
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY) && typeof navigator !== 'undefined' && navigator.onLine) {
+        flushPendingLogout().catch(() => {});
+      }
+    } catch (_) {}
+  };
+  flushPendingLogoutIfOnline();
+  window.addEventListener('online', flushPendingLogoutIfOnline);
 
-    // Warm workspace chunk quietly while idle so clicking Sign In has zero waterfall
+  // Lightweight hashchange router while still on unauthenticated shell (before workspace-boot loads)
+  window.addEventListener('hashchange', () => {
+    if (window.__darcWorkspaceBooted) return;
+    const authRoute = resolveAuthHashRoute(window.location.hash, window.location.search);
+    if (authRoute?.mode === 'forgot') {
+      renderLogin('', 'forgot');
+    } else if (authRoute?.mode === 'login') {
+      renderLogin('', 'login');
+    } else if (authRoute?.mode === 'activate' || authRoute?.mode === 'reset') {
+      bootWorkspace({ runInit: true }).catch((err) => {
+        console.error('[Boot] Failed to load auth flow:', err);
+        showToast(choose('تعذر تحميل الصفحة — يرجى إعادة المحاولة.', 'Failed to load page — please retry.'), true);
+      });
+    }
+  });
+
+  if (isSimpleUnauthRoute()) {
+    const authRoute = resolveAuthHashRoute(window.location.hash, window.location.search);
+    renderLogin('', authRoute?.mode === 'forgot' ? 'forgot' : 'login');
+
+    // Warm workspace chunk & deferred CSS quietly while idle so Sign In has zero waterfall
     const warmWorkspace = () => {
       if (!window.__darcWorkspaceBooted && !_workspaceBootPromise) {
         import('./src/core/workspace-boot.js').catch(() => {});
+        import('./src/styles/workspace-bundle.css').catch(() => {});
       }
     };
     if (typeof window.requestIdleCallback === 'function') {

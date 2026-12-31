@@ -7,11 +7,16 @@ import { getOfflineBootstrap, saveOfflineBootstrap, clearOfflineBootstrap } from
 import { isPasskeySupported, loginWithPasskey } from './passkey-client.js';
 
 async function loadWorkspaceRuntime() {
+  let ws;
   if (typeof window !== 'undefined' && typeof window.__darcBootWorkspace === 'function') {
-    return window.__darcBootWorkspace({ runInit: false });
+    ws = await window.__darcBootWorkspace({ runInit: false });
+  } else {
+    ws = await import('../../core/workspace-boot.js');
+    ws.initWorkspaceRuntime({ runInit: false });
   }
-  const ws = await import('../../core/workspace-boot.js');
-  ws.initWorkspaceRuntime({ runInit: false });
+  if (ws && typeof ws.ensureWorkspaceCss === 'function') {
+    await ws.ensureWorkspaceCss();
+  }
   return ws;
 }
 
@@ -584,6 +589,8 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
     showLoginError('');
 
     _isLoginSubmitting = true;
+    const siblingPasskeyBtn = document.getElementById('passkey-login-btn');
+    if (siblingPasskeyBtn) siblingPasskeyBtn.disabled = true;
     if (button) {
       button.disabled = true;
       button.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${icon('clock', 15)} ${choose('جاري التحقق وتسجيل الدخول...', 'Verifying & signing in...')}</span>`;
@@ -615,8 +622,6 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         loginRes = await loginWithPasskey(loginRes.email || email, { mode: '2fa' });
       }
 
-      _isLoginSubmitting = false;
-      cleanupTurnstile();
       await clearAllClientSessionData({ broadcast: false, reason: 'login_transition' });
       if (typeof localStorage !== 'undefined') {
         if (rememberMe) {
@@ -625,6 +630,16 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
           localStorage.removeItem('darc_last_email');
         }
       }
+      if (loginRes?.bootstrap) {
+        state.data = loginRes.bootstrap;
+        saveOfflineBootstrap(loginRes.bootstrap);
+      } else if (loginRes?.user?.id === 'usr_demo' || loginRes?.isDemo) {
+        state.data = { isDemo: true, user: loginRes.user };
+      }
+
+      // Load workspace runtime & CSS BEFORE mutating URL/Turnstile so network failure leaves #login clean
+      const ws = await loadWorkspaceRuntime();
+      cleanupTurnstile();
       setSessionIndicator(true);
       savePreferencesCookies({ theme: state.theme, lang: state.lang });
       state.view = 'dashboard';
@@ -636,16 +651,14 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         }
       }
 
-      const ws = await loadWorkspaceRuntime();
-
       // 1. Ultra-Fast Zero-Latency Path: If backend pre-bundled bootstrap (e.g. demo sandbox)
       if (loginRes?.bootstrap) {
-        state.data = loginRes.bootstrap;
-        saveOfflineBootstrap(loginRes.bootstrap);
+        ws.hydrateWorkspacePreferences?.();
         ws.renderApp();
         ws.ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
         ws.loadData(true).catch(() => {});
+        _isLoginSubmitting = false;
         return;
       }
 
@@ -654,10 +667,12 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       if (cached && cached.user && (cached.user.id === loginRes?.user?.id || loginRes?.user?.email === cached.user?.email)) {
         cached.user = loginRes.user || cached.user;
         state.data = cached;
+        ws.hydrateWorkspacePreferences?.();
         ws.renderApp(); // Instant 0ms Paint!
         ws.ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
         ws.loadData(true).catch(() => {});
+        _isLoginSubmitting = false;
         return;
       }
 
@@ -668,9 +683,11 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       invalidateBootstrapEtag();
       renderLoading();
       await ws.loadData();
+      ws.hydrateWorkspacePreferences?.();
       ws.renderApp();
       ws.ensureRealtimeConnected();
       if (typeof window.startLiveSync === 'function') window.startLiveSync();
+      _isLoginSubmitting = false;
     } catch (error) {
       _isLoginSubmitting = false;
       console.error("Login Error:", error);
@@ -678,6 +695,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       if (typeof window !== 'undefined' && window.turnstile && _turnstileWidgetId !== null) {
         try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
       }
+      if (siblingPasskeyBtn) siblingPasskeyBtn.disabled = false;
       if (button) {
         button.disabled = false;
         button.innerHTML = defaultBtnHtml;
@@ -743,6 +761,8 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
     if (_isLoginSubmitting) return;
     _isLoginSubmitting = true;
     const passkeyBtn = document.getElementById('passkey-login-btn');
+    const siblingSubmitBtn = document.querySelector('#login-form button[type="submit"]');
+    if (siblingSubmitBtn) siblingSubmitBtn.disabled = true;
     const typedEmail = String(document.getElementById('login-email')?.value || '').trim();
     const rememberMe = document.getElementById('remember-email-check')?.checked;
     const defaultHtml = passkeyBtn?.innerHTML || '';
@@ -754,8 +774,6 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
     try {
       await flushPendingLogout();
       const loginRes = await loginWithPasskey(typedEmail);
-      _isLoginSubmitting = false;
-      cleanupTurnstile();
       await clearAllClientSessionData({ broadcast: false, reason: 'login_transition' });
       if (typeof localStorage !== 'undefined') {
         const effectiveEmail = typedEmail || loginRes?.user?.email || '';
@@ -765,6 +783,12 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
           localStorage.removeItem('darc_last_email');
         }
       }
+      if (loginRes?.bootstrap) {
+        state.data = loginRes.bootstrap;
+        saveOfflineBootstrap(loginRes.bootstrap);
+      }
+      const ws = await loadWorkspaceRuntime();
+      cleanupTurnstile();
       setSessionIndicator(true);
       savePreferencesCookies({ theme: state.theme, lang: state.lang });
       state.view = 'dashboard';
@@ -775,24 +799,25 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
           window.location.hash = '#dashboard';
         }
       }
-      const ws = await loadWorkspaceRuntime();
       if (loginRes?.bootstrap) {
-        state.data = loginRes.bootstrap;
-        saveOfflineBootstrap(loginRes.bootstrap);
+        ws.hydrateWorkspacePreferences?.();
         ws.renderApp();
         ws.ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
         ws.loadData(true).catch(() => {});
+        _isLoginSubmitting = false;
         return;
       }
       const cached = getOfflineBootstrap();
       if (cached && cached.user && (cached.user.id === loginRes?.user?.id || loginRes?.user?.email === cached.user?.email)) {
         cached.user = loginRes.user || cached.user;
         state.data = cached;
+        ws.hydrateWorkspacePreferences?.();
         ws.renderApp();
         ws.ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
         ws.loadData(true).catch(() => {});
+        _isLoginSubmitting = false;
         return;
       }
       if (cached) {
@@ -801,11 +826,14 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       invalidateBootstrapEtag();
       renderLoading();
       await ws.loadData();
+      ws.hydrateWorkspacePreferences?.();
       ws.renderApp();
       ws.ensureRealtimeConnected();
       if (typeof window.startLiveSync === 'function') window.startLiveSync();
+      _isLoginSubmitting = false;
     } catch (err) {
       _isLoginSubmitting = false;
+      if (siblingSubmitBtn) siblingSubmitBtn.disabled = false;
       if (passkeyBtn) {
         passkeyBtn.disabled = false;
         passkeyBtn.innerHTML = defaultHtml;
@@ -883,7 +911,7 @@ export function renderActivation(token, errorMessage = '') {
                 <button class="btn btn-ghost btn-sm" type="button" data-action="toggle-lang">${state.lang === 'ar' ? 'EN' : 'عربي'}</button>
               </div>
             </div>
-            <form id="activation-form">
+            <form id="activation-form" method="post">
               <input type="hidden" name="token" value="${esc(effectiveToken)}" />
               <div class="field">
                 <label for="act-pass">${t('password')}</label>
@@ -916,6 +944,22 @@ export function renderActivation(token, errorMessage = '') {
 
   bindUniversalPasswordToggles();
   bindLivePasswordChecks('activation-form', 'password', 'passwordConfirm', 'act', '#activation-form button[type="submit"]');
+
+  // Defense-in-depth: guarantee #activation-form can never fall back to native HTTP GET if workspace handleSubmit is not yet bound
+  document.getElementById('activation-form')?.addEventListener('submit', async (event) => {
+    if (typeof window !== 'undefined' && window.__darcWorkspaceBooted) return;
+    event.preventDefault();
+    try {
+      const ws = await loadWorkspaceRuntime();
+      if (ws?.Events?.handleSubmit) {
+        await ws.Events.handleSubmit(event);
+      } else if (typeof window.handleSubmit === 'function') {
+        await window.handleSubmit(event);
+      }
+    } catch (err) {
+      showToast(err?.message || choose('تعذر إتمام تفعيل الحساب — يرجى المحاولة مجدداً.', 'Failed to activate account — please try again.'), true);
+    }
+  });
 }
 
 export function renderResetPassword(token, errorMessage = '') {

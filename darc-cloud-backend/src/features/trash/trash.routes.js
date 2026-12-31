@@ -502,7 +502,8 @@ app.delete('/:type/:id', async (c) => {
     invalidateBootstrapCache();
     return c.json({ ok: true, message: 'تم الحذف النهائي بنجاح.' });
   } catch (err) {
-    return c.json({ error: 'فشلت عملية الحذف النهائي: ' + err.message }, 500);
+    console.error('[Trash] Permanent delete error:', err);
+    return c.json({ error: 'فشلت عملية الحذف النهائي، يرجى المحاولة لاحقاً.' }, 500);
   }
 });
 

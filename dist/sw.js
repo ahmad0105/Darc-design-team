@@ -1,5 +1,5 @@
 // DARC Design Team — Enterprise Resilient Service Worker & Offline PWA Engine
-const CACHE_NAME = 'darc-cache-v6.9.4';
+const CACHE_NAME = 'darc-cache-v6.9.5';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -40,13 +40,14 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          if (response && response.status === 200) {
+          const cc = (response.headers.get('cache-control') || '').toLowerCase();
+          if (response && response.status === 200 && !cc.includes('no-store') && !cc.includes('private')) {
             const puts = [];
             const cloneIndex = response.clone();
             caches.open(CACHE_NAME).then((cache) => {
               puts.push(cache.put('/index.html', cloneIndex));
               if (url.pathname !== '/' && url.pathname !== '/index.html') {
-                puts.push(cache.put(event.request, response.clone()));
+                puts.push(cache.put(url.pathname, response.clone()));
               }
               return Promise.all(puts);
             }).catch(() => {});
@@ -54,7 +55,7 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(() => {
-          return caches.match(event.request).then((res) => {
+          return caches.match(url.pathname).then((res) => {
             if (res) return res;
             return caches.match('/index.html').then((idx) => idx || caches.match('/'));
           });
@@ -75,7 +76,10 @@ self.addEventListener('fetch', (event) => {
       caches.match(event.request).then((cached) => {
         if (cached) return cached;
         return fetch(event.request).then((response) => {
-          if (response && response.status === 200) {
+          const ct = (response.headers.get('content-type') || '').toLowerCase();
+          const cc = (response.headers.get('cache-control') || '').toLowerCase();
+          const isHtmlFallback = ct.includes('text/html');
+          if (response && response.status === 200 && !isHtmlFallback && !cc.includes('no-store') && !cc.includes('private')) {
             const clone = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
           }
@@ -90,7 +94,8 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const fetchPromise = fetch(event.request).then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200) {
+        const cc = (networkResponse.headers.get('cache-control') || '').toLowerCase();
+        if (networkResponse && networkResponse.status === 200 && !cc.includes('no-store') && !cc.includes('private')) {
           const clone = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
         }

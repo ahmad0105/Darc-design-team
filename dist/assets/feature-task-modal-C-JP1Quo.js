@@ -1,8 +1,8 @@
-import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N as ie,P as G,Pn as c,T as ne,Tn as v,an as q,gn as U,jt as de,kn as oe,rn as d,w as re,wn as le,y as J,yt as ce}from"./core-boot-3kghRNH7.js";function ue(t=null,n=null,j=null){const o=c.data?.templates?.find(e=>e.id===(n||t?.templateId)),p=(c.data?.projects||[]).filter(e=>!e.deletedAt&&!e.deleted_at),b=t?.projectId||j||c.activeProjectId||p[0]?.id||"",i=!t||ae(t),$=!t||q()||x("edit_tasks"),g=i?"":"disabled",k=c.data?.user?.id,S=Array.isArray(t?.customFields?.additionalAssignees)?t.customFields.additionalAssignees:Array.isArray(t?.customFields?.additional_assignees)?t.customFields.additional_assignees:[],E=Array.isArray(t?.customFields?.externalAssignees)?t.customFields.externalAssignees:Array.isArray(t?.customFields?.external_assignees)?t.customFields.external_assignees:[],w=new Map;if(t?.id&&Array.isArray(c.data?.reminders))for(const e of c.data.reminders)(e.taskId===t.id||e.task_id===t.id)&&e.id&&w.set(e.id,e);if(Array.isArray(t?.customFields?.reminders)){for(const e of t.customFields.reminders)if(e&&e.remindAt&&(!e.id||!w.has(e.id))){const _=e.id||`cf_${e.remindAt}_${e.noteAr||""}`;w.has(_)||w.set(_,e)}}let f=Array.from(w.values());!f.length&&t?.remindAt&&(f=[{id:"rem_"+Math.random().toString(36).substring(2,11),remindAt:t.remindAt,noteAr:""}]);const A=t?.progress!==void 0?t.progress:t?.status==="done"?100:t?.status==="review"||t?.status==="approval"?80:t?.status==="in_progress"?50:0,h=p.find(e=>e.id===b)||p[0]||null,I=(c.data?.users||[]).filter(e=>e.status!=="inactive"||t&&t.assigneeId===e.id),u=t?t.assigneeId||"":k||"",D=t?.templateId||n||"",T=t?.status||"not_started",r=t?.priority||"medium",y=c.data?.templates||[],l=I.find(e=>e.id===u)||null,m=l?a(l.name,l.nameEn||l.name):"",F=e=>t?.status===e?!0:e==="review"?x("review_tasks")||x("edit_tasks")||q()||!t?.reviewerId||t?.reviewerId===k:e==="approval"?x("approve_tasks")||x("edit_tasks")||q()||!t?.approverId||t?.approverId===k:e==="done"?x("approve_tasks")||x("edit_tasks")||q()||!t?.approverId||t?.approverId===k:!0,P=["not_started","in_progress","review","done"];(T==="approval"||x("approve_tasks")||q())&&P.splice(3,0,"approval");const L=S.length>0||E.length>0,V=L?ne(S,E,i):"",K=W(f,i),C=t?(c.data?.documents||[]).filter(e=>(e.taskId===t.id||e.task_id===t.id)&&!e.deletedAt&&!e.deleted_at).length:0,N=t?(c.data?.comments||[]).filter(e=>(e.taskId===t.id||e.task_id===t.id)&&!e.deletedAt&&!e.deleted_at).length:0,z=(t?.reviewerId?1:0)+(t?.approverId?1:0)+f.length,Q=t?.approverId||h?.managerId||"",X=o?`${o.code||"STD"} — ${a(o.nameAr,o.nameEn||o.nameAr)}`:a("مهمة مخصصة (أو اختر من المكتبة القياسية)","Custom task (or pick from library)"),O=`<form id="task-form" data-task-id="${s(t?.id||"")}" data-initial-progress="${s(String(A))}" data-readonly="${i?"false":"true"}"${n?' data-template-selected="true"':""}>
+import{F as w,Ht as P,K as s,Nt as ee,P as te,Pt as v,R as ae,Wt as l,dt as q,lt as d,mt as U,p as se,wt as J,z as a,zt as ie}from"./core-boot-BFqYOYmJ.js";import{a as ne,c as de,d as W,f as oe,l as re,o as le,s as G,u as ce}from"./core-events-BsvP71nC.js";function ve(t=null,n=null,k=null){const o=l.data?.templates?.find(e=>e.id===(n||t?.templateId)),m=(l.data?.projects||[]).filter(e=>!e.deletedAt&&!e.deleted_at),b=t?.projectId||k||l.activeProjectId||m[0]?.id||"",i=!t||ae(t),$=!t||q()||w("edit_tasks"),g=i?"":"disabled",x=l.data?.user?.id,E=Array.isArray(t?.customFields?.additionalAssignees)?t.customFields.additionalAssignees:Array.isArray(t?.customFields?.additional_assignees)?t.customFields.additional_assignees:[],D=Array.isArray(t?.customFields?.externalAssignees)?t.customFields.externalAssignees:Array.isArray(t?.customFields?.external_assignees)?t.customFields.external_assignees:[],A=new Map;if(t?.id&&Array.isArray(l.data?.reminders))for(const e of l.data.reminders)(e.taskId===t.id||e.task_id===t.id)&&e.id&&A.set(e.id,e);if(Array.isArray(t?.customFields?.reminders)){for(const e of t.customFields.reminders)if(e&&e.remindAt&&(!e.id||!A.has(e.id))){const _=e.id||`cf_${e.remindAt}_${e.noteAr||""}`;A.has(_)||A.set(_,e)}}let f=Array.from(A.values());!f.length&&t?.remindAt&&(f=[{id:"rem_"+Math.random().toString(36).substring(2,11),remindAt:t.remindAt,noteAr:""}]);const I=t?.progress!==void 0?t.progress:t?.status==="done"?100:t?.status==="review"||t?.status==="approval"?80:t?.status==="in_progress"?50:0,h=m.find(e=>e.id===b)||m[0]||null,S=(l.data?.users||[]).filter(e=>e.status!=="inactive"||t&&t.assigneeId===e.id),u=t?t.assigneeId||"":x||"",T=t?.templateId||n||"",C=t?.status||"not_started",c=t?.priority||"medium",y=l.data?.templates||[],p=S.find(e=>e.id===u)||null,r=p?a(p.name,p.nameEn||p.name):"",j=e=>t?.status===e?!0:e==="review"?w("review_tasks")||w("edit_tasks")||q()||!t?.reviewerId||t?.reviewerId===x:e==="approval"?w("approve_tasks")||w("edit_tasks")||q()||!t?.approverId||t?.approverId===x:e==="done"?w("approve_tasks")||w("edit_tasks")||q()||!t?.approverId||t?.approverId===x:!0,R=["not_started","in_progress","review","done"];(C==="approval"||w("approve_tasks")||q())&&R.splice(3,0,"approval");const F=E.length>0||D.length>0,K=F?le(E,D,i):"",V=G(f,i),M=t?(l.data?.documents||[]).filter(e=>(e.taskId===t.id||e.task_id===t.id)&&!e.deletedAt&&!e.deleted_at).length:0,N=t?(l.data?.comments||[]).filter(e=>(e.taskId===t.id||e.task_id===t.id)&&!e.deletedAt&&!e.deleted_at).length:0,z=(t?.reviewerId?1:0)+(t?.approverId?1:0)+f.length,Q=t?.approverId||h?.managerId||"",X=o?`${o.code||"STD"} — ${a(o.nameAr,o.nameEn||o.nameAr)}`:a("مهمة مخصصة (أو اختر من المكتبة القياسية)","Custom task (or pick from library)"),B=`<form id="task-form" data-task-id="${s(t?.id||"")}" data-initial-progress="${s(String(I))}" data-readonly="${i?"false":"true"}"${n?' data-template-selected="true"':""}>
     <input type="hidden" name="typeAr" id="task-type-ar" value="${s(t?.typeAr||o?.typeAr||(o?"مخطط":""))}" />
     <input type="hidden" name="typeEn" id="task-type-en" value="${s(t?.typeEn||o?.typeEn||(o?"Drawing":""))}" />
-    <input type="hidden" name="additionalAssignees" id="task-additional-assignees-input" value="${s(JSON.stringify(S))}" />
-    <input type="hidden" name="externalAssignees" id="task-external-assignees-input" value="${s(JSON.stringify(E))}" />
+    <input type="hidden" name="additionalAssignees" id="task-additional-assignees-input" value="${s(JSON.stringify(E))}" />
+    <input type="hidden" name="externalAssignees" id="task-external-assignees-input" value="${s(JSON.stringify(D))}" />
     <input type="hidden" name="remindersJson" id="task-reminders-input" value="${s(JSON.stringify(f))}" />
     <input type="hidden" name="deletedReminderIdsJson" id="task-deleted-reminders-input" value="[]" />
 
@@ -21,7 +21,7 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
         <div class="field">
           <label>${a("المشروع","Project")} *</label>
           <select name="projectId" id="task-project-select" required ${g}>
-            ${p.map(e=>`<option value="${s(e.id)}" ${e.id===b?"selected":""}>${s(a(e.nameAr,e.nameEn))} (${s(e.code)})</option>`).join("")}
+            ${m.map(e=>`<option value="${s(e.id)}" ${e.id===b?"selected":""}>${s(a(e.nameAr,e.nameEn))} (${s(e.code)})</option>`).join("")}
           </select>
         </div>
 
@@ -29,7 +29,7 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
           <label>${v("addFromLibrary")}</label>
           <select name="templateId" id="task-template-select" class="task-sr-select" ${g}>
             <option value="">${a("مهمة مخصصة","Custom task")}</option>
-            ${y.map(e=>`<option value="${s(e.id)}" ${D===e.id?"selected":""}>${s(e.code)} — ${s(a(e.nameAr,e.nameEn))}</option>`).join("")}
+            ${y.map(e=>`<option value="${s(e.id)}" ${T===e.id?"selected":""}>${s(e.code)} — ${s(a(e.nameAr,e.nameEn))}</option>`).join("")}
           </select>
           <button type="button" id="task-library-trigger" class="task-library-trigger" data-action="toggle-task-library" aria-expanded="false" ${g}>
             <span class="task-library-trigger-text">${s(X)}</span>
@@ -41,7 +41,7 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
               <input type="search" id="task-library-search" placeholder="${a("ابحث بالكود أو الاسم بالعربية أو الإنجليزية...","Search by code or AR/EN name...")}" autocomplete="off" />
             </div>
             <div id="task-library-options" class="task-library-options">
-              ${se(y,D)}
+              ${re(y,T)}
             </div>
           </div>
         </div>
@@ -64,7 +64,7 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
     <section class="task-modal-card">
       <div class="task-modal-card-title" style="justify-content:space-between;">
         <span style="display:inline-flex;align-items:center;gap:6px;">${d("users",14)} <span>${a("الفريق والمسؤولية","Ownership & Team")}</span></span>
-        ${i&&$&&k?`
+        ${i&&$&&x?`
           <button type="button" class="btn btn-soft btn-xs task-assign-me-btn" data-action="task-assign-me">
             ${d("user",12)} <span>${a("عيّن لي","Assign to me")}</span>
           </button>
@@ -75,17 +75,17 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
         <label>${a("المسؤول الأساسي","Primary Assignee")}</label>
         <select name="assigneeId" id="task-primary-assignee" class="task-sr-select" ${!i||!$?"disabled":""}>
           <option value="">${a("بدون تحديد","Unassigned")}</option>
-          ${I.map(e=>`<option value="${s(e.id)}" ${u===e.id?"selected":""}>${s(a(e.name,e.nameEn||e.name))}${e.status==="inactive"?` (${v("inactiveAccount")})`:""}</option>`).join("")}
+          ${S.map(e=>`<option value="${s(e.id)}" ${u===e.id?"selected":""}>${s(a(e.name,e.nameEn||e.name))}${e.status==="inactive"?` (${v("inactiveAccount")})`:""}</option>`).join("")}
         </select>
         <div id="primary-assignee-combobox" class="primary-assignee-input-wrap">
           <span id="primary-assignee-avatar" style="display:inline-flex;align-items:center;flex-shrink:0;">
-            ${l?de(l,"mini-avatar"):`<span style="width:24px;height:24px;border-radius:50%;background:var(--surface-soft);border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;color:var(--muted);">${d("user",13)}</span>`}
+            ${p?te(p,"mini-avatar"):`<span style="width:24px;height:24px;border-radius:50%;background:var(--surface-soft);border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;color:var(--muted);">${d("user",13)}</span>`}
           </span>
-          <input type="text" id="primary-assignee-search" value="${s(m)}" placeholder="${a("ابحث عن المسؤول الأساسي...","Search primary assignee...")}" autocomplete="off" ${!i||!$?"disabled":""} />
+          <input type="text" id="primary-assignee-search" value="${s(r)}" placeholder="${a("ابحث عن المسؤول الأساسي...","Search primary assignee...")}" autocomplete="off" ${!i||!$?"disabled":""} />
         </div>
         ${i&&$?`
           <div id="primary-assignee-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:110;margin-top:4px;box-shadow:0 8px 24px rgba(0,0,0,0.14);">
-            ${ie(I,u,"")}
+            ${ce(S,u,"")}
           </div>
         `:""}
       </div>
@@ -96,8 +96,8 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
           <span style="font-size:10px;color:var(--muted);font-weight:500;">${a("اختر من القائمة أو اكتب اسماً واضغط Enter","Pick from list or type name + Enter")}</span>
         </label>
 
-        <div id="assignees-chips-container" style="display:${L?"flex":"none"};flex-wrap:wrap;gap:6px;min-height:36px;padding:6px;background:var(--surface-soft);border:1px solid var(--line);border-radius:8px;margin-bottom:6px;align-items:center;">
-          ${V}
+        <div id="assignees-chips-container" style="display:${F?"flex":"none"};flex-wrap:wrap;gap:6px;min-height:36px;padding:6px;background:var(--surface-soft);border:1px solid var(--line);border-radius:8px;margin-bottom:6px;align-items:center;">
+          ${K}
         </div>
 
         ${i?`
@@ -156,23 +156,23 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
             <label>${a("المراجع الفني","Technical Reviewer")}</label>
             <select name="reviewerId" id="task-reviewer-select" ${!i||!$?"disabled":""}>
               <option value="">${a("بدون مراجع محدد","No specific reviewer")}</option>
-              ${I.map(e=>`<option value="${s(e.id)}" ${(t?.reviewerId||"")===e.id?"selected":""}>${s(a(e.name,e.nameEn||e.name))}</option>`).join("")}
+              ${S.map(e=>`<option value="${s(e.id)}" ${(t?.reviewerId||"")===e.id?"selected":""}>${s(a(e.name,e.nameEn||e.name))}</option>`).join("")}
             </select>
           </div>
           <div class="field">
             <label>${a("المعتمد النهائي","Final Approver")}</label>
             <select name="approverId" id="task-approver-select" ${!i||!$?"disabled":""}>
               <option value="">${a("مدير المشروع / الافتراضي","Project Manager / Default")}</option>
-              ${I.map(e=>`<option value="${s(e.id)}" ${Q===e.id?"selected":""}>${s(a(e.name,e.nameEn||e.name))}${h?.managerId===e.id?` (${a("مدير المشروع","PM")})`:""}</option>`).join("")}
+              ${S.map(e=>`<option value="${s(e.id)}" ${Q===e.id?"selected":""}>${s(a(e.name,e.nameEn||e.name))}${h?.managerId===e.id?` (${a("مدير المشروع","PM")})`:""}</option>`).join("")}
             </select>
           </div>
           <div class="field">
             <label>${v("status")}</label>
-            <select name="status" id="task-status-select" ${g}>${re().map(([e,_])=>{const Z=F(e);return`<option value="${e}" ${T===e?"selected":""}${Z?"":" disabled"}>${_}</option>`}).join("")}</select>
+            <select name="status" id="task-status-select" ${g}>${ne().map(([e,_])=>{const Z=j(e);return`<option value="${e}" ${C===e?"selected":""}${Z?"":" disabled"}>${_}</option>`}).join("")}</select>
           </div>
           <div class="field">
             <label>${v("priority")}</label>
-            <select name="priority" id="task-priority-select" ${g}>${["low","medium","high","urgent"].map(e=>`<option value="${e}" ${r===e?"selected":""}>${U(e)}</option>`).join("")}</select>
+            <select name="priority" id="task-priority-select" ${g}>${["low","medium","high","urgent"].map(e=>`<option value="${e}" ${c===e?"selected":""}>${J(e)}</option>`).join("")}</select>
           </div>
         </div>
 
@@ -183,7 +183,7 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
             </span>
           </label>
           <div id="task-reminders-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
-            ${K}
+            ${V}
           </div>
           ${i?`
             <div class="task-reminder-add-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -197,7 +197,7 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
         </div>
       </div>
     </div>
-  </form>`,B=`
+  </form>`,O=`
     <header id="task-modal-sticky-header" class="task-modal-sticky-header">
       <div class="task-modal-header-top">
         <div class="task-modal-header-title-wrap">
@@ -216,9 +216,9 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
 
       <div class="task-decision-strip">
         <div class="task-pill-group" role="group" aria-label="${v("status")}">
-          ${P.map(e=>{const _=F(e);return`
-              <button type="button" class="task-seg-pill status-${s(e)} ${T===e?"is-active":""}" data-action="task-set-status" data-status="${s(e)}" ${!i||!_?"disabled":""}>
-                ${s(le(e))}
+          ${R.map(e=>{const _=j(e);return`
+              <button type="button" class="task-seg-pill status-${s(e)} ${C===e?"is-active":""}" data-action="task-set-status" data-status="${s(e)}" ${!i||!_?"disabled":""}>
+                ${s(ee(e))}
               </button>
             `}).join("")}
         </div>
@@ -226,15 +226,15 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
         <div class="task-decision-right">
           <div class="task-pill-group task-priority-pills" role="group" aria-label="${v("priority")}">
             ${["low","medium","high","urgent"].map(e=>`
-              <button type="button" class="task-seg-pill priority-${s(e)} ${r===e?"is-active":""}" data-action="task-set-priority" data-priority="${s(e)}" ${g}>
-                ${s(U(e))}
+              <button type="button" class="task-seg-pill priority-${s(e)} ${c===e?"is-active":""}" data-action="task-set-priority" data-priority="${s(e)}" ${g}>
+                ${s(J(e))}
               </button>
             `).join("")}
           </div>
           <div class="task-header-progress" title="${a("نسبة الإنجاز","Completion Progress")}">
-            <span id="task-auto-progress-badge" class="task-progress-pill" data-initial-progress="${s(String(A))}">(${A}%)</span>
+            <span id="task-auto-progress-badge" class="task-progress-pill" data-initial-progress="${s(String(I))}">(${I}%)</span>
             <div class="task-header-progress-track">
-              <div id="task-header-progress-fill" style="width:${Math.max(0,Math.min(100,A))}%;"></div>
+              <div id="task-header-progress-fill" style="width:${Math.max(0,Math.min(100,I))}%;"></div>
             </div>
           </div>
         </div>
@@ -243,7 +243,7 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
       ${t?`
         <nav id="task-modal-tabs" class="task-modal-tabs" role="tablist">
           <button type="button" role="tab" aria-selected="true" class="task-modal-tab is-active" data-action="switch-task-modal-tab" data-tab="details">${a("التفاصيل","Details")}</button>
-          <button type="button" role="tab" aria-selected="false" class="task-modal-tab" data-action="switch-task-modal-tab" data-tab="files">${a("الملفات","Files")} <span id="task-tab-files-count">(${C})</span></button>
+          <button type="button" role="tab" aria-selected="false" class="task-modal-tab" data-action="switch-task-modal-tab" data-tab="files">${a("الملفات","Files")} <span id="task-tab-files-count">(${M})</span></button>
           <button type="button" role="tab" aria-selected="false" class="task-modal-tab" data-action="switch-task-modal-tab" data-tab="comments">${a("التعليقات","Comments")} <span id="task-tab-comments-count">(${N})</span></button>
         </nav>
       `:""}
@@ -251,7 +251,7 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
   `,H=`
     <footer id="task-modal-sticky-footer" class="task-modal-sticky-footer">
       <div>
-        ${t&&(x("delete_tasks")||q())?`
+        ${t&&(w("delete_tasks")||q())?`
           <button type="button" class="btn btn-ghost btn-sm" data-action="delete-task" data-task-id="${s(t.id)}" style="color:var(--red);display:inline-flex;align-items:center;gap:6px;" title="${a("حذف المهمة ونقلها لسلة المهملات","Delete task and move to trash")}">
             ${d("trash",14)} <span>${a("حذف المهمة","Delete Task")}</span>
           </button>
@@ -263,18 +263,18 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
         ${i?`<button type="submit" form="task-form" class="btn btn-primary btn-sm">${d("check",14)} <span>${t?a("حفظ التغييرات","Save Changes"):a("إنشاء المهمة","Create Task")}</span></button>`:""}
       </div>
     </footer>
-  `;let M="";const Y=t?"modal-lg modal-task":"modal-task modal-task-create";if(t){const e=ee(t);M=`
+  `;let L="";const Y=t?"modal-lg modal-task":"modal-task modal-task-create";if(t){const e=de(t);L=`
       <div id="task-modal-shell" class="task-modal-shell" data-active-tab="details">
-        ${B}
+        ${O}
         <div class="task-modal-scroll-body">
           <div class="task-modal-layout">
             <div class="task-modal-col task-modal-main is-tab-active" data-task-panel="details">
-              ${O}
+              ${B}
             </div>
             <div class="task-modal-col task-modal-side">
               <div class="task-documents-section task-side-card" data-task-panel="files">
                 <div class="task-side-card-head">
-                  <h3>${a("الملفات والمرفقات","Documents & Attachments")} <span class="task-side-count">(${C})</span></h3>
+                  <h3>${a("الملفات والمرفقات","Documents & Attachments")} <span class="task-side-count">(${M})</span></h3>
                   ${e?`
                     <label class="btn btn-soft btn-xs" style="cursor:pointer;margin:0;" id="task-upload-btn">
                       ${d("plus",12)} <span>${a("اختيار ملفات","Choose Files")}</span>
@@ -283,12 +283,12 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
                   `:""}
                 </div>
                 ${e?`
-                  <div id="task-dropzone" class="task-dropzone ${C>0?"is-compact":""}" data-action="trigger-upload" data-task-id="${s(t.id)}">
+                  <div id="task-dropzone" class="task-dropzone ${M>0?"is-compact":""}" data-action="trigger-upload" data-task-id="${s(t.id)}">
                     <div class="task-dropzone-prompt">
-                      <span style="color:var(--teal);display:inline-flex;">${d("upload",C>0?18:22)}</span>
+                      <span style="color:var(--teal);display:inline-flex;">${d("upload",M>0?18:22)}</span>
                       <div style="min-width:0;text-align:start;">
                         <div style="font-size:12px;font-weight:700;color:var(--ink);">${a("اسحب الملفات هنا أو انقر للرفع","Drag & drop files here or click to browse")}</div>
-                        <div style="font-size:10px;color:var(--muted);">${a(`CAD, PDF, 3D, Images — حتى ${J()?"10MB":"10GB"}`,`CAD, PDF, 3D, Images — up to ${J()?"10MB":"10GB"}`)}</div>
+                        <div style="font-size:10px;color:var(--muted);">${a(`CAD, PDF, 3D, Images — حتى ${U()?"10MB":"10GB"}`,`CAD, PDF, 3D, Images — up to ${U()?"10MB":"10GB"}`)}</div>
                       </div>
                     </div>
                     <div id="upload-progress-container" style="display:none;margin-top:10px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:8px;text-align:start;">
@@ -306,14 +306,14 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
                     ${d("lock",13)} <span>${a("إرفاق الملفات متاح لمدير المشروع والمسند إليهم المهمة فقط.","Attachments restricted to project managers and task assignees.")}</span>
                   </div>
                 `}
-                <div id="task-documents-list" class="task-documents-list">${te(t)}</div>
+                <div id="task-documents-list" class="task-documents-list">${oe(t)}</div>
               </div>
 
               <div class="task-comments-section task-side-card" data-task-panel="comments">
                 <div class="task-side-card-head">
                   <h3>${a("التعليقات والمناقشة","Discussion & Comments")} <span class="task-side-count">(${N})</span></h3>
                 </div>
-                <div id="task-comments-list" class="task-comments-list">${G(t)}</div>
+                <div id="task-comments-list" class="task-comments-list">${W(t)}</div>
                 <form id="task-comment-form" data-task-id="${s(t.id)}" class="task-comment-sticky-form">
                   <textarea name="content" id="task-comment-input" rows="1" autocomplete="off" placeholder="${a("اكتب تعليقاً... (@ للذكر)","Write a comment... (@ to mention)")}" required></textarea>
                   <button type="submit" class="btn btn-primary btn-sm" style="flex-shrink:0;">${a("إرسال","Send")}</button>
@@ -325,12 +325,12 @@ import{D as ee,E as W,F as te,Ft as ae,Ht as s,It as a,M as se,Mn as R,Mt as x,N
         </div>
         ${H}
       </div>
-    `}else M=`
+    `}else L=`
       <div id="task-modal-shell" class="task-modal-shell is-create-mode" data-active-tab="details">
-        ${B}
+        ${O}
         <div class="task-modal-scroll-body">
-          ${O}
+          ${B}
         </div>
         ${H}
       </div>
-    `;document.getElementById("modal-root").innerHTML=oe(t?a("تعديل المهمة","Edit task"):v("addTask"),a("المهمة هي وحدة التنفيذ؛ يمكن ربطها بمخرج قياسي وإضافة تذكير.","A task is the unit of execution; link a standard deliverable and add a reminder."),M,"task",Y),pe(t)}function pe(t){const n=document.getElementById("modal-root");if(!n)return;const j=n.querySelector("#task-form"),o=j?.dataset?.readonly!=="true",p=n.querySelector("#task-start-date"),b=n.querySelector("#task-due-date");p&&b&&(p.addEventListener("change",()=>{b.min=p.value||"",b.value&&p.value&&p.value>b.value&&(b.value=p.value)}),b.addEventListener("change",()=>{p.value&&b.value&&b.value<p.value&&(b.value=p.value)}));const i=n.querySelector("#task-additional-assignees-input"),$=n.querySelector("#task-external-assignees-input"),g=n.querySelector("#assignee-combobox-search"),k=n.querySelector("#assignee-combobox-dropdown"),S=n.querySelector("#btn-add-external-quick");i&&!i.value&&(i.value="[]"),$&&!$.value&&($.value="[]");const E=n.querySelector("#task-reminders-input"),w=n.querySelector("#task-deleted-reminders-input"),f=n.querySelector("#task-reminders-list"),A=n.querySelector("#new-reminder-datetime"),h=n.querySelector("#new-reminder-note"),I=n.querySelector("#btn-add-reminder");let u=[];try{u=JSON.parse(E?.value||"[]")}catch{u=[]}Array.isArray(u)||(u=[]);const D=[];function T(){f&&(E&&(E.value=JSON.stringify(u)),w&&(w.value=JSON.stringify(D)),f.innerHTML=W(u,o))}I&&o&&I.addEventListener("click",()=>{const r=A?.value;if(!r){R(a("يرجى اختيار تاريخ ووقت التذكير.","Please pick a reminder date & time."),!0);return}const y=new Date(r);if(isNaN(y.getTime())){R(a("صيغة التاريخ والوقت غير صالحة.","Invalid reminder date & time."),!0);return}const l=h?.value.trim()||"",m={id:"rem_temp_"+Math.random().toString(36).substring(2,11),remindAt:y.toISOString(),noteAr:l};u.push(m),A&&(A.value=""),h&&(h.value=""),T(),R(a("تمت إضافة موعد التذكير للقائمة.","Reminder added to list."))}),f&&o&&f.addEventListener("click",r=>{const y=r.target.closest(".btn-delete-reminder");if(y){const l=Number(y.dataset.idx),m=y.dataset.remId;!isNaN(l)&&l>=0&&l<u.length&&(u.splice(l,1),m&&!m.startsWith("rem_temp_")&&!D.includes(m)&&D.push(m),T(),R(a("سيتم حذف التذكير عند حفظ التغييرات.","Reminder marked for deletion on save.")))}}),j&&j.addEventListener("mousedown",r=>{k?.contains(r.target)||g?.contains(r.target)||S?.contains(r.target)||(k&&(k.style.display="none"),S&&(S.style.display="none"))}),t&&t.id&&!t.id.startsWith("demo_")&&ce(`/api/tasks/${encodeURIComponent(t.id)}/comments`,{silent:!0}).then(r=>{if(r&&Array.isArray(r.comments)){c.data&&!c.data.comments&&(c.data.comments=[]);const y=new Map((c.data?.comments||[]).map(m=>[m.id,m]));for(const m of r.comments)y.set(m.id,m);c.data&&(c.data.comments=Array.from(y.values()));const l=document.getElementById("task-comments-list");l&&document.getElementById("task-comment-form")?.dataset?.taskId===t.id&&(l.innerHTML=G(t))}}).catch(()=>{})}export{pe as initTaskModalWidgets,ue as openTaskModal};
+    `;document.getElementById("modal-root").innerHTML=ie(t?a("تعديل المهمة","Edit task"):v("addTask"),a("المهمة هي وحدة التنفيذ؛ يمكن ربطها بمخرج قياسي وإضافة تذكير.","A task is the unit of execution; link a standard deliverable and add a reminder."),L,"task",Y),pe(t)}function pe(t){const n=document.getElementById("modal-root");if(!n)return;const k=n.querySelector("#task-form"),o=k?.dataset?.readonly!=="true",m=n.querySelector("#task-start-date"),b=n.querySelector("#task-due-date");m&&b&&(m.addEventListener("change",()=>{b.min=m.value||"",b.value&&m.value&&m.value>b.value&&(b.value=m.value)}),b.addEventListener("change",()=>{m.value&&b.value&&b.value<m.value&&(b.value=m.value)}));const i=n.querySelector("#task-additional-assignees-input"),$=n.querySelector("#task-external-assignees-input"),g=n.querySelector("#assignee-combobox-search"),x=n.querySelector("#assignee-combobox-dropdown"),E=n.querySelector("#btn-add-external-quick");i&&!i.value&&(i.value="[]"),$&&!$.value&&($.value="[]");const D=n.querySelector("#task-reminders-input"),A=n.querySelector("#task-deleted-reminders-input"),f=n.querySelector("#task-reminders-list"),I=n.querySelector("#new-reminder-datetime"),h=n.querySelector("#new-reminder-note"),S=n.querySelector("#btn-add-reminder");let u=[];try{u=JSON.parse(D?.value||"[]")}catch{u=[]}Array.isArray(u)||(u=[]);const T=[];function C(){f&&(D&&(D.value=JSON.stringify(u)),A&&(A.value=JSON.stringify(T)),f.innerHTML=G(u,o))}S&&o&&S.addEventListener("click",()=>{const c=I?.value;if(!c){P(a("يرجى اختيار تاريخ ووقت التذكير.","Please pick a reminder date & time."),!0);return}const y=new Date(c);if(isNaN(y.getTime())){P(a("صيغة التاريخ والوقت غير صالحة.","Invalid reminder date & time."),!0);return}const p=h?.value.trim()||"",r={id:"rem_temp_"+Math.random().toString(36).substring(2,11),remindAt:y.toISOString(),noteAr:p};u.push(r),k&&(k.dataset.dirty="true"),I&&(I.value=""),h&&(h.value=""),C(),P(a("تمت إضافة موعد التذكير للقائمة.","Reminder added to list."))}),f&&o&&f.addEventListener("click",c=>{const y=c.target.closest(".btn-delete-reminder");if(y){const p=Number(y.dataset.idx),r=y.dataset.remId;!isNaN(p)&&p>=0&&p<u.length&&(u.splice(p,1),k&&(k.dataset.dirty="true"),r&&!r.startsWith("rem_temp_")&&!T.includes(r)&&T.push(r),C(),P(a("سيتم حذف التذكير عند حفظ التغييرات.","Reminder marked for deletion on save.")))}}),k&&k.addEventListener("mousedown",c=>{x?.contains(c.target)||g?.contains(c.target)||E?.contains(c.target)||(x&&(x.style.display="none"),E&&(E.style.display="none"))}),t&&t.id&&!t.id.startsWith("demo_")&&se(`/api/tasks/${encodeURIComponent(t.id)}/comments`,{silent:!0}).then(c=>{if(c&&Array.isArray(c.comments)){l.data&&!l.data.comments&&(l.data.comments=[]);const y=new Map((l.data?.comments||[]).map(r=>[r.id,r]));for(const r of c.comments)y.set(r.id,r);l.data&&(l.data.comments=Array.from(y.values()));const p=document.getElementById("task-comments-list");if(p&&document.getElementById("task-comment-form")?.dataset?.taskId===t.id){p.innerHTML=W(t);const r=(l.data?.comments||[]).filter(F=>(F.taskId||F.task_id)===t.id).length,j=document.getElementById("task-tab-comments-count");j&&(j.textContent=String(r));const R=document.querySelector(".task-comments-section .task-side-count");R&&(R.textContent=String(r))}}}).catch(()=>{})}export{pe as initTaskModalWidgets,ve as openTaskModal};

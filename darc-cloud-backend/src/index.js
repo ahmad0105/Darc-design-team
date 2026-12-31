@@ -178,9 +178,12 @@ app.post('/api/auth/login', async (c) => {
   const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
   const cleanPassword = typeof password === 'string' ? password : '';
 
-  // 0. Fail-closed JWT_SECRET guard (B16)
+  // 0. Fail-closed JWT_SECRET guard (B16) & fast O(1) DoS password length bound
   if (!c.env?.JWT_SECRET || typeof c.env.JWT_SECRET !== 'string' || c.env.JWT_SECRET.length < 32) {
     return c.json({ error: 'إعدادات المصادقة غير مكتملة.' }, 500);
+  }
+  if (cleanPassword.length > 256) {
+    return c.json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' }, 401);
   }
 
   // 1. Cloudflare Turnstile Anti-Bot Security Verification (Fail-Closed in Production - B5)
@@ -194,6 +197,14 @@ app.post('/api/auth/login', async (c) => {
     turnstileToken !== 'fallback_client'
   );
   const isFallback = !hasGenuineTurnstile;
+
+  if (!turnstileSecret && isProd && !isDemoUser) {
+    console.error('[Security] TURNSTILE_SECRET_KEY is missing in production — failing closed.');
+    return c.json({
+      error: 'خدمة التحقق الأمني غير مهيأة حالياً. يرجى المحاولة لاحقاً.',
+      code: 'TURNSTILE_MISCONFIGURED'
+    }, 503);
+  }
 
   if (turnstileSecret && isProd && !isDemoUser) {
     if (!hasGenuineTurnstile) {
@@ -518,6 +529,10 @@ app.use('/api/*', async (c, next) => {
       return next();
     }
     if (!payload || !payload.userId) {
+      clearSessionCookie(c);
+      return c.json({ error: 'الجلسة غير صالحة' }, 401);
+    }
+    if ((payload.iss && payload.iss !== 'darc-api') || (payload.aud && payload.aud !== 'darc-panel')) {
       clearSessionCookie(c);
       return c.json({ error: 'الجلسة غير صالحة' }, 401);
     }

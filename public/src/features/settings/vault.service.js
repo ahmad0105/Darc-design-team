@@ -6,7 +6,7 @@
 
 import { api } from '../../core/api.js';
 import { recordBreadcrumb } from '../../core/telemetry.js';
-import { choose } from '../../core/utils.js';
+import { choose, isDemoSession } from '../../core/utils.js';
 
 export const VAULT_CONFIG = Object.freeze({
   HOLD_LATCH_MS: 3500,
@@ -17,8 +17,19 @@ export const VAULT_CONFIG = Object.freeze({
 
 let _cachedVault = null;
 let _cachedVaultTime = 0;
+let _cachedVaultIsDemo = null;
 let _isLoading = false;
 let _vaultError = null;
+
+if (typeof window !== 'undefined' && !window._darcVaultClearBound) {
+  window._darcVaultClearBound = true;
+  window.addEventListener('darc:session-cleared', () => {
+    _cachedVault = null;
+    _cachedVaultTime = 0;
+    _cachedVaultIsDemo = null;
+    _vaultError = null;
+  });
+}
 
 /**
  * Generate a cryptographically random, deterministic correlation trace ID
@@ -34,7 +45,8 @@ export function generateVaultTraceId() {
  */
 export async function fetchVaultBackups(force = false) {
   const now = Date.now();
-  if (_cachedVault && !force && (now - _cachedVaultTime < VAULT_CONFIG.CACHE_TTL_MS)) {
+  const currentDemo = isDemoSession();
+  if (_cachedVault && !force && _cachedVaultIsDemo === currentDemo && (now - _cachedVaultTime < VAULT_CONFIG.CACHE_TTL_MS)) {
     return { data: _cachedVault, error: null };
   }
 
@@ -53,6 +65,7 @@ export async function fetchVaultBackups(force = false) {
     if (res && res.backups) {
       _cachedVault = res;
       _cachedVaultTime = now;
+      _cachedVaultIsDemo = currentDemo;
       _vaultError = null;
     }
     return { data: _cachedVault, error: null };

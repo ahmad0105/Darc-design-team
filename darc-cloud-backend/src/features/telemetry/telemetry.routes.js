@@ -13,6 +13,7 @@ import { sendEmail, getAlertRecipientEmail } from '../email/email.service.js';
 import { getDB } from '../../core/db.js';
 import { hasPermission } from '../../utils/permissions.js';
 import { sanitizeString } from '../../core/validator.js';
+import { getClientIp } from '../../core/rate-limit.js';
 
 const app = new Hono();
 
@@ -57,18 +58,6 @@ function parseClientInfo(userAgent = '') {
   else if (ua.includes('linux')) os = 'Linux';
 
   return { deviceType, browser, os };
-}
-
-// Trusted Client IP extraction with Cloudflare Edge precedence and IP validation
-function getClientIp(c) {
-  const cfIp = c.req.header('cf-connecting-ip');
-  if (cfIp) return cfIp.trim();
-  const xff = c.req.header('x-forwarded-for');
-  if (xff) {
-    const first = xff.split(',')[0].trim();
-    if (/^[0-9a-fA-F:.]+$/.test(first)) return first;
-  }
-  return '127.0.0.1';
 }
 
 // 1. Analytics & Telemetry Overview for Admins & Performance Monitoring
@@ -142,7 +131,8 @@ app.post('/heartbeat', async (c) => {
 
     return c.json({ ok: true, ...result });
   } catch (err) {
-    return c.json({ ok: false, error: err.message }, 500);
+    console.error('[Telemetry] Heartbeat error:', err);
+    return c.json({ ok: false, error: 'تعذر تسجيل نبض المراقبة.' }, 500);
   }
 });
 
@@ -265,7 +255,8 @@ app.post('/report-error', async (c) => {
     // Minimal acknowledgment only: never leak prior incident stacks, breadcrumbs, or user data on unauthenticated route
     return c.json({ ok: true, message: 'تم تسجيل تفاصيل المشكلة بنجاح وتحديث السجل الفني.' });
   } catch (err) {
-    return c.json({ ok: false, error: err.message }, 500);
+    console.error('[Telemetry] Heartbeat error:', err);
+    return c.json({ ok: false, error: 'تعذر تسجيل نبض المراقبة.' }, 500);
   }
 });
 
@@ -390,7 +381,8 @@ app.post('/test-email', async (c) => {
       ...result
     });
   } catch (err) {
-    return c.json({ ok: false, error: err.message }, 500);
+    console.error('[Telemetry] Heartbeat error:', err);
+    return c.json({ ok: false, error: 'تعذر تسجيل نبض المراقبة.' }, 500);
   }
 });
 

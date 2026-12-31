@@ -5,6 +5,7 @@ import { toCamelCase } from '../../utils/transformers.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
 import { runInBackground } from '../../core/security.js';
+import { logAudit } from '../../core/audit.js';
 import { autoTranslateEntity } from '../../core/translate.service.js';
 import { trashGoogleDriveFile, extractDriveFileId } from '../../core/gdrive.js';
 import { getDemoPayload, createDemoProject, updateDemoProject, deleteDemoProject } from '../demo/demo.service.js';
@@ -407,12 +408,13 @@ app.patch('/:id', async (c) => {
     if (upsertMgrErr) throw upsertMgrErr;
   }
 
-  // Sanitize audit details to prevent any sensitive fields from leaking into logs
-  const safeAuditDetails = { ...body };
-  delete safeAuditDetails.password;
-  delete safeAuditDetails.token;
-  delete safeAuditDetails.apiKey;
-  supabase.from('audit_logs').insert([{ user_id: userId, action: 'update', entity_type: 'project', entity_id: projectId, details: safeAuditDetails }]).then().catch(() => {});
+  runInBackground(c, logAudit(supabase, {
+    userId,
+    action: 'update',
+    entityType: 'project',
+    entityId: projectId,
+    payload: body
+  }));
 
   invalidateBootstrapCache();
 

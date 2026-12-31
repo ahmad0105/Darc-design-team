@@ -298,7 +298,13 @@ export async function api(path, options = {}) {
     try { payload = JSON.parse(text); } catch(e) {}
     
     if (response.status === 401) {
-      if (path !== '/api/auth/login') {
+      const isPublicAuthPath =
+        path === '/api/auth/login' ||
+        path.startsWith('/api/auth/passkey/login/') ||
+        path === '/api/auth/forgot-password' ||
+        path === '/api/auth/reset-password' ||
+        path === '/api/auth/activate';
+      if (!isPublicAuthPath) {
         await clearAllClientSessionData({ broadcast: true, reason: 'unauthorized_401' });
         if (typeof window !== 'undefined') {
           if (window.location.hash !== '#login') {
@@ -310,7 +316,6 @@ export async function api(path, options = {}) {
         }
       } else {
         invalidateBootstrapEtag();
-        setSessionIndicator(false);
       }
     }
     

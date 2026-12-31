@@ -3,7 +3,7 @@ import { state } from './state.js';
 import { api, API_BASE, invalidateBootstrapEtag, markPendingLogout, clearPendingLogout, flushPendingLogout, PENDING_LOGOUT_KEY, clearAllClientSessionData } from './api.js';
 import { switchView, refreshView, renderView, renderApp, canAccessView, getFirstAllowedView, loadData, resetPrefetchSchedule } from './router.js';
 import { openOmnisearch, closeOmnisearch, openShortcutsCheatsheet } from '../features/dashboard/omnisearch.js';
-import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, docDiskCache, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob } from './utils.js';
+import { playSuccessChime, savePreferencesCookies, choose, esc, icon, t, can, isAdmin, avatar, roleName, statusText, initials, dateLabel, isNotificationRead, hasSessionIndicator, setSessionIndicator, isOverdue, isDueSoon, isTaskAssignedToUser, canAccessSettingsSection, docBlobManager, docDiskCache, matchesTaskFilters, normalizeArabic, isDangerousClientFile, isCacheablePreviewBlob, resolveAuthHashRoute } from './utils.js';
 import { showToast, modalShell, closeModal, renderLoading } from '../shared/ui.js';
 import { setSavedTaskSort, renderTaskDocuments, canUserUploadToTask, renderTaskComments, drawTimelineArrows, buildAssigneeChipsHtml, renderCollaboratorDropdownHtml, renderLibraryDropdownHtml, renderPrimaryAssigneeDropdownHtml } from '../features/tasks/tasks.js';
 import { getPendingMutations, syncPendingMutations, getOfflineBootstrap, clearOfflineBootstrap, saveOfflineBootstrap } from './offline.js';
@@ -39,22 +39,6 @@ async function loadAndInvokeLazyModal(key, loader, invoke) {
   } finally {
     _lazyModalLoads.delete(key);
   }
-}
-
-function resolveAuthHashRoute(rawHash) {
-  if (!rawHash) return null;
-  const clean = String(rawHash).replace(/^#/, '');
-  const [viewPart, queryPart] = clean.split('?');
-  const params = new URLSearchParams(queryPart || (clean.includes('=') ? clean : ''));
-  if (viewPart === 'activate' || params.has('activate')) {
-    return { mode: 'activate', token: params.get('token') || params.get('activate') || '' };
-  }
-  if (viewPart === 'reset-password' || viewPart === 'reset' || params.has('reset')) {
-    return { mode: 'reset', token: params.get('token') || params.get('reset') || '' };
-  }
-  if (viewPart === 'forgot') return { mode: 'forgot', token: '' };
-  if (viewPart === 'login') return { mode: 'login', token: '' };
-  return null;
 }
 
 export { matchesTaskFilters };
@@ -1886,13 +1870,29 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'new-project') {
+    if (!can('create_projects') && !isAdmin()) {
+      showToast(choose('ليس لديك صلاحية لإنشاء مشروع جديد.', 'You do not have permission to create a project.'), true);
+      return;
+    }
     const existing = document.querySelector('.modal[data-modal="project"], #project-form');
     if (existing) closeModal();
     else { await loadAndInvokeLazyModal('project-modal', getProjectModals, ({ openProjectModal }) => openProjectModal()); }
     return;
   }
-  if (action === 'edit-project') { const project = state.data.projects.find((item) => item.id === target.dataset.projectId); if (project) { await loadAndInvokeLazyModal('project-modal', getProjectModals, ({ openProjectModal }) => openProjectModal(project)); } return; }
-  if (action === 'clone-project') { 
+  if (action === 'edit-project') {
+    if (!can('edit_projects') && !isAdmin()) {
+      showToast(choose('ليس لديك صلاحية لتعديل المشروع.', 'You do not have permission to edit projects.'), true);
+      return;
+    }
+    const project = state.data.projects.find((item) => item.id === target.dataset.projectId);
+    if (project) { await loadAndInvokeLazyModal('project-modal', getProjectModals, ({ openProjectModal }) => openProjectModal(project)); }
+    return;
+  }
+  if (action === 'clone-project') {
+    if (!can('create_projects') && !isAdmin()) {
+      showToast(choose('ليس لديك صلاحية لاستنساخ المشاريع.', 'You do not have permission to clone projects.'), true);
+      return;
+    }
     const project = state.data.projects.find((item) => item.id === target.dataset.projectId);
     if (project) { await loadAndInvokeLazyModal('clone-modal', getProjectModals, ({ openCloneModal }) => openCloneModal(project)); }
     return;
@@ -2150,9 +2150,16 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'new-task') {
+    if (!can('create_tasks') && !isAdmin()) {
+      showToast(choose('ليس لديك صلاحية لإنشاء مهمة جديدة.', 'You do not have permission to create a task.'), true);
+      return;
+    }
     const existing = document.querySelector('.modal[data-modal="task"], #task-form');
-    if (existing) closeModal();
-    else { await loadAndInvokeLazyModal('task-modal', getTaskModal, ({ openTaskModal }) => openTaskModal(null, null, target.dataset.projectId)); }
+    if (existing) {
+      if (confirmCloseDirtyTaskModal()) closeModal();
+    } else {
+      await loadAndInvokeLazyModal('task-modal', getTaskModal, ({ openTaskModal }) => openTaskModal(null, null, target.dataset.projectId));
+    }
     return;
   }
   if (action === 'new-user') {
@@ -2350,7 +2357,15 @@ export async function handleClick(event) {
     requestAnimationFrame(() => renderView());
     return;
   }
-  if (action === 'use-template') { if (!state.data.projects.length) return showToast(t('noProjects'), true); await loadAndInvokeLazyModal('task-modal', getTaskModal, ({ openTaskModal }) => openTaskModal(null, target.dataset.templateId, state.activeProjectId)); return; }
+  if (action === 'use-template') {
+    if (!can('create_tasks') && !isAdmin()) {
+      showToast(choose('ليس لديك صلاحية لإنشاء مهمة من قالب.', 'You do not have permission to create a task from a template.'), true);
+      return;
+    }
+    if (!state.data.projects.length) return showToast(t('noProjects'), true);
+    await loadAndInvokeLazyModal('task-modal', getTaskModal, ({ openTaskModal }) => openTaskModal(null, target.dataset.templateId, state.activeProjectId));
+    return;
+  }
   if (action === 'open-user-profile') {
     state.settingsSection = 'profile';
     switchView('settings');
@@ -2822,8 +2837,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
-    const { exportPortfolioXLS } = await getProjectExports();
-    exportPortfolioXLS();
+    await loadAndInvokeLazyModal('export-portfolio-xls', getProjectExports, ({ exportPortfolioXLS }) => exportPortfolioXLS());
     return;
   }
   if (action === 'print-portfolio-pdf') {
@@ -2831,8 +2845,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لطباعة التقارير.', 'You do not have permission to print reports.'), true);
       return;
     }
-    const { exportPortfolioPDF } = await getProjectExports();
-    exportPortfolioPDF();
+    await loadAndInvokeLazyModal('export-portfolio-pdf', getProjectExports, ({ exportPortfolioPDF }) => exportPortfolioPDF());
     return;
   }
   if (action === 'export-disciplines-excel') {
@@ -2840,8 +2853,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
-    const { exportDisciplinesExcel } = await getReports();
-    await exportDisciplinesExcel();
+    await loadAndInvokeLazyModal('export-disciplines-excel', getReports, ({ exportDisciplinesExcel }) => exportDisciplinesExcel());
     return;
   }
   if (action === 'export-team-workload-excel') {
@@ -2849,8 +2861,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
-    const { exportTeamWorkloadExcel } = await getReports();
-    await exportTeamWorkloadExcel();
+    await loadAndInvokeLazyModal('export-team-workload-excel', getReports, ({ exportTeamWorkloadExcel }) => exportTeamWorkloadExcel());
     return;
   }
   if (action === 'export-risks-excel') {
@@ -2858,8 +2869,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
-    const { exportRisksExcel } = await getReports();
-    await exportRisksExcel();
+    await loadAndInvokeLazyModal('export-risks-excel', getReports, ({ exportRisksExcel }) => exportRisksExcel());
     return;
   }
   if (action === 'export-drawings-excel') {
@@ -2867,8 +2877,7 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
-    const { exportDrawingsExcel } = await getReports();
-    await exportDrawingsExcel();
+    await loadAndInvokeLazyModal('export-drawings-excel', getReports, ({ exportDrawingsExcel }) => exportDrawingsExcel());
     return;
   }
   if (action === 'export-project') {
@@ -2876,8 +2885,8 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
-    const { exportProjectXLS } = await getProjectExports();
-    exportProjectXLS(target.dataset.projectId);
+    const projectId = target.dataset.projectId;
+    await loadAndInvokeLazyModal('export-project-xls', getProjectExports, ({ exportProjectXLS }) => exportProjectXLS(projectId));
     return;
   }
   if (action === 'export-project-pdf') {
@@ -2885,8 +2894,8 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
-    const { exportProjectPDF } = await getProjectExports();
-    exportProjectPDF(target.dataset.projectId, false);
+    const projectId = target.dataset.projectId;
+    await loadAndInvokeLazyModal('export-project-pdf', getProjectExports, ({ exportProjectPDF }) => exportProjectPDF(projectId, false));
     return;
   }
   if (action === 'export-project-client-pdf') {
@@ -2894,8 +2903,8 @@ export async function handleClick(event) {
       showToast(choose('ليس لديك صلاحية لتصدير التقارير.', 'You do not have permission to export reports.'), true);
       return;
     }
-    const { exportProjectPDF } = await getProjectExports();
-    exportProjectPDF(target.dataset.projectId, true);
+    const projectId = target.dataset.projectId;
+    await loadAndInvokeLazyModal('export-project-client-pdf', getProjectExports, ({ exportProjectPDF }) => exportProjectPDF(projectId, true));
     return;
   }
   if (action === 'export-audit-xls') {
@@ -4567,7 +4576,8 @@ export async function uploadDirectFiles({ files, projectId = null, taskId = null
 }
 
 // Global Drag & Drop handler for task dropzone & Window-level File Drop Navigation Shield
-if (typeof window !== 'undefined' && !window._taskDropzoneListenersSet) {
+function bindDropzoneListeners() {
+  if (typeof window === 'undefined' || window._taskDropzoneListenersSet) return;
   window._taskDropzoneListenersSet = true;
 
   // Window-level shield: Prevent accidental browser navigation when a file is dropped outside dropzones
@@ -4695,12 +4705,7 @@ if (typeof window !== 'undefined' && !window._taskDropzoneListenersSet) {
   });
 }
 
-export async function init() {
-  savePreferencesCookies({ theme: state.theme, lang: state.lang });
-  try {
-    state.calendarSystem = localStorage.getItem('darc_calendar_system') || state.calendarSystem || 'gregorian';
-  } catch (e) {}
-
+export function bindSystemThemeListener() {
   if (typeof window !== 'undefined' && window.matchMedia && !window._darcThemeListenerBound) {
     window._darcThemeListenerBound = true;
     try {
@@ -4717,13 +4722,35 @@ export async function init() {
       });
     } catch (err) {}
   }
+}
+
+export function hydrateWorkspacePreferences() {
+  savePreferencesCookies({ theme: state.theme, lang: state.lang });
+  try {
+    const userCal = state.data?.user?.customFields?.calendarSystem;
+    if (userCal) {
+      state.calendarSystem = userCal;
+      localStorage.setItem('darc_calendar_system', userCal);
+    } else {
+      state.calendarSystem = localStorage.getItem('darc_calendar_system') || state.calendarSystem || 'gregorian';
+    }
+  } catch (e) {}
+  if (typeof navigator !== 'undefined' && navigator.onLine && state.data?.user && getPendingMutations().length > 0) {
+    syncPendingMutations(api).catch(() => {});
+  }
+}
+
+export async function init() {
+  hydrateWorkspacePreferences();
+  bindSystemThemeListener();
 
   if (typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY) && typeof navigator !== 'undefined' && navigator.onLine) {
     await flushPendingLogout();
   }
 
   const rawHash = typeof window !== 'undefined' ? window.location.hash.replace(/^#/, '') : '';
-  const authRoute = resolveAuthHashRoute(rawHash);
+  const rawSearch = typeof window !== 'undefined' ? (window.location.search || '') : '';
+  const authRoute = resolveAuthHashRoute(rawHash, rawSearch);
   const hasActiveSession = hasSessionIndicator() && !(typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY));
   if (authRoute?.mode === 'activate') return renderActivation(authRoute.token);
   if (authRoute?.mode === 'reset') return renderResetPassword(authRoute.token);
@@ -4981,17 +5008,20 @@ if (typeof window !== 'undefined') {
   window.startLiveSync = startLiveSync;
 }
 
-// Route synchronization for browser Back / Forward history navigation
-if (typeof window !== 'undefined' && !window._hashChangeListenerSet) {
-  window._hashChangeListenerSet = true;
-  window.addEventListener('hashchange', () => {
-    if (window._isInternalNav) {
-      window._isInternalNav = false;
-      return;
-    }
-    const rawHash = window.location.hash.replace(/^#/, '');
-    if (!rawHash) return;
-    const authRoute = resolveAuthHashRoute(rawHash);
+// Route synchronization, modal shortcuts & timeline resize (bound explicitly by initWorkspaceRuntime, never on idle prefetch)
+export function bindWorkspaceDomListeners() {
+  bindDropzoneListeners();
+
+  if (typeof window !== 'undefined' && !window._hashChangeListenerSet) {
+    window._hashChangeListenerSet = true;
+    window.addEventListener('hashchange', () => {
+      if (window._isInternalNav) {
+        window._isInternalNav = false;
+        return;
+      }
+      const rawHash = window.location.hash.replace(/^#/, '');
+      if (!rawHash) return;
+      const authRoute = resolveAuthHashRoute(rawHash, window.location.search || '');
     const hasActiveSession = hasSessionIndicator() && !(typeof localStorage !== 'undefined' && localStorage.getItem(PENDING_LOGOUT_KEY));
     if (authRoute?.mode === 'login' || authRoute?.mode === 'forgot') {
       if (hasActiveSession) {
@@ -5177,19 +5207,20 @@ if (typeof document !== 'undefined' && !window._taskModalInteractionsSet) {
   }, true);
 }
 
-// UI-03: Auto-update timeline arrows on window resize (zero scroll thrashing)
-if (typeof window !== 'undefined' && !window._timelineScrollListenerSet) {
-  window._timelineScrollListenerSet = true;
-  let _timelineRafScheduled = false;
-  window.addEventListener('resize', () => {
-    if (state.view === 'project-detail' && state.projectTab === 'timeline') {
-      if (!_timelineRafScheduled) {
-        _timelineRafScheduled = true;
-        requestAnimationFrame(() => {
-          if (typeof drawTimelineArrows === 'function') drawTimelineArrows();
-          _timelineRafScheduled = false;
-        });
+  // UI-03: Auto-update timeline arrows on window resize (zero scroll thrashing)
+  if (typeof window !== 'undefined' && !window._timelineScrollListenerSet) {
+    window._timelineScrollListenerSet = true;
+    let _timelineRafScheduled = false;
+    window.addEventListener('resize', () => {
+      if (state.view === 'project-detail' && state.projectTab === 'timeline') {
+        if (!_timelineRafScheduled) {
+          _timelineRafScheduled = true;
+          requestAnimationFrame(() => {
+            if (typeof drawTimelineArrows === 'function') drawTimelineArrows();
+            _timelineRafScheduled = false;
+          });
+        }
       }
-    }
-  }, { passive: true });
+    }, { passive: true });
+  }
 }

@@ -181,59 +181,55 @@ export function openProjectModal(project = null) {
     'modal-task modal-task-create'
   );
 
-  // Wire header status/priority segmented pills, date bounds, and Ctrl/Cmd+Enter submit
-  setTimeout(() => {
-    const modalRoot = document.getElementById('modal-root');
-    const lifecycleInput = document.getElementById('project-lifecycle-input');
-    const priorityInput = document.getElementById('project-priority-input');
-    const projectFormEl = document.getElementById('project-form');
-    const startInput = document.getElementById('project-start-date');
-    const dueInput = document.getElementById('project-due-date');
+  // Wire header status/priority segmented pills, date bounds, and Ctrl/Cmd+Enter submit synchronously (zero 50ms race)
+  const modalRoot = document.getElementById('modal-root');
+  const lifecycleInput = document.getElementById('project-lifecycle-input');
+  const priorityInput = document.getElementById('project-priority-input');
+  const projectFormEl = document.getElementById('project-form');
+  const startInput = document.getElementById('project-start-date');
+  const dueInput = document.getElementById('project-due-date');
 
-    modalRoot?.querySelectorAll('[data-project-set-lifecycle]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const val = btn.getAttribute('data-project-set-lifecycle');
-        if (lifecycleInput && val) lifecycleInput.value = val;
-        modalRoot.querySelectorAll('[data-project-set-lifecycle]').forEach((b) => b.classList.toggle('is-active', b === btn));
-      });
+  modalRoot?.querySelectorAll('[data-project-set-lifecycle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const val = btn.getAttribute('data-project-set-lifecycle');
+      if (lifecycleInput && val) lifecycleInput.value = val;
+      modalRoot.querySelectorAll('[data-project-set-lifecycle]').forEach((b) => b.classList.toggle('is-active', b === btn));
     });
+  });
 
-    modalRoot?.querySelectorAll('[data-project-set-priority]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const val = btn.getAttribute('data-project-set-priority');
-        if (priorityInput && val) priorityInput.value = val;
-        modalRoot.querySelectorAll('[data-project-set-priority]').forEach((b) => b.classList.toggle('is-active', b === btn));
-      });
+  modalRoot?.querySelectorAll('[data-project-set-priority]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const val = btn.getAttribute('data-project-set-priority');
+      if (priorityInput && val) priorityInput.value = val;
+      modalRoot.querySelectorAll('[data-project-set-priority]').forEach((b) => b.classList.toggle('is-active', b === btn));
     });
+  });
 
-    if (startInput && dueInput) {
-      startInput.addEventListener('change', () => {
-        dueInput.min = startInput.value || '';
-        if (dueInput.value && startInput.value && startInput.value > dueInput.value) {
-          dueInput.value = startInput.value;
-        }
-      });
-    }
+  if (startInput && dueInput) {
+    startInput.addEventListener('change', () => {
+      dueInput.min = startInput.value || '';
+      if (dueInput.value && startInput.value && startInput.value > dueInput.value) {
+        dueInput.value = startInput.value;
+      }
+    });
+  }
 
-    if (projectFormEl) {
-      projectFormEl.addEventListener('keydown', (ev) => {
-        if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
-          ev.preventDefault();
-          if (typeof projectFormEl.requestSubmit === 'function') projectFormEl.requestSubmit();
-        }
-      });
-    }
-  }, 0);
+  if (projectFormEl) {
+    projectFormEl.addEventListener('keydown', (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+        ev.preventDefault();
+        if (typeof projectFormEl.requestSubmit === 'function') projectFormEl.requestSubmit();
+      }
+    });
+  }
 
-  // Wire interactive member chips and search dropdown
-  setTimeout(() => {
-    const searchInput = document.getElementById('project-member-search');
-    const dropdown = document.getElementById('project-member-dropdown');
-    const chipsContainer = document.getElementById('project-members-chips-container');
-    const hiddenInput = document.getElementById('project-members-input');
-    const managerSelect = document.getElementById('project-manager-select');
-    if (!searchInput || !dropdown || !chipsContainer || !hiddenInput) return;
-
+  // Wire interactive member chips and search dropdown synchronously
+  const searchInput = document.getElementById('project-member-search');
+  const dropdown = document.getElementById('project-member-dropdown');
+  const chipsContainer = document.getElementById('project-members-chips-container');
+  const hiddenInput = document.getElementById('project-members-input');
+  const managerSelect = document.getElementById('project-manager-select');
+  if (searchInput && dropdown && chipsContainer && hiddenInput) {
     let selectedIds = [...currentMemberIds];
 
     function updateChips() {
@@ -316,7 +312,7 @@ export function openProjectModal(project = null) {
     document.addEventListener('click', handleDocClick);
 
     updateChips();
-  }, 50);
+  }
 }
 
 export function openCloneModal(project) {
@@ -383,11 +379,11 @@ export function openCloneModal(project) {
     try {
       const data = {
         nameAr: form.nameAr.value,
-        nameEn: form.nameEn.value,
-        dueDate: form.dueDate.value,
-        cloneTasks: form.cloneTasks.checked,
-        keepAssignees: form.keepAssignees.checked,
-        cloneMembers: form.cloneMembers.checked
+        nameEn: form.nameEn?.value || (project.nameEn ? `${project.nameEn} (Copy)` : form.nameAr.value),
+        dueDate: form.dueDate?.value || '',
+        cloneTasks: Boolean(form.cloneTasks?.checked),
+        keepAssignees: Boolean(form.keepAssignees?.checked),
+        cloneMembers: Boolean(form.cloneMembers?.checked)
       };
       const res = await api(`/api/projects/${project.id}/clone`, { method: 'POST', body: JSON.stringify(data) });
       closeModal();

@@ -18,7 +18,7 @@ export function exportPortfolioXLS() {
   let table = '<table>';
   table += `<tr><td colspan="${colsCount}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
     ${company.logoUrl ? `<img src="${esc(company.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />` : ''}
-    <span style="vertical-align:middle;">${esc(company.displayName)}</span>
+    <span style="vertical-align:middle;">${esc(sanitizeForSpreadsheet(company.displayName))}</span>
   </td></tr>`;
   table += `<tr><td colspan="${colsCount}" class="subtitle">${choose('تقرير حالة مشاريع المحفظة الهندسية', 'Portfolio Projects Status Report')}</td></tr>`;
   table += `<tr><td colspan="${colsCount}" class="meta">${choose('تاريخ الإصدار:', 'Generated on:')} ${reportDate}</td></tr>`;
@@ -51,8 +51,8 @@ export function exportPortfolioXLS() {
       <td>${esc(sanitizeForSpreadsheet(statusText(p.health)))}</td>
       <td>${esc(sanitizeForSpreadsheet(p.startDate || ''))}</td>
       <td>${esc(sanitizeForSpreadsheet(p.dueDate || ''))}</td>
-      <td>${p.progress || 0}%</td>
-      <td>${p.memberCount || 0}</td>
+      <td>${Number(p.progress) || 0}%</td>
+      <td>${Number(p.memberCount) || 0}</td>
     </tr>`;
   });
 
@@ -94,7 +94,7 @@ export function exportProjectXLS(projectId) {
   let table = '<table>';
   table += `<tr><td colspan="${colsCount}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
     ${company.logoUrl ? `<img src="${esc(company.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />` : ''}
-    <span style="vertical-align:middle;">${esc(company.displayName)}</span>
+    <span style="vertical-align:middle;">${esc(sanitizeForSpreadsheet(company.displayName))}</span>
   </td></tr>`;
   table += `<tr><td colspan="${colsCount}" class="subtitle">${choose('تقرير مهام ومخرجات المشروع:', 'Project Tasks & Deliverables Report:')} ${esc(choose(project.nameAr, project.nameEn))} (${esc(project.code)})</td></tr>`;
   table += `<tr><td colspan="${colsCount}" class="meta">${choose('العميل / المالك:', 'Client:')} ${esc(choose(project.clientAr, project.clientEn)) || '—'} | ${choose('تاريخ الإصدار:', 'Generated on:')} ${reportDate}</td></tr>`;
@@ -132,7 +132,7 @@ export function exportProjectXLS(projectId) {
       <td>${esc(sanitizeForSpreadsheet(statusText(t.status)))}</td>
       <td>${esc(sanitizeForSpreadsheet(t.startDate || ''))}</td>
       <td>${esc(sanitizeForSpreadsheet(t.dueDate || ''))}</td>
-      <td style="font-weight:bold;">${t.progress || 0}%</td>
+      <td style="font-weight:bold;">${Number(t.progress) || 0}%</td>
     </tr>`;
   });
 
@@ -975,6 +975,10 @@ export function renderInPagePrintModal(printHtml) {
     document.body.appendChild(overlay);
   }
 
+  if (typeof overlay._cleanupEsc === 'function') {
+    overlay._cleanupEsc();
+  }
+
   overlay.innerHTML = `
     <div style="background:var(--surface, #ffffff);color:var(--ink);width:95%;max-width:1150px;height:92vh;border-radius:12px;box-shadow:0 25px 50px rgba(0,0,0,0.4);overflow:hidden;display:flex;flex-direction:column;border:1px solid var(--line);">
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--surface-soft);flex-wrap:wrap;gap:8px;">
@@ -987,7 +991,7 @@ export function renderInPagePrintModal(printHtml) {
         </div>
       </div>
       <div style="flex:1;overflow:hidden;position:relative;background:#ffffff;">
-        <iframe id="print-preview-iframe" style="width:100%;height:100%;border:none;background:#ffffff;" srcdoc="${esc(printHtml)}"></iframe>
+        <iframe id="print-preview-iframe" sandbox="allow-same-origin allow-modals" style="width:100%;height:100%;border:none;background:#ffffff;" srcdoc="${esc(printHtml)}"></iframe>
       </div>
     </div>
   `;
@@ -998,10 +1002,15 @@ export function renderInPagePrintModal(printHtml) {
     overlay.style.display = 'none';
     overlay.innerHTML = '';
     window.removeEventListener('keydown', handleEsc);
+    overlay._cleanupEsc = null;
   };
 
   handleEsc = (e) => {
     if (e.key === 'Escape') closeModal();
+  };
+  overlay._cleanupEsc = () => {
+    window.removeEventListener('keydown', handleEsc);
+    overlay._cleanupEsc = null;
   };
 
   window.addEventListener('keydown', handleEsc);

@@ -519,6 +519,7 @@ export function initTaskModalWidgets(task) {
         noteAr: noteVal
       };
       activeReminders.push(newRem);
+      if (taskFormEl) taskFormEl.dataset.dirty = 'true';
       if (newReminderDatetime) newReminderDatetime.value = '';
       if (newReminderNote) newReminderNote.value = '';
       renderReminders();
@@ -534,6 +535,7 @@ export function initTaskModalWidgets(task) {
         const remId = delBtn.dataset.remId;
         if (!isNaN(idx) && idx >= 0 && idx < activeReminders.length) {
           activeReminders.splice(idx, 1);
+          if (taskFormEl) taskFormEl.dataset.dirty = 'true';
           if (remId && !remId.startsWith('rem_temp_') && !deletedReminderIds.includes(remId)) {
             deletedReminderIds.push(remId);
           }
@@ -571,6 +573,11 @@ export function initTaskModalWidgets(task) {
         const commentsListEl = document.getElementById('task-comments-list');
         if (commentsListEl && document.getElementById('task-comment-form')?.dataset?.taskId === task.id) {
           commentsListEl.innerHTML = renderTaskComments(task);
+          const mergedCount = (state.data?.comments || []).filter(c => (c.taskId || c.task_id) === task.id).length;
+          const tabCountEl = document.getElementById('task-tab-comments-count');
+          if (tabCountEl) tabCountEl.textContent = String(mergedCount);
+          const sideCountEl = document.querySelector('.task-comments-section .task-side-count');
+          if (sideCountEl) sideCountEl.textContent = String(mergedCount);
         }
       }
     }).catch(() => {});
