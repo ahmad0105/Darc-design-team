@@ -1,0 +1,10 @@
+/**
+ * @darc-module workspace-bundle.css
+ * @darc-role Deferred Authenticated Workspace Stylesheet
+ * Loaded automatically on authenticated workspace entry (never render-blocks #login).
+ */
+
+@import './workspace.css';
+@import './reports.css';
+@import './documents.css';
+@import './settings-enterprise.css';

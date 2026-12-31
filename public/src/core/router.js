@@ -46,8 +46,25 @@ function ensureDragDropLoaded() {
     });
 }
 
+let _workspaceCssReady = false;
+let _workspaceCssPromise = null;
+function ensureWorkspaceCss() {
+  if (_workspaceCssReady || typeof document === 'undefined') return Promise.resolve();
+  if (!_workspaceCssPromise) {
+    _workspaceCssPromise = import('../styles/workspace-bundle.css')
+      .then(() => { _workspaceCssReady = true; })
+      .catch(() => { _workspaceCssPromise = null; });
+  }
+  return _workspaceCssPromise;
+}
+
 export function renderApp() {
   applyCompanyFavicon();
+  if (!_workspaceCssReady && typeof document !== 'undefined') {
+    ensureWorkspaceCss().then(() => {
+      if (_workspaceCssReady) hideSplashScreen();
+    });
+  }
   if (state.data && !canAccessView(state.view)) {
     state.view = getFirstAllowedView();
   }
@@ -80,7 +97,11 @@ export function renderApp() {
   document.documentElement.lang = state.lang;
   document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr';
 
-  hideSplashScreen();
+  if (_workspaceCssReady) {
+    hideSplashScreen();
+  } else {
+    setTimeout(hideSplashScreen, 1500);
+  }
   document.getElementById('app').innerHTML = `
     <div class="app-shell ${state.lang === 'en' ? 'is-ltr' : ''}">
       ${renderSidebarBackdrop()}

@@ -17,10 +17,6 @@
 @import './src/styles/base.css';
 @import './src/styles/auth.css';
 @import './src/styles/components.css';
-@import './src/styles/workspace.css';
-@import './src/styles/reports.css';
-@import './src/styles/documents.css';
 @import './src/styles/settings.css';
-@import './src/styles/settings-enterprise.css';
 @import './src/styles/dark.css';
 @import './src/styles/responsive.css';
