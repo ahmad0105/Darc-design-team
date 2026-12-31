@@ -1,6 +1,7 @@
 import { state } from '../../core/state.js';
 import { api } from '../../core/api.js';
 import { choose, esc, icon, statusDot, isSafeMediaUrl } from '../../core/utils.js';
+import { showToast } from '../../shared/ui.js';
 import { getNetworkLatencyDiagnostics, measureApiPing } from '../../core/telemetry.js';
 import { isDemoSession, getRealtimeDiagnostics } from '../../core/realtime.js';
 import { getPendingMutations } from '../../core/offline.js';
@@ -15,6 +16,7 @@ let _selectedUserId = 'all';
 let _selectedSeverity = 'all';
 let _selectedStatus = 'all';
 let _selectedService = 'all';
+let _targetIncidentId = null;
 
 if (typeof window !== 'undefined') {
   window.addEventListener('darc:session-cleared', () => {
@@ -25,6 +27,7 @@ if (typeof window !== 'undefined') {
     _selectedSeverity = 'all';
     _selectedStatus = 'all';
     _selectedService = 'all';
+    _targetIncidentId = null;
   });
 }
 
@@ -41,12 +44,52 @@ try {
   }
 } catch (e) {}
 
-function patchDiagnosticsDomInPlace() {
+function scrollToTargetIncidentIfPresent({ notifyMissing = false } = {}) {
+  const activeTarget = _targetIncidentId || state._targetDiagnosticIncidentId || null;
+  if (typeof document === 'undefined' || !activeTarget) return;
+  const targetCard = Array.from(document.querySelectorAll('.diag-incident-card[data-incident-id]')).find((card) => {
+    if (card.dataset.incidentId === activeTarget) return true;
+    const rel = String(card.dataset.relatedIds || '').split(/\s+/).filter(Boolean);
+    return rel.includes(activeTarget);
+  });
+  if (targetCard && typeof targetCard.scrollIntoView === 'function') {
+    requestAnimationFrame(() => {
+      targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    state._targetDiagnosticIncidentId = null;
+  } else if (notifyMissing && _cachedDiagnostics) {
+    showToast(
+      choose(
+        `البلاغ (${activeTarget}) لم يعد ضمن آخر 100 سجل — تم عرض أحدث السجلات المتاحة.`,
+        `Incident (${activeTarget}) is no longer in the latest 100 logs — showing recent incidents.`
+      ),
+      false
+    );
+    _targetIncidentId = null;
+    state._targetDiagnosticIncidentId = null;
+  }
+}
+
+function patchDiagnosticsDomInPlace({ notifyMissing = false } = {}) {
   if (typeof document === 'undefined') return;
   if (state.view !== 'settings' || state.settingsSection !== 'diagnostics') return;
   const root = document.getElementById('diagnostics-dashboard');
   if (!root) return;
   root.innerHTML = renderDiagnosticsInnerHtml();
+  scrollToTargetIncidentIfPresent({ notifyMissing });
+}
+
+export function focusDiagnosticIncident(incidentId = null) {
+  _targetIncidentId = incidentId || null;
+  state._targetDiagnosticIncidentId = incidentId || null;
+  _selectedUserId = 'all';
+  _selectedSeverity = 'all';
+  _selectedStatus = 'all';
+  _selectedService = 'all';
+  const task = _inFlightPromise || fetchDiagnosticsData(true);
+  task.then(() => {
+    patchDiagnosticsDomInPlace({ notifyMissing: true });
+  });
 }
 
 export async function fetchDiagnosticsData(force = false) {
@@ -97,18 +140,26 @@ export async function fetchDiagnosticsData(force = false) {
 }
 
 export function setDiagnosticsUserFilter(userId) {
+  _targetIncidentId = null;
+  state._targetDiagnosticIncidentId = null;
   _selectedUserId = userId || 'all';
 }
 
 export function setDiagnosticsSeverityFilter(sev) {
+  _targetIncidentId = null;
+  state._targetDiagnosticIncidentId = null;
   _selectedSeverity = sev || 'all';
 }
 
 export function setDiagnosticsStatusFilter(status) {
+  _targetIncidentId = null;
+  state._targetDiagnosticIncidentId = null;
   _selectedStatus = status || 'all';
 }
 
 export function setDiagnosticsServiceFilter(service) {
+  _targetIncidentId = null;
+  state._targetDiagnosticIncidentId = null;
   _selectedService = service || 'all';
 }
 
@@ -560,8 +611,15 @@ function renderDiagnosticsInnerHtml() {
             suggestedFix: localizedSolution
           }, null, 2);
 
+          const activeTargetId = _targetIncidentId || state._targetDiagnosticIncidentId || null;
+          const isTargetMatch = Boolean(
+            activeTargetId &&
+            (inc.id === activeTargetId || (Array.isArray(inc.relatedIds) && inc.relatedIds.includes(activeTargetId)))
+          );
+          const relatedAttr = Array.isArray(inc.relatedIds) && inc.relatedIds.length ? inc.relatedIds.map(id => esc(id)).join(' ') : esc(inc.id || '');
+
           return `
-            <article class="diag-incident-card ${isCritical ? 'is-critical' : (sevNorm === 'high' ? 'is-warning' : '')}">
+            <article id="diag-inc-${esc(inc.id || '')}" data-incident-id="${esc(inc.id || '')}" data-related-ids="${relatedAttr}" class="diag-incident-card ${isCritical ? 'is-critical' : (sevNorm === 'high' ? 'is-warning' : '')}${isTargetMatch ? ' is-target-incident' : ''}"${isTargetMatch ? ' style="box-shadow:0 0 0 2px var(--teal, #0d6269);"' : ''}>
               <!-- Incident Head -->
               <div class="diag-incident-head">
                 <div style="display:flex;align-items:flex-start;gap:12px;min-width:0;flex:1;">
@@ -710,7 +768,18 @@ function renderDiagnosticsInnerHtml() {
 }
 
 export function renderDiagnosticsSection() {
-  fetchDiagnosticsData(false);
+  const shouldForce = Boolean(state._forceDiagnosticsRefresh);
+  state._forceDiagnosticsRefresh = false;
+  if (state._targetDiagnosticIncidentId) {
+    _targetIncidentId = state._targetDiagnosticIncidentId;
+    _selectedUserId = 'all';
+    _selectedSeverity = 'all';
+    _selectedStatus = 'all';
+    _selectedService = 'all';
+  }
+  fetchDiagnosticsData(shouldForce).then(() => {
+    if (_targetIncidentId) scrollToTargetIncidentIfPresent({ notifyMissing: shouldForce });
+  });
   return `
     <section class="setting-section diag-section" id="diagnostics-dashboard">
       ${renderDiagnosticsInnerHtml()}

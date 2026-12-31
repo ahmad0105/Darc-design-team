@@ -119,7 +119,8 @@ export async function sendIncidentAlertEmail(env, incident) {
       `).join('')
     : '<li style="color:#94a3b8;font-size:12px;">لا توجد خطوات سابقة مسجلة</li>';
 
-  const subject = `[تنبيه أمان ونظام] ${incident.titleAr || incident.title || 'رصد خطأ غير معتاد'} | ${incident.userName || incident.userEmail || 'مستخدم'}`;
+  const rawSubject = `[تنبيه أمان ونظام] ${incident.titleAr || incident.title || 'رصد خطأ غير معتاد'} | ${incident.userName || incident.userEmail || 'مستخدم'}`;
+  const subject = rawSubject.replace(/[\r\n]+/g, ' ').trim().slice(0, 180);
 
   const html = `
 <!DOCTYPE html>

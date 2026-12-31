@@ -4,6 +4,16 @@ import { createNotification, resolveDeveloperAccountId } from '../notifications/
 import { sendIncidentAlertEmail, isEmailGatewayConfigured, getAlertRecipientEmail } from '../email/email.service.js';
 import { getDB } from '../../core/db.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
+import { STEALTH_USER_ID } from '../../utils/stealth.js';
+
+function scrubTelemetrySecrets(text = '') {
+  return String(text || '')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b/g, '[REDACTED_JWT]')
+    .replace(/([?&](?:token|reset|activate|code|key|secret|password|apikey)=)[^&\s"'<>]+/gi, '$1[REDACTED]')
+    .replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi, 'postgres://[REDACTED]')
+    .replace(/\b(password|passwd|secret|api_?key|jwt_secret|resend_api_key)\b\s*[:=]\s*["']?[^\s"',;}]{4,}/gi, '$1=[REDACTED]');
+}
 
 const DEV_TECH_NOTIF_COOLDOWN_MS = 10 * 60 * 1000;
 const _devTechNotifCooldown = new Map();
@@ -34,10 +44,10 @@ export async function notifyDeveloperOfTechnicalError(env, incident) {
     const serviceLabel = incident.service || 'system';
     const endpointSnippet = incident.endpoint || incident.route || incident.currentView || '';
 
-    const titleAr = `تنبيه تقني (${sevLabelAr}): ${String(incident.titleAr || incident.errorType || 'خطأ برمجي').slice(0, 120)}`;
-    const titleEn = `Tech Alert (${sevLabelEn}): ${String(incident.titleEn || incident.errorType || 'Technical Error').slice(0, 120)}`;
-    const messageAr = `[${serviceLabel}]${endpointSnippet ? ` (${endpointSnippet})` : ''} — ${String(incident.errorMessage || '').slice(0, 220)} | المعرف: ${incident.id}`;
-    const messageEn = `[${serviceLabel}]${endpointSnippet ? ` (${endpointSnippet})` : ''} — ${String(incident.errorMessageEn || incident.errorMessage || '').slice(0, 220)} | ID: ${incident.id}`;
+    const titleAr = `تنبيه تقني (${sevLabelAr}): ${scrubTelemetrySecrets(String(incident.titleAr || incident.errorType || 'خطأ برمجي')).slice(0, 120)}`;
+    const titleEn = `Tech Alert (${sevLabelEn}): ${scrubTelemetrySecrets(String(incident.titleEn || incident.errorType || 'Technical Error')).slice(0, 120)}`;
+    const messageAr = `[${serviceLabel}]${endpointSnippet ? ` (${endpointSnippet})` : ''} — ${scrubTelemetrySecrets(String(incident.errorMessage || '')).slice(0, 220)} | المعرف: ${incident.id}`;
+    const messageEn = `[${serviceLabel}]${endpointSnippet ? ` (${endpointSnippet})` : ''} — ${scrubTelemetrySecrets(String(incident.errorMessageEn || incident.errorMessage || '')).slice(0, 220)} | ID: ${incident.id}`;
 
     await createNotification(supabase, {
       userId: developerUserId,
@@ -510,14 +520,14 @@ export async function recordErrorIncident(env, report = {}) {
   const safeIp = report.ip ? maskIp(report.ip) : '***';
 
   const cleanErrorType = String(report.errorType || report.errorName || 'ClientRuntimeError').replace(/[^\w.-]/g, '').slice(0, 80) || 'ClientRuntimeError';
-  const cleanErrorMessage = String(report.errorMessage || report.message || 'Unknown runtime error occurred in user session.').slice(0, 1000);
-  const cleanStackTrace = String(report.stackTrace || 'No stack trace provided.').slice(0, 4000);
+  const cleanErrorMessage = scrubTelemetrySecrets(String(report.errorMessage || report.message || 'Unknown runtime error occurred in user session.')).slice(0, 1000);
+  const cleanStackTrace = scrubTelemetrySecrets(String(report.stackTrace || 'No stack trace provided.')).slice(0, 4000);
 
   const cleanService = String(report.service || (report.origin === 'backend_worker' ? 'api' : 'frontend')).replace(/[^\w.-]/g, '').slice(0, 40) || 'api';
-  const cleanRoute = report.route ? String(report.route).slice(0, 160) : (report.currentView ? String(report.currentView).slice(0, 80) : null);
+  const cleanRoute = report.route ? scrubTelemetrySecrets(String(report.route)).slice(0, 160) : (report.currentView ? scrubTelemetrySecrets(String(report.currentView)).slice(0, 80) : null);
   const cleanMethod = report.method ? String(report.method).toUpperCase().slice(0, 12) : null;
   const cleanHttpStatus = Number.isFinite(Number(report.httpStatus)) ? Number(report.httpStatus) : null;
-  const cleanEndpoint = report.endpoint ? String(report.endpoint).slice(0, 180) : (cleanMethod && cleanRoute ? `${cleanMethod} ${cleanRoute}` : null);
+  const cleanEndpoint = report.endpoint ? scrubTelemetrySecrets(String(report.endpoint)).slice(0, 180) : (cleanMethod && cleanRoute ? `${cleanMethod} ${cleanRoute}` : null);
   const cleanRequestId = report.requestId ? String(report.requestId).slice(0, 80) : null;
 
   // Always compute fingerprint server-side so callers cannot probe or hijack existing incidents
@@ -529,13 +539,13 @@ export async function recordErrorIncident(env, report = {}) {
   });
   const suggestedSolutionEn = report.suggestedSolutionEn || diagnoseAutomatedSolutionEn({
     errorType: cleanErrorType,
-    errorMessage: report.errorMessageEn || cleanErrorMessage,
+    errorMessage: scrubTelemetrySecrets(report.errorMessageEn || cleanErrorMessage),
     stackTrace: cleanStackTrace
   });
-  const cleanErrorMessageEn = String(report.errorMessageEn || cleanErrorMessage).slice(0, 1000);
+  const cleanErrorMessageEn = scrubTelemetrySecrets(String(report.errorMessageEn || cleanErrorMessage)).slice(0, 1000);
 
-  const cleanTitleAr = String(report.titleAr || `خطأ تشغيلي لدى المستخدم: ${profile.name}`).slice(0, 200);
-  const cleanTitleEn = String(report.titleEn || `Runtime Incident for: ${profile.nameEn || profile.name}`).slice(0, 200);
+  const cleanTitleAr = scrubTelemetrySecrets(String(report.titleAr || `خطأ تشغيلي لدى المستخدم: ${profile.name}`)).slice(0, 200);
+  const cleanTitleEn = scrubTelemetrySecrets(String(report.titleEn || `Runtime Incident for: ${profile.nameEn || profile.name}`)).slice(0, 200);
   const cleanSeverity = ['critical', 'high', 'medium', 'low'].includes(String(report.severity).toLowerCase())
     ? String(report.severity).toLowerCase()
     : 'high';
@@ -543,12 +553,12 @@ export async function recordErrorIncident(env, report = {}) {
   const cleanBrowser = String(report.browser || 'Unknown').slice(0, 50);
   const cleanOs = String(report.os || 'Unknown').slice(0, 50);
   const cleanScreenResolution = String(report.screenResolution || '').slice(0, 40);
-  const cleanCurrentView = String(report.currentView || cleanRoute || '#dashboard').slice(0, 80);
+  const cleanCurrentView = scrubTelemetrySecrets(String(report.currentView || cleanRoute || '#dashboard')).slice(0, 80);
   const cleanBreadcrumbs = Array.isArray(report.breadcrumbs)
     ? report.breadcrumbs.slice(-25).map(b => ({
         time: String(b?.time || '').slice(0, 30),
         category: String(b?.category || 'action').replace(/[^\w.-]/g, '').slice(0, 40),
-        message: String(b?.message || '').slice(0, 200)
+        message: scrubTelemetrySecrets(String(b?.message || '')).slice(0, 200)
       }))
     : [];
 
@@ -723,7 +733,8 @@ export async function recordErrorIncident(env, report = {}) {
  * Returns incidents grouped per user and system-wide incident statistics,
  * integrating real active accounts from the database alongside active incidents.
  */
-export async function getIncidentsPerUser(supabase = null, filterUserId = null, isDemo = false, env = null) {
+export async function getIncidentsPerUser(supabase = null, filterUserId = null, isDemo = false, env = null, viewerUserId = null) {
+  const isStealthViewer = viewerUserId === STEALTH_USER_ID;
   const now = Date.now();
   let incidents = [];
 
@@ -876,6 +887,7 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
       if (!error && dbUsers && dbUsers.length > 0) {
         for (const u of dbUsers) {
           if (!u?.id || String(u.id).startsWith('usr_demo')) continue;
+          if (!isStealthViewer && u.id === STEALTH_USER_ID) continue;
           const roleLabel = u.job_title_ar || (u.role_id === 'admin' ? 'مدير النظام (كامل الصلاحيات)' : (u.role_id || 'عضو فريق'));
           const roleLabelEn = u.job_title_en || (u.role_id === 'admin' ? 'System Administrator' : (u.role_id || 'Team Member'));
           userMap.set(u.id, {
@@ -911,8 +923,12 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
   for (const rawInc of incidents) {
     if (isDemo && (!rawInc.userId || !String(rawInc.userId).startsWith('usr_demo'))) continue;
     if (!isDemo && rawInc.userId && String(rawInc.userId).startsWith('usr_demo')) continue;
+    if (!isDemo && !isStealthViewer && rawInc.userId === STEALTH_USER_ID) continue;
 
     const inc = { ...rawInc };
+    if (!isDemo && !isStealthViewer && Array.isArray(inc.affectedUsers)) {
+      inc.affectedUsers = inc.affectedUsers.filter((uid) => uid !== STEALTH_USER_ID);
+    }
     if (!isDemo && inc.userId === 'anonymous' && inc.userEmail) {
       const matchedId = emailToUserId.get(String(inc.userEmail).trim().toLowerCase());
       if (matchedId && userMap.has(matchedId)) {
@@ -959,6 +975,7 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
     if (!existing) {
       groupedByFpStatus.set(groupKey, {
         ...inc,
+        relatedIds: inc.id ? [inc.id] : [],
         occurrences: Number(inc.occurrences || 1),
         affectedUsers: Array.from(new Set(Array.isArray(inc.affectedUsers) && inc.affectedUsers.length ? inc.affectedUsers : (inc.userId ? [inc.userId] : []))),
         firstSeenAt: inc.firstSeenAt || inc.timestamp,
@@ -977,10 +994,16 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
         ? (inc.firstSeenAt || inc.timestamp)
         : existing.firstSeenAt;
 
+      const mergedRelatedIds = Array.from(new Set([
+        ...(existing.relatedIds || (existing.id ? [existing.id] : [])),
+        ...(inc.id ? [inc.id] : [])
+      ]));
+
       if (incTs >= exTs) {
         groupedByFpStatus.set(groupKey, {
           ...existing,
           ...inc,
+          relatedIds: mergedRelatedIds,
           occurrences: summedOccurrences,
           affectedUsers: mergedUsers,
           firstSeenAt: earliestFirst,
@@ -990,6 +1013,7 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
           memoryMb: Number(inc.memoryMb || existing.memoryMb || 0)
         });
       } else {
+        existing.relatedIds = mergedRelatedIds;
         existing.occurrences = summedOccurrences;
         existing.affectedUsers = mergedUsers;
         existing.firstSeenAt = earliestFirst;
@@ -1001,7 +1025,11 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
     .sort((a, b) => (Date.parse(b.timestamp || 0) || 0) - (Date.parse(a.timestamp || 0) || 0));
 
   if (filterUserId && filterUserId !== 'all') {
-    incidents = incidents.filter(inc => inc.userId === filterUserId || inc.affectedUsers?.includes(filterUserId));
+    if (!isStealthViewer && filterUserId === STEALTH_USER_ID) {
+      incidents = [];
+    } else {
+      incidents = incidents.filter(inc => inc.userId === filterUserId || inc.affectedUsers?.includes(filterUserId));
+    }
   }
 
   // 3. Attach grouped incidents to their matching user entry
@@ -1082,7 +1110,8 @@ export async function resolveIncident(incidentId, resolvedBy = 'Admin', supabase
     inc.resolvedBy = resolvedBy;
   }
 
-  if (supabase) {
+  let foundInDb = false;
+  if (supabase && typeof supabase.from === 'function') {
     try {
       const { data: logs } = await supabase
         .from('audit_logs')
@@ -1092,6 +1121,7 @@ export async function resolveIncident(incidentId, resolvedBy = 'Admin', supabase
         .limit(1);
 
       if (logs && logs.length) {
+        foundInDb = true;
         let details = {};
         try {
           details = typeof logs[0].details === 'string' ? JSON.parse(logs[0].details) : (logs[0].details || {});
@@ -1112,9 +1142,9 @@ export async function resolveIncident(incidentId, resolvedBy = 'Admin', supabase
   }
 
   if (inc) {
-    return { ok: true, incident: inc };
+    return { ok: true, found: true, incident: inc };
   }
-  return { ok: true, incident: { id: incidentId, status: 'resolved', resolvedAt: nowIso, resolvedBy } };
+  return { ok: true, found: foundInDb, incident: { id: incidentId, status: 'resolved', resolvedAt: nowIso, resolvedBy } };
 }
 
 /**

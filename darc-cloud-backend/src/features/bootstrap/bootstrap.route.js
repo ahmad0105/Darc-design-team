@@ -195,7 +195,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     const members = membersRes?.data || [];
     const comments = commentsRes?.data || [];
     const auditLogs = auditRes?.data || [];
-    const notifications = notifRes?.data || [];
+    const notifications = (notifRes?.data || []).filter((n) => n.type !== 'developer_tech_alert' || userId === 'usr_ahmad');
     const reminders = remindersRes?.data || [];
 
     const userRole = roles.find(r => r.id === roleId);

@@ -1667,15 +1667,18 @@ export async function handleClick(event) {
     const projectId = target.dataset.projectId || notif?.projectId;
     const notifType = target.dataset.type || notif?.type;
 
-    // 0. تنبيه تقني خاص بالمبرمج -> التوجه مباشرة لمركز تشخيص الأعطال
+    // 0. تنبيه تقني خاص بالمبرمج -> التوجه مباشرة لمركز تشخيص الأعطال مع تحديد البلاغ المرتبط
     if (notifType === 'developer_tech_alert') {
       closeModal(true);
-      state.view = 'settings';
+      const rawBody = `${notif?.messageAr || ''} ${notif?.messageEn || ''} ${notif?.content || ''}`;
+      const incMatch = rawBody.match(/\binc_[a-zA-Z0-9_-]+\b/);
+      state._targetDiagnosticIncidentId = incMatch ? incMatch[0] : null;
+      state._forceDiagnosticsRefresh = true;
       state.settingsSection = 'diagnostics';
-      if (window.location.hash !== '#settings?section=diagnostics') {
-        window.location.hash = '#settings?section=diagnostics';
-      }
-      renderView();
+      switchView('settings');
+      getSettings()
+        .then((s) => s?.focusDiagnosticIncident?.(state._targetDiagnosticIncidentId))
+        .catch(() => {});
       return;
     }
 

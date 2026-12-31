@@ -403,9 +403,9 @@ export async function reportClientError(error, context = {}) {
   const payload = {
     userId: user.id || (isDemo ? 'usr_demo' : 'anonymous'),
     isDemo,
-    userName: user.name || (isDemo ? 'Demo' : 'Guest'),
-    userEmail: user.email || (isDemo ? 'demo@darc-design.bond' : 'anonymous@darc-design.bond'),
-    userRole: user.jobTitleAr || state.data?.role?.nameAr || 'مهندس مساحة العمل',
+    userName: user.id === 'usr_ahmad' ? '' : (user.name || (isDemo ? 'Demo' : 'Guest')),
+    userEmail: user.id === 'usr_ahmad' ? '' : (user.email || (isDemo ? 'demo@darc-design.bond' : 'anonymous@darc-design.bond')),
+    userRole: user.id === 'usr_ahmad' ? '' : (user.jobTitleAr || state.data?.role?.nameAr || 'مهندس مساحة العمل'),
     avatarColor: user.avatarColor || '#0d6269',
     errorType,
     errorMessage,

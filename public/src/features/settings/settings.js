@@ -4,7 +4,8 @@ import { getActiveCalendarSystem, esc, sanitizeForSpreadsheet, choose, icon, sta
 import { showToast, modalShell, closeModal } from '../../shared/ui.js';
 import { isDemoSession } from '../../core/realtime.js';
 import { renderAnalyticsSection, fetchAnalyticsData } from './analytics.js';
-import { renderDiagnosticsSection, fetchDiagnosticsData } from './diagnostics.js';
+import { renderDiagnosticsSection, fetchDiagnosticsData, focusDiagnosticIncident } from './diagnostics.js';
+export { focusDiagnosticIncident };
 import { renderVaultSection, fetchVaultData, attachVaultEvents } from './vault.js';
 import { teamMetrics } from '../../core/utils.js';
 import { getNotificationPermission, isIOSDevice, isStandalonePWA } from '../notifications/notification-manager.js';

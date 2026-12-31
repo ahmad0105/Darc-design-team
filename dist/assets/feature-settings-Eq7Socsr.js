@@ -1,4 +1,4 @@
-import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as Ze,E as St,Et as ie,F as M,Ft as Et,Ht as R,I as G,K as s,L as Tt,M as Le,Mt as V,Nt as re,Ot as ee,P as Me,Pt as f,Q as Ye,S as Je,V as ye,Wt as d,X as et,Y as Oe,Z as tt,dt as O,k as Dt,lt as o,mt as U,p as F,q as It,ut as Ke,vt as Ct,z as e,zt as He}from"./core-boot-D8nvRkje.js";import{D as Lt,E as _t,T as Pt,w as Qe}from"./core-events-GRo3jSVd.js";var ca=Te({fetchAnalyticsData:()=>it,getDemoAnalyticsFallback:()=>De,renderAnalyticsSection:()=>ot}),at="darc_analytics_cache_v2",Mt=3e4,z=null,ne=0,de=null,Ae="";typeof window<"u"&&window.addEventListener("darc:session-cleared",()=>{z=null,ne=0,de=null,Ae=""});try{if(typeof sessionStorage<"u"){const a=sessionStorage.getItem(at);if(a){const t=JSON.parse(a);t&&t.data&&typeof t.data=="object"&&(z=t.data,ne=Number(t.ts)||0)}}}catch{}function De(){const a={today:{visits:42,uniqueVisitors:18,labelAr:"اليوم",labelEn:"Today"},thisWeek:{visits:186,uniqueVisitors:74,labelAr:"هذا الأسبوع",labelEn:"This Week"},thisMonth:{visits:384,uniqueVisitors:162,labelAr:"هذا الشهر",labelEn:"This Month"},thisYear:{visits:1482,uniqueVisitors:628,labelAr:"هذا العام",labelEn:"This Year"}};return{isDemo:!0,timeframes:a,stats:{totalVisits:1482,uniqueVisitors:628,activeSessions:14,timeframes:a,avgTimeSpentFormattedAr:"9 دقائق و 15 ثانية",avgTimeSpentFormattedEn:"9m 15s",healthScore:"100%",crashFreeRate:"99.9%",bounceRate:"11.8%",returnRate:"72.4%",edgeLatency:"24ms",avgEdgeLatencyMs:24,activeAnomaliesCount:0,totalAnomaliesLogged:1},countries:[{code:"AE",nameAr:"الإمارات العربية المتحدة",nameEn:"United Arab Emirates",visits:652,percent:44},{code:"SA",nameAr:"المملكة العربية السعودية",nameEn:"Saudi Arabia",visits:485,percent:32.7},{code:"QA",nameAr:"دولة قطر",nameEn:"Qatar",visits:148,percent:10},{code:"KW",nameAr:"دولة الكويت",nameEn:"Kuwait",visits:95,percent:6.4},{code:"BH",nameAr:"مملكة البحرين",nameEn:"Bahrain",visits:58,percent:3.9},{code:"OM",nameAr:"سلطنة عمان",nameEn:"Oman",visits:44,percent:3}],cities:[{name:"Dubai",visits:420},{name:"Riyadh",visits:310},{name:"Abu Dhabi",visits:232},{name:"Doha",visits:148},{name:"Jeddah",visits:125},{name:"Kuwait City",visits:95}],devices:{desktop:934,mobile:474,tablet:74},os:{macOS:680,Windows:490,iOS:212,Android:100},durations:{under1m:110,from1to5m:340,from5to15m:680,over15m:352},recentAnomalies:[{id:"anom_demo_01",type:"HighMemorySpike",severity:"medium",status:"resolved",titleAr:"ارتفاع مؤقت في استهلاك الذاكرة (HighMemorySpike)",titleEn:"Transient Memory Spike (HighMemorySpike)",detailAr:"ارتفاع مؤقت في استهلاك الذاكرة (142MB) أثناء معالجة ملف DWG ثلاثي الأبعاد - تم تقطيع العناصر تلقائياً وتفريغ الذاكرة بنجاح.",detailEn:"Transient memory spike (142MB) during 3D DWG parsing - elements automatically LOD decimated and memory purged.",city:"Dubai",countryCode:"AE",deviceType:"Desktop",ip:"198.51.100.42",timestamp:new Date(Date.now()-72e5).toISOString()}]}}function st(a){if(!a)return"null";try{return JSON.stringify({isDemo:!!a.isDemo,stats:a.stats,timeframes:a.timeframes,countries:a.countries,cities:a.cities,devices:a.devices,os:a.os,durations:a.durations,anomalies:(a.recentAnomalies||[]).map(t=>`${t.id}:${t.status}:${t.timestamp}`)})}catch{return String(Date.now())}}function Xe(){if(typeof document>"u"||d.view!=="settings"||d.settingsSection!=="analytics")return;const a=document.getElementById("analytics-dashboard-root");if(!a)return;const t=U(),n=t&&(!z||!z.isDemo)?De():z&&!!z.isDemo===t?z:null,r=st(n);r===Ae&&a.dataset.loaded==="true"||(a.innerHTML=nt(n,t,!1),a.dataset.loaded=n?"true":"false",Ae=r)}async function it(a=!1){const t=U(),n=Date.now(),r=z&&!!z.isDemo===t;return!a&&r&&n-ne<Mt?z:(de&&!a||(de=F("/api/telemetry/analytics",{silent:!0}).then(l=>{if(l&&l.data){if(z=l.data,ne=Date.now(),!t&&!l.data.isDemo)try{typeof sessionStorage<"u"&&sessionStorage.setItem(at,JSON.stringify({ts:ne,data:l.data}))}catch{}Xe()}return z}).catch(l=>(console.warn("[Analytics] Failed to fetch remote analytics:",l),t&&(z=De(),Xe()),z)).finally(()=>{de=null})),de)}function Rt(a){const t=Object.entries(a||{}).map(([r,l])=>[r,Number(l)||0]),n=t.reduce((r,[,l])=>r+l,0);return{total:n,items:t.map(([r,l])=>({key:r,count:l,percent:n>0?Math.round(l/n*100):0}))}}function nt(a,t,n){const r=St(),l=Ze(),c=a?.stats||{totalVisits:0,uniqueVisitors:0,activeSessions:0,avgTimeSpentFormattedAr:"0 ثانية",avgTimeSpentFormattedEn:"0s",healthScore:"100%",crashFreeRate:"100%",bounceRate:"0%",returnRate:"0%",edgeLatency:null,avgEdgeLatencyMs:0,activeAnomaliesCount:0,totalAnomaliesLogged:0},h=a?.timeframes||c?.timeframes||{today:{visits:0,uniqueVisitors:0,labelAr:"اليوم",labelEn:"Today"},thisWeek:{visits:0,uniqueVisitors:0,labelAr:"هذا الأسبوع",labelEn:"This Week"},thisMonth:{visits:0,uniqueVisitors:0,labelAr:"هذا الشهر",labelEn:"This Month"},thisYear:{visits:0,uniqueVisitors:0,labelAr:"هذا العام",labelEn:"This Year"}},x=Array.isArray(a?.countries)?a.countries:[],y=Array.isArray(a?.cities)?a.cities:[],A=Array.isArray(a?.recentAnomalies)?a.recentAnomalies:[],T=r.memoryMb||42.5,k=a?.devices||{desktop:0,mobile:0,tablet:0},$=(Number(k.desktop)||0)+(Number(k.mobile)||0)+(Number(k.tablet)||0),E=$>0?Math.round((Number(k.desktop)||0)/$*100):0,N=$>0?Math.round((Number(k.mobile)||0)/$*100):0,v=$>0?Math.max(0,100-E-N):0,w=Rt(a?.os||{}),I=[...w.items].sort((u,L)=>L.count-u.count),D=a?.durations||{under1m:0,from1to5m:0,from5to15m:0,over15m:0},m=(Number(D.under1m)||0)+(Number(D.from1to5m)||0)+(Number(D.from5to15m)||0)+(Number(D.over15m)||0),b=[{key:"under1m",labelAr:"أقل من دقيقة (زيارة سريعة)",labelEn:"Under 1 min",count:Number(D.under1m)||0},{key:"from1to5m",labelAr:"من 1 إلى 5 دقائق (مراجعة سريعة)",labelEn:"1 to 5 mins",count:Number(D.from1to5m)||0},{key:"from5to15m",labelAr:"من 5 إلى 15 دقيقة (عمل هندسي مركز)",labelEn:"5 to 15 mins",count:Number(D.from5to15m)||0},{key:"over15m",labelAr:"أكثر من 15 دقيقة (جلسات مطولة)",labelEn:"Over 15 mins",count:Number(D.over15m)||0}].map(u=>({...u,percent:m>0?Math.round(u.count/m*100):0})),C=Math.max(0,...b.map(u=>u.percent)),i=Number(c.avgEdgeLatencyMs)>0&&Number(c.avgEdgeLatencyMs)<1e4?Math.round(Number(c.avgEdgeLatencyMs)):l.rttMs&&l.rttMs<1e4?l.rttMs:null,p=i?`${i}ms`:t?c.edgeLatency||"24ms":e("قيد القياس","Measuring"),g=ne?new Date(ne).toLocaleTimeString(d.lang==="ar"?"ar-SA":"en-US",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"",S=[{key:"today",badge:"24h",tone:"mint",data:h.today,fallbackAr:"اليوم",fallbackEn:"Today"},{key:"thisWeek",badge:"7d",tone:"blue",data:h.thisWeek,fallbackAr:"هذا الأسبوع",fallbackEn:"This Week"},{key:"thisMonth",badge:"30d",tone:"amber",data:h.thisMonth,fallbackAr:"هذا الشهر",fallbackEn:"This Month"},{key:"thisYear",badge:"365d",tone:"purple",data:h.thisYear,fallbackAr:"هذا العام",fallbackEn:"This Year"}];return`
+import{t as De}from"./rolldown-runtime-BvFgDX7w.js";import{$ as Ct,A as ye,D as st,E as Lt,Et as re,F as M,Ft as Pt,Ht as R,I as J,K as s,L as Mt,M as Pe,Mt as G,Nt as ce,Ot as se,P as Ne,Pt as f,Q as Xe,S as Ze,V as $e,Wt as r,X as it,Y as Ve,Z as nt,dt as H,k as Rt,lt as o,mt as U,p as F,q as Nt,ut as et,vt as zt,z as e,zt as We}from"./core-boot-7AvMt9TP.js";import{D as Bt,E as jt,T as Ut,w as tt}from"./core-events-eH3BgVtd.js";var fa=De({fetchAnalyticsData:()=>lt,getDemoAnalyticsFallback:()=>Ie,renderAnalyticsSection:()=>ct}),ot="darc_analytics_cache_v2",Ft=3e4,z=null,le=0,ve=null,ke="";typeof window<"u"&&window.addEventListener("darc:session-cleared",()=>{z=null,le=0,ve=null,ke=""});try{if(typeof sessionStorage<"u"){const a=sessionStorage.getItem(ot);if(a){const t=JSON.parse(a);t&&t.data&&typeof t.data=="object"&&(z=t.data,le=Number(t.ts)||0)}}}catch{}function Ie(){const a={today:{visits:42,uniqueVisitors:18,labelAr:"اليوم",labelEn:"Today"},thisWeek:{visits:186,uniqueVisitors:74,labelAr:"هذا الأسبوع",labelEn:"This Week"},thisMonth:{visits:384,uniqueVisitors:162,labelAr:"هذا الشهر",labelEn:"This Month"},thisYear:{visits:1482,uniqueVisitors:628,labelAr:"هذا العام",labelEn:"This Year"}};return{isDemo:!0,timeframes:a,stats:{totalVisits:1482,uniqueVisitors:628,activeSessions:14,timeframes:a,avgTimeSpentFormattedAr:"9 دقائق و 15 ثانية",avgTimeSpentFormattedEn:"9m 15s",healthScore:"100%",crashFreeRate:"99.9%",bounceRate:"11.8%",returnRate:"72.4%",edgeLatency:"24ms",avgEdgeLatencyMs:24,activeAnomaliesCount:0,totalAnomaliesLogged:1},countries:[{code:"AE",nameAr:"الإمارات العربية المتحدة",nameEn:"United Arab Emirates",visits:652,percent:44},{code:"SA",nameAr:"المملكة العربية السعودية",nameEn:"Saudi Arabia",visits:485,percent:32.7},{code:"QA",nameAr:"دولة قطر",nameEn:"Qatar",visits:148,percent:10},{code:"KW",nameAr:"دولة الكويت",nameEn:"Kuwait",visits:95,percent:6.4},{code:"BH",nameAr:"مملكة البحرين",nameEn:"Bahrain",visits:58,percent:3.9},{code:"OM",nameAr:"سلطنة عمان",nameEn:"Oman",visits:44,percent:3}],cities:[{name:"Dubai",visits:420},{name:"Riyadh",visits:310},{name:"Abu Dhabi",visits:232},{name:"Doha",visits:148},{name:"Jeddah",visits:125},{name:"Kuwait City",visits:95}],devices:{desktop:934,mobile:474,tablet:74},os:{macOS:680,Windows:490,iOS:212,Android:100},durations:{under1m:110,from1to5m:340,from5to15m:680,over15m:352},recentAnomalies:[{id:"anom_demo_01",type:"HighMemorySpike",severity:"medium",status:"resolved",titleAr:"ارتفاع مؤقت في استهلاك الذاكرة (HighMemorySpike)",titleEn:"Transient Memory Spike (HighMemorySpike)",detailAr:"ارتفاع مؤقت في استهلاك الذاكرة (142MB) أثناء معالجة ملف DWG ثلاثي الأبعاد - تم تقطيع العناصر تلقائياً وتفريغ الذاكرة بنجاح.",detailEn:"Transient memory spike (142MB) during 3D DWG parsing - elements automatically LOD decimated and memory purged.",city:"Dubai",countryCode:"AE",deviceType:"Desktop",ip:"198.51.100.42",timestamp:new Date(Date.now()-72e5).toISOString()}]}}function rt(a){if(!a)return"null";try{return JSON.stringify({isDemo:!!a.isDemo,stats:a.stats,timeframes:a.timeframes,countries:a.countries,cities:a.cities,devices:a.devices,os:a.os,durations:a.durations,anomalies:(a.recentAnomalies||[]).map(t=>`${t.id}:${t.status}:${t.timestamp}`)})}catch{return String(Date.now())}}function at(){if(typeof document>"u"||r.view!=="settings"||r.settingsSection!=="analytics")return;const a=document.getElementById("analytics-dashboard-root");if(!a)return;const t=U(),n=t&&(!z||!z.isDemo)?Ie():z&&!!z.isDemo===t?z:null,l=rt(n);l===ke&&a.dataset.loaded==="true"||(a.innerHTML=dt(n,t,!1),a.dataset.loaded=n?"true":"false",ke=l)}async function lt(a=!1){const t=U(),n=Date.now(),l=z&&!!z.isDemo===t;return!a&&l&&n-le<Ft?z:(ve&&!a||(ve=F("/api/telemetry/analytics",{silent:!0}).then(d=>{if(d&&d.data){if(z=d.data,le=Date.now(),!t&&!d.data.isDemo)try{typeof sessionStorage<"u"&&sessionStorage.setItem(ot,JSON.stringify({ts:le,data:d.data}))}catch{}at()}return z}).catch(d=>(console.warn("[Analytics] Failed to fetch remote analytics:",d),t&&(z=Ie(),at()),z)).finally(()=>{ve=null})),ve)}function Ot(a){const t=Object.entries(a||{}).map(([l,d])=>[l,Number(d)||0]),n=t.reduce((l,[,d])=>l+d,0);return{total:n,items:t.map(([l,d])=>({key:l,count:d,percent:n>0?Math.round(d/n*100):0}))}}function dt(a,t,n){const l=Lt(),d=st(),c=a?.stats||{totalVisits:0,uniqueVisitors:0,activeSessions:0,avgTimeSpentFormattedAr:"0 ثانية",avgTimeSpentFormattedEn:"0s",healthScore:"100%",crashFreeRate:"100%",bounceRate:"0%",returnRate:"0%",edgeLatency:null,avgEdgeLatencyMs:0,activeAnomaliesCount:0,totalAnomaliesLogged:0},h=a?.timeframes||c?.timeframes||{today:{visits:0,uniqueVisitors:0,labelAr:"اليوم",labelEn:"Today"},thisWeek:{visits:0,uniqueVisitors:0,labelAr:"هذا الأسبوع",labelEn:"This Week"},thisMonth:{visits:0,uniqueVisitors:0,labelAr:"هذا الشهر",labelEn:"This Month"},thisYear:{visits:0,uniqueVisitors:0,labelAr:"هذا العام",labelEn:"This Year"}},x=Array.isArray(a?.countries)?a.countries:[],y=Array.isArray(a?.cities)?a.cities:[],A=Array.isArray(a?.recentAnomalies)?a.recentAnomalies:[],T=l.memoryMb||42.5,k=a?.devices||{desktop:0,mobile:0,tablet:0},$=(Number(k.desktop)||0)+(Number(k.mobile)||0)+(Number(k.tablet)||0),E=$>0?Math.round((Number(k.desktop)||0)/$*100):0,N=$>0?Math.round((Number(k.mobile)||0)/$*100):0,v=$>0?Math.max(0,100-E-N):0,w=Ot(a?.os||{}),I=[...w.items].sort((u,C)=>C.count-u.count),D=a?.durations||{under1m:0,from1to5m:0,from5to15m:0,over15m:0},m=(Number(D.under1m)||0)+(Number(D.from1to5m)||0)+(Number(D.from5to15m)||0)+(Number(D.over15m)||0),b=[{key:"under1m",labelAr:"أقل من دقيقة (زيارة سريعة)",labelEn:"Under 1 min",count:Number(D.under1m)||0},{key:"from1to5m",labelAr:"من 1 إلى 5 دقائق (مراجعة سريعة)",labelEn:"1 to 5 mins",count:Number(D.from1to5m)||0},{key:"from5to15m",labelAr:"من 5 إلى 15 دقيقة (عمل هندسي مركز)",labelEn:"5 to 15 mins",count:Number(D.from5to15m)||0},{key:"over15m",labelAr:"أكثر من 15 دقيقة (جلسات مطولة)",labelEn:"Over 15 mins",count:Number(D.over15m)||0}].map(u=>({...u,percent:m>0?Math.round(u.count/m*100):0})),_=Math.max(0,...b.map(u=>u.percent)),i=Number(c.avgEdgeLatencyMs)>0&&Number(c.avgEdgeLatencyMs)<1e4?Math.round(Number(c.avgEdgeLatencyMs)):d.rttMs&&d.rttMs<1e4?d.rttMs:null,p=i?`${i}ms`:t?c.edgeLatency||"24ms":e("قيد القياس","Measuring"),g=le?new Date(le).toLocaleTimeString(r.lang==="ar"?"ar-SA":"en-US",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"",S=[{key:"today",badge:"24h",tone:"mint",data:h.today,fallbackAr:"اليوم",fallbackEn:"Today"},{key:"thisWeek",badge:"7d",tone:"blue",data:h.thisWeek,fallbackAr:"هذا الأسبوع",fallbackEn:"This Week"},{key:"thisMonth",badge:"30d",tone:"amber",data:h.thisMonth,fallbackAr:"هذا الشهر",fallbackEn:"This Month"},{key:"thisYear",badge:"365d",tone:"purple",data:h.thisYear,fallbackAr:"هذا العام",fallbackEn:"This Year"}];return`
       ${t?`
         <div class="analytics-banner obs-demo-banner">
           <span class="obs-banner-icon">${o("chart",20)}</span>
@@ -19,7 +19,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <div class="obs-title-row">
             <h2>${e("مراقبة الأداء، الزيارات الحقيقية وصحة الأجهزة","Live Observability, Traffic & Device Health")}</h2>
             <span class="obs-live-pill">
-              ${V("active")} ${e("فلترة تكرار IP نشطة","IP Deduplication Active")}
+              ${G("active")} ${e("فلترة تكرار IP نشطة","IP Deduplication Active")}
             </span>
             ${g?`<span class="obs-sync-ts">${o("clock",11)} ${s(g)}</span>`:""}
           </div>
@@ -53,18 +53,18 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         </div>
 
         <div class="obs-timeframe-grid ${n?"is-loading":""}">
-          ${S.map(u=>{const L=Number(u.data?.visits)||0,P=Number(u.data?.uniqueVisitors)||0,W=L>0?Math.min(100,Math.round(P/L*100)):0;return`
+          ${S.map(u=>{const C=Number(u.data?.visits)||0,P=Number(u.data?.uniqueVisitors)||0,Y=C>0?Math.min(100,Math.round(P/C*100)):0;return`
               <div class="obs-tf-card tone-${u.tone}">
                 <div class="obs-tf-head">
                   <span class="obs-tf-label">${e(u.data?.labelAr||u.fallbackAr,u.data?.labelEn||u.fallbackEn)}</span>
                   <span class="obs-tf-badge tone-${u.tone}">${u.badge}</span>
                 </div>
                 <div class="obs-tf-metric-row">
-                  <div class="obs-tf-value">${n?"—":L.toLocaleString()}</div>
+                  <div class="obs-tf-value">${n?"—":C.toLocaleString()}</div>
                   <span class="obs-tf-unit">${e("زيارة","visits")}</span>
                 </div>
                 <div class="obs-tf-bar-track">
-                  <div class="obs-tf-bar-fill tone-${u.tone}" style="width:${n?0:W}%;"></div>
+                  <div class="obs-tf-bar-fill tone-${u.tone}" style="width:${n?0:Y}%;"></div>
                 </div>
                 <div class="obs-tf-sub">
                   <span>${o("user",12)}</span>
@@ -87,7 +87,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
             <span class="obs-kpi-delta teal">${n?"":`${(Number(c.uniqueVisitors)||0).toLocaleString()} ${e("زائر فريد","uniques")}`}</span>
           </div>
           <div class="obs-kpi-foot live">
-            ${V("active")} ${n?"—":Number(c.activeSessions)||0} ${e("جلسة نشطة الآن","live sessions right now")}
+            ${G("active")} ${n?"—":Number(c.activeSessions)||0} ${e("جلسة نشطة الآن","live sessions right now")}
           </div>
         </div>
 
@@ -109,7 +109,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           </div>
           <div class="obs-kpi-value-row">
             <div class="obs-kpi-value green">${n?"—":s(c.healthScore||"100%")}</div>
-            <span class="obs-kpi-delta green">${V("healthy")} ${s(c.crashFreeRate||"100%")} ${e("بدون أعطال","Crash-Free")}</span>
+            <span class="obs-kpi-delta green">${G("healthy")} ${s(c.crashFreeRate||"100%")} ${e("بدون أعطال","Crash-Free")}</span>
           </div>
           <div class="obs-kpi-foot">
             ${e(`ذاكرة جهازك: ${T} MB`,`This Device Heap: ${T} MB`)}
@@ -151,17 +151,17 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
             <div class="obs-subhead">${e("توزيع الزيارات حسب الدولة","Traffic by Country")}</div>
             ${x.length?`
               <div class="analytics-countries-list">
-                ${x.map(u=>{const L=Math.min(100,Math.max(0,Number(u.percent)||0));return`
+                ${x.map(u=>{const C=Math.min(100,Math.max(0,Number(u.percent)||0));return`
                     <div class="obs-country-row">
                       <div class="obs-country-top">
                         <span class="obs-country-name">
                           <span class="obs-country-code">${s(u.code||"GL")}</span>
                           <span>${s(e(u.nameAr||u.nameEn||"",u.nameEn||u.nameAr||""))}</span>
                         </span>
-                        <span class="obs-country-val">${Number(u.visits||0).toLocaleString()} <small>(${L}%)</small></span>
+                        <span class="obs-country-val">${Number(u.visits||0).toLocaleString()} <small>(${C}%)</small></span>
                       </div>
                       <div class="obs-bar-track">
-                        <div class="obs-bar-fill" style="width:${L}%;"></div>
+                        <div class="obs-bar-fill" style="width:${C}%;"></div>
                       </div>
                     </div>
                   `}).join("")}
@@ -230,7 +230,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
               <div class="obs-subhead">${e("توزيع وقت البقاء الفعلي","Active Dwell Distribution")}</div>
               <div class="obs-dwell-list">
                 ${b.map(u=>`
-                  <div class="obs-dwell-row ${u.percent>0&&u.percent===C?"is-top":""}">
+                  <div class="obs-dwell-row ${u.percent>0&&u.percent===_?"is-top":""}">
                     <div class="obs-dwell-top">
                       <span>${e(u.labelAr,u.labelEn)}</span>
                       <strong>${u.percent}%</strong>
@@ -260,7 +260,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           </div>
           <div class="obs-panel-actions">
             <button type="button" class="btn btn-xs btn-primary" data-action="goto-diagnostics">
-              ${o("bug",13)} <span>${e("مستكشف حوادث المستخدمين","User Incident Explorer")}</span> ${o(d.lang==="ar"?"arrowLeft":"arrow",12)}
+              ${o("bug",13)} <span>${e("مستكشف حوادث المستخدمين","User Incident Explorer")}</span> ${o(r.lang==="ar"?"arrowLeft":"arrow",12)}
             </button>
             <span class="status-badge ${A.some(u=>u.status==="active")?"urgent":"done"}">
               ${A.some(u=>u.status==="active")?e("حالات تستدعي المتابعة","Active Anomalies"):e("أداء مثالي ومستقر","Optimal Performance")}
@@ -298,11 +298,11 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           `}
         </div>
       </div>
-  `}function ot(){const a=U(),t=z&&!!z.isDemo===a,n=a?t?z:De():t?z:null;return it(!1),Ae=st(n),`
+  `}function ct(){const a=U(),t=z&&!!z.isDemo===a,n=a?t?z:Ie():t?z:null;return lt(!1),ke=rt(n),`
     <section class="setting-section analytics-section obs-enterprise" id="analytics-dashboard-root" data-loaded="${n?"true":"false"}">
-      ${nt(n,a,!n&&!a)}
+      ${dt(n,a,!n&&!a)}
     </section>
-  `}var pa=Te({fetchDiagnosticsData:()=>lt,renderDiagnosticsSection:()=>ct,setDiagnosticsServiceFilter:()=>Ft,setDiagnosticsSeverityFilter:()=>jt,setDiagnosticsStatusFilter:()=>Ut,setDiagnosticsUserFilter:()=>Bt}),rt="darc_diagnostics_cache_v2",Nt=25e3,H=null,he=0,ce=null,K="all",Q="all",ae="all",ve="all";typeof window<"u"&&window.addEventListener("darc:session-cleared",()=>{H=null,he=0,ce=null,K="all",Q="all",ae="all",ve="all"});try{if(typeof sessionStorage<"u"){const a=sessionStorage.getItem(rt);if(a){const t=JSON.parse(a);t&&t.data&&typeof t.data=="object"&&(H=t.data,he=Number(t.ts)||0)}}}catch{}function zt(){if(typeof document>"u"||d.view!=="settings"||d.settingsSection!=="diagnostics")return;const a=document.getElementById("diagnostics-dashboard");a&&(a.innerHTML=dt())}async function lt(a=!1){const t=U(),n=Date.now(),r=H&&!!H.isDemo===t;return Dt().then(l=>{if(l&&typeof document<"u"&&d.view==="settings"&&d.settingsSection==="diagnostics"){const c=document.getElementById("diag-rtt-badge");c&&(c.textContent=`(${l}ms RTT)`)}}).catch(()=>{}),!a&&r&&n-he<Nt?H:(ce&&!a||(ce=F("/api/telemetry/incidents",{silent:!0}).then(l=>{if(l&&(Array.isArray(l.users)||Array.isArray(l.incidents))){if(H={...l,isDemo:!!(l.isDemo??t)},he=Date.now(),!t&&!l.isDemo)try{typeof sessionStorage<"u"&&sessionStorage.setItem(rt,JSON.stringify({ts:he,data:H}))}catch{}zt()}return H}).catch(l=>(console.warn("[Diagnostics] Failed to fetch incidents:",l),H)).finally(()=>{ce=null})),ce)}function Bt(a){K=a||"all"}function jt(a){Q=a||"all"}function Ut(a){ae=a||"all"}function Ft(a){ve=a||"all"}function Ot(a=""){const t=String(a).toLowerCase();return t.includes("http")||t.includes("api")?"cat-http":t.includes("nav")?"cat-nav":t.includes("ui")||t.includes("click")||t.includes("drop")?"cat-ui":t.includes("ws")||t.includes("socket")||t.includes("realtime")?"cat-ws":t.includes("err")?"cat-err":t.includes("warn")?"cat-warn":"cat-ui"}function Ht(a){const t=Number(a?.latencyMs);if(Number.isFinite(t)&&t>0&&t<3e3)return Math.round(t);const n=Ze();return n?.rttMs&&n.rttMs>0&&n.rttMs<1e4?Math.round(n.rttMs):null}function Vt(a){return a?!!(a.isDemo===!0||String(a.id||"").startsWith("inc_darc_")||String(a.userId||"").startsWith("usr_demo")||String(a.userEmail||"").endsWith("@darc.demo")):!1}function _e(a,t){const n=Math.max(0,Number(a)||0);return d.lang==="en"?`${n} ${n===1?t.enOne:t.enMany}`:n===0?`0 ${t.arPlural}`:n===1?t.arOne:n===2?t.arTwo:n<=10?`${n} ${t.arPlural}`:`${n} ${t.arAccusative}`}function Wt(a){const t=String(a||"high").toLowerCase();return t==="critical"?{cls:"sev-critical",label:e("حرجة","CRITICAL")}:t==="high"?{cls:"sev-high",label:e("مرتفعة","HIGH")}:t==="medium"?{cls:"sev-medium",label:e("متوسطة","MEDIUM")}:{cls:"sev-low",label:e("منخفضة","LOW")}}function Gt(a=""){const t=String(a||"").trim();if(!t)return"US";const n=t.split(/\s+/).filter(Boolean);return n.length>=2?(n[0][0]+n[1][0]).toUpperCase():t.slice(0,2).toUpperCase()}function Pe(a,t,n,r,l,c){const h=!a||a==="anonymous"||a==="guest",x=!h&&Array.isArray(d.data?.users)?d.data.users.find(E=>E.id===a||r&&E.email&&E.email.toLowerCase()===String(r).toLowerCase()):null;let y;x?y=e(x.name||t||"",x.nameEn||n||x.name||t||""):h?y=e("زائر غير مسجل","Guest Visitor"):y=e(t||"",n||t||"");const A=/^#[0-9a-f]{3,8}$/i.test(l||x?.avatarColor||"")?l||x?.avatarColor:"#0d6269",T=c||x?.avatarUrl||"",k=T&&Ct(T)?T:"",$=Gt(y);return{displayName:y||e("النظام","System"),avatarColor:A,safeAvatarUrl:k,initials:$}}function dt(){const a=U(),t=H&&!!H.isDemo===a?H:null;let n=Array.isArray(t?.users)?[...t.users]:[];a?(n=n.filter(i=>i.userId&&String(i.userId).startsWith("usr_demo")),!n.length&&d.data?.users&&(n=d.data.users.filter(i=>i.id&&String(i.id).startsWith("usr_demo")).map(i=>({userId:i.id,name:i.name,nameEn:i.nameEn||i.name,email:i.email,role:i.jobTitleAr||(i.roleId==="admin"?"مدير النظام (عرض تجريبي)":i.roleId||"عضو فريق"),avatarColor:i.avatarColor||"#0d6269",avatarUrl:i.avatarUrl||"",isRealAccount:!1,status:i.status||"active",totalIncidents:0,activeIncidents:0,resolvedIncidents:0,incidents:[]})))):(n=n.filter(i=>!String(i.userId||"").startsWith("usr_demo")&&!String(i.email||"").endsWith("@darc.demo")),!n.length&&d.data?.users&&d.data.users.length&&(n=d.data.users.map(i=>({userId:i.id,name:i.name,nameEn:i.nameEn||i.name,email:i.email,role:i.jobTitleAr||(i.roleId==="admin"?"مدير النظام":i.roleId||"عضو فريق"),avatarColor:i.avatarColor||"#0d6269",avatarUrl:i.avatarUrl||"",isRealAccount:!0,status:i.status||"active",totalIncidents:0,activeIncidents:0,resolvedIncidents:0,incidents:[]}))));let r=Array.isArray(t?.incidents)?[...t.incidents]:[];a?r=r.filter(i=>i.userId&&String(i.userId).startsWith("usr_demo")):r=r.filter(i=>!Vt(i));const l=r.filter(i=>i.status!=="resolved").length,c=r.filter(i=>i.status==="resolved").length,h=r.length,x=typeof t?.stats?.realUsersMonitored=="number"?t.stats.realUsersMonitored:n.filter(i=>i.userId&&i.userId!=="anonymous"&&i.userId!=="system_backend"&&i.userId!=="guest").length,y=a?!0:!!t?.stats?.emailAlertsConfigured,A=!!t?.stats,T={totalIncidents:h,activeIncidents:l,resolvedIncidents:c,totalUsersMonitored:x,alertEmailRecipient:t?.stats?.alertEmailRecipient||(a?"demo-alerts@darc.demo":"admin@darc-design.bond")},k=Array.from(new Set(r.map(i=>String(i.service||(i.origin==="backend_worker"?"backend":"frontend")).toLowerCase()).filter(Boolean))).sort();let $=r;K!=="all"&&($=$.filter(i=>i.userId===K||i.affectedUsers?.includes(K))),Q!=="all"&&($=$.filter(i=>String(i.severity||"high").toLowerCase()===Q)),ae!=="all"&&($=$.filter(i=>i.status===ae)),ve!=="all"&&($=$.filter(i=>String(i.service||(i.origin==="backend_worker"?"backend":"frontend")).toLowerCase()===ve));const E=n.find(i=>i.userId===K),N=E?Pe(E.userId,E.name,E.nameEn,E.email,E.avatarColor,E.avatarUrl).displayName:"",v=typeof Qe=="function"?Qe():{connected:!1},w=Ht(v),I=typeof Je=="function"?Je().length:0,D=typeof navigator<"u"?navigator.onLine:!0,m=D?v.connected?e("متصل","Connected"):v.hibernating?e("خامل","Hibernating"):e("متصل (HTTP)","API Ready"):e("أوفلاين","Offline"),b=D?v.connected?"var(--mint-strong)":"var(--teal)":"var(--amber)",C=d.lang==="en"?T.totalUsersMonitored===1?"User":"Users":T.totalUsersMonitored===1?"مستخدم":T.totalUsersMonitored===2?"مستخدمان":T.totalUsersMonitored<=10?"مستخدمين":"مستخدماً";return`
+  `}var ba=De({fetchDiagnosticsData:()=>Ge,focusDiagnosticIncident:()=>mt,renderDiagnosticsSection:()=>ft,setDiagnosticsServiceFilter:()=>qt,setDiagnosticsSeverityFilter:()=>Wt,setDiagnosticsStatusFilter:()=>Gt,setDiagnosticsUserFilter:()=>Vt}),pt="darc_diagnostics_cache_v2",Ht=25e3,O=null,xe=0,ne=null,V="all",W="all",Z="all",te="all",q=null;typeof window<"u"&&window.addEventListener("darc:session-cleared",()=>{O=null,xe=0,ne=null,V="all",W="all",Z="all",te="all",q=null});try{if(typeof sessionStorage<"u"){const a=sessionStorage.getItem(pt);if(a){const t=JSON.parse(a);t&&t.data&&typeof t.data=="object"&&(O=t.data,xe=Number(t.ts)||0)}}}catch{}function ut({notifyMissing:a=!1}={}){const t=q||r._targetDiagnosticIncidentId||null;if(typeof document>"u"||!t)return;const n=Array.from(document.querySelectorAll(".diag-incident-card[data-incident-id]")).find(l=>l.dataset.incidentId===t?!0:String(l.dataset.relatedIds||"").split(/\s+/).filter(Boolean).includes(t));n&&typeof n.scrollIntoView=="function"?(requestAnimationFrame(()=>{n.scrollIntoView({behavior:"smooth",block:"center"})}),r._targetDiagnosticIncidentId=null):a&&O&&(R(e(`البلاغ (${t}) لم يعد ضمن آخر 100 سجل — تم عرض أحدث السجلات المتاحة.`,`Incident (${t}) is no longer in the latest 100 logs — showing recent incidents.`),!1),q=null,r._targetDiagnosticIncidentId=null)}function vt({notifyMissing:a=!1}={}){if(typeof document>"u"||r.view!=="settings"||r.settingsSection!=="diagnostics")return;const t=document.getElementById("diagnostics-dashboard");t&&(t.innerHTML=gt(),ut({notifyMissing:a}))}function mt(a=null){q=a||null,r._targetDiagnosticIncidentId=a||null,V="all",W="all",Z="all",te="all",(ne||Ge(!0)).then(()=>{vt({notifyMissing:!0})})}async function Ge(a=!1){const t=U(),n=Date.now(),l=O&&!!O.isDemo===t;return Rt().then(d=>{if(d&&typeof document<"u"&&r.view==="settings"&&r.settingsSection==="diagnostics"){const c=document.getElementById("diag-rtt-badge");c&&(c.textContent=`(${d}ms RTT)`)}}).catch(()=>{}),!a&&l&&n-xe<Ht?O:(ne&&!a||(ne=F("/api/telemetry/incidents",{silent:!0}).then(d=>{if(d&&(Array.isArray(d.users)||Array.isArray(d.incidents))){if(O={...d,isDemo:!!(d.isDemo??t)},xe=Date.now(),!t&&!d.isDemo)try{typeof sessionStorage<"u"&&sessionStorage.setItem(pt,JSON.stringify({ts:xe,data:O}))}catch{}vt()}return O}).catch(d=>(console.warn("[Diagnostics] Failed to fetch incidents:",d),O)).finally(()=>{ne=null})),ne)}function Vt(a){q=null,r._targetDiagnosticIncidentId=null,V=a||"all"}function Wt(a){q=null,r._targetDiagnosticIncidentId=null,W=a||"all"}function Gt(a){q=null,r._targetDiagnosticIncidentId=null,Z=a||"all"}function qt(a){q=null,r._targetDiagnosticIncidentId=null,te=a||"all"}function Yt(a=""){const t=String(a).toLowerCase();return t.includes("http")||t.includes("api")?"cat-http":t.includes("nav")?"cat-nav":t.includes("ui")||t.includes("click")||t.includes("drop")?"cat-ui":t.includes("ws")||t.includes("socket")||t.includes("realtime")?"cat-ws":t.includes("err")?"cat-err":t.includes("warn")?"cat-warn":"cat-ui"}function Jt(a){const t=Number(a?.latencyMs);if(Number.isFinite(t)&&t>0&&t<3e3)return Math.round(t);const n=st();return n?.rttMs&&n.rttMs>0&&n.rttMs<1e4?Math.round(n.rttMs):null}function Kt(a){return a?!!(a.isDemo===!0||String(a.id||"").startsWith("inc_darc_")||String(a.userId||"").startsWith("usr_demo")||String(a.userEmail||"").endsWith("@darc.demo")):!1}function Me(a,t){const n=Math.max(0,Number(a)||0);return r.lang==="en"?`${n} ${n===1?t.enOne:t.enMany}`:n===0?`0 ${t.arPlural}`:n===1?t.arOne:n===2?t.arTwo:n<=10?`${n} ${t.arPlural}`:`${n} ${t.arAccusative}`}function Qt(a){const t=String(a||"high").toLowerCase();return t==="critical"?{cls:"sev-critical",label:e("حرجة","CRITICAL")}:t==="high"?{cls:"sev-high",label:e("مرتفعة","HIGH")}:t==="medium"?{cls:"sev-medium",label:e("متوسطة","MEDIUM")}:{cls:"sev-low",label:e("منخفضة","LOW")}}function Xt(a=""){const t=String(a||"").trim();if(!t)return"US";const n=t.split(/\s+/).filter(Boolean);return n.length>=2?(n[0][0]+n[1][0]).toUpperCase():t.slice(0,2).toUpperCase()}function Re(a,t,n,l,d,c){const h=!a||a==="anonymous"||a==="guest",x=!h&&Array.isArray(r.data?.users)?r.data.users.find(E=>E.id===a||l&&E.email&&E.email.toLowerCase()===String(l).toLowerCase()):null;let y;x?y=e(x.name||t||"",x.nameEn||n||x.name||t||""):h?y=e("زائر غير مسجل","Guest Visitor"):y=e(t||"",n||t||"");const A=/^#[0-9a-f]{3,8}$/i.test(d||x?.avatarColor||"")?d||x?.avatarColor:"#0d6269",T=c||x?.avatarUrl||"",k=T&&zt(T)?T:"",$=Xt(y);return{displayName:y||e("النظام","System"),avatarColor:A,safeAvatarUrl:k,initials:$}}function gt(){const a=U(),t=O&&!!O.isDemo===a?O:null;let n=Array.isArray(t?.users)?[...t.users]:[];a?(n=n.filter(i=>i.userId&&String(i.userId).startsWith("usr_demo")),!n.length&&r.data?.users&&(n=r.data.users.filter(i=>i.id&&String(i.id).startsWith("usr_demo")).map(i=>({userId:i.id,name:i.name,nameEn:i.nameEn||i.name,email:i.email,role:i.jobTitleAr||(i.roleId==="admin"?"مدير النظام (عرض تجريبي)":i.roleId||"عضو فريق"),avatarColor:i.avatarColor||"#0d6269",avatarUrl:i.avatarUrl||"",isRealAccount:!1,status:i.status||"active",totalIncidents:0,activeIncidents:0,resolvedIncidents:0,incidents:[]})))):(n=n.filter(i=>!String(i.userId||"").startsWith("usr_demo")&&!String(i.email||"").endsWith("@darc.demo")),!n.length&&r.data?.users&&r.data.users.length&&(n=r.data.users.map(i=>({userId:i.id,name:i.name,nameEn:i.nameEn||i.name,email:i.email,role:i.jobTitleAr||(i.roleId==="admin"?"مدير النظام":i.roleId||"عضو فريق"),avatarColor:i.avatarColor||"#0d6269",avatarUrl:i.avatarUrl||"",isRealAccount:!0,status:i.status||"active",totalIncidents:0,activeIncidents:0,resolvedIncidents:0,incidents:[]}))));let l=Array.isArray(t?.incidents)?[...t.incidents]:[];a?l=l.filter(i=>i.userId&&String(i.userId).startsWith("usr_demo")):l=l.filter(i=>!Kt(i));const d=l.filter(i=>i.status!=="resolved").length,c=l.filter(i=>i.status==="resolved").length,h=l.length,x=typeof t?.stats?.realUsersMonitored=="number"?t.stats.realUsersMonitored:n.filter(i=>i.userId&&i.userId!=="anonymous"&&i.userId!=="system_backend"&&i.userId!=="guest").length,y=a?!0:!!t?.stats?.emailAlertsConfigured,A=!!t?.stats,T={totalIncidents:h,activeIncidents:d,resolvedIncidents:c,totalUsersMonitored:x,alertEmailRecipient:t?.stats?.alertEmailRecipient||(a?"demo-alerts@darc.demo":"admin@darc-design.bond")},k=Array.from(new Set(l.map(i=>String(i.service||(i.origin==="backend_worker"?"backend":"frontend")).toLowerCase()).filter(Boolean))).sort();let $=l;V!=="all"&&($=$.filter(i=>i.userId===V||i.affectedUsers?.includes(V))),W!=="all"&&($=$.filter(i=>String(i.severity||"high").toLowerCase()===W)),Z!=="all"&&($=$.filter(i=>i.status===Z)),te!=="all"&&($=$.filter(i=>String(i.service||(i.origin==="backend_worker"?"backend":"frontend")).toLowerCase()===te));const E=n.find(i=>i.userId===V),N=E?Re(E.userId,E.name,E.nameEn,E.email,E.avatarColor,E.avatarUrl).displayName:"",v=typeof tt=="function"?tt():{connected:!1},w=Jt(v),I=typeof Ze=="function"?Ze().length:0,D=typeof navigator<"u"?navigator.onLine:!0,m=D?v.connected?e("متصل","Connected"):v.hibernating?e("خامل","Hibernating"):e("متصل (HTTP)","API Ready"):e("أوفلاين","Offline"),b=D?v.connected?"var(--mint-strong)":"var(--teal)":"var(--amber)",_=r.lang==="en"?T.totalUsersMonitored===1?"User":"Users":T.totalUsersMonitored===1?"مستخدم":T.totalUsersMonitored===2?"مستخدمان":T.totalUsersMonitored<=10?"مستخدمين":"مستخدماً";return`
       ${a?`
         <div class="diag-banner">
           <span style="color:var(--teal);display:flex;align-items:center;">${o("settings",22)}</span>
@@ -328,7 +328,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
               ${e("مركز تشخيص الأعطال وحوادث المستخدمين","Error Diagnostics & User Incident Center")}
             </h2>
             <span class="obs-live-pill">
-              ${V("active")} ${e("تغطية شاملة لكافة الخدمات","Full-Site Capture Active")}
+              ${G("active")} ${e("تغطية شاملة لكافة الخدمات","Full-Site Capture Active")}
             </span>
           </div>
           <p style="margin:6px 0 0;font-size:13px;color:var(--muted);max-width:760px;line-height:1.5;">
@@ -362,12 +362,12 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         <div class="diag-metric-card ${T.activeIncidents>0?"is-active-warning":""}">
           <div style="font-size:11px;color:${T.activeIncidents>0?"var(--red)":"var(--muted)"};font-weight:600;">${e("حوادث نشطة بحاجة لمتابعة","Active / Unresolved")}</div>
           <div style="font-size:22px;font-weight:800;color:${T.activeIncidents>0?"var(--red)":"var(--teal)"};margin:4px 0;font-variant-numeric:tabular-nums;">${T.activeIncidents}</div>
-          <div style="font-size:11px;color:var(--ink-soft);">${T.activeIncidents>0?`${V("warning")} ${e("تستدعي تدخل هندسي","Requires engineering fix")}`:`${V("healthy")} ${e("لا توجد حوادث نشطة","Zero active incidents")}`}</div>
+          <div style="font-size:11px;color:var(--ink-soft);">${T.activeIncidents>0?`${G("warning")} ${e("تستدعي تدخل هندسي","Requires engineering fix")}`:`${G("healthy")} ${e("لا توجد حوادث نشطة","Zero active incidents")}`}</div>
         </div>
 
         <div class="diag-metric-card">
           <div style="font-size:11px;color:var(--muted);font-weight:600;">${e("حسابات الفريق المراقبة","Monitored Users")}</div>
-          <div style="font-size:22px;font-weight:800;color:var(--teal);margin:4px 0;font-variant-numeric:tabular-nums;">${T.totalUsersMonitored} <span style="font-size:13px;font-weight:600;">${C}</span></div>
+          <div style="font-size:22px;font-weight:800;color:var(--teal);margin:4px 0;font-variant-numeric:tabular-nums;">${T.totalUsersMonitored} <span style="font-size:13px;font-weight:600;">${_}</span></div>
           <div style="font-size:11px;color:var(--ink-soft);">${e("تغطية شاملة لكل جلسة ومصادقة","Continuous per-session telemetry")}</div>
         </div>
 
@@ -390,7 +390,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
             </span>
           </div>
           <div style="font-size:11px;color:var(--ink-soft);">
-            ${I>0?`<span style="color:var(--amber);font-weight:600;">${I} ${e("معلقة بالإرسال","outbox pending")}</span>`:`${V("healthy")} ${e("قائمة الإرسال خالية ومحدثة","Outbox empty & synced")}`}
+            ${I>0?`<span style="color:var(--amber);font-weight:600;">${I} ${e("معلقة بالإرسال","outbox pending")}</span>`:`${G("healthy")} ${e("قائمة الإرسال خالية ومحدثة","Outbox empty & synced")}`}
           </div>
         </div>
       </div>
@@ -401,7 +401,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <h3 style="margin:0;font-size:14px;font-weight:700;display:flex;align-items:center;gap:6px;">
             <span style="display:inline-flex;align-items:center;">${o("users",14)}</span> ${e("حالة واستقرار حسابات المستخدمين (انقر للفلترة السريعة):","User Health & Incidents (Click to Filter):")}
           </h3>
-          ${K!=="all"?`
+          ${V!=="all"?`
             <button type="button" class="btn btn-xs btn-soft" data-action="clear-diagnostics-user-filter" style="font-size:11px;">
               ${e("إلغاء الفلترة وعرض الجميع","Clear Filter & Show All")}
             </button>
@@ -410,7 +410,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
 
         <div class="diag-users-grid">
           <div
-            class="diag-user-card user-diag-card ${K==="all"?"is-active":""}"
+            class="diag-user-card user-diag-card ${V==="all"?"is-active":""}"
             data-action="filter-diagnostics-user"
             data-user-id="all"
           >
@@ -418,12 +418,12 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
               <span style="display:inline-flex;align-items:center;color:var(--teal);">${o("globe",18)}</span>
               <div style="flex:1;">
                 <div style="font-size:12px;font-weight:700;color:var(--ink);">${e("جميع المستخدمين","All Users")}</div>
-                <div style="font-size:11px;color:var(--muted);">${_e(r.length,{enOne:"record",enMany:"records",arOne:"سجل واحد",arTwo:"سجلان",arPlural:"سجلات",arAccusative:"سجلاً"})}</div>
+                <div style="font-size:11px;color:var(--muted);">${Me(l.length,{enOne:"record",enMany:"records",arOne:"سجل واحد",arTwo:"سجلان",arPlural:"سجلات",arAccusative:"سجلاً"})}</div>
               </div>
             </div>
           </div>
 
-          ${n.map(i=>{const p=K===i.userId,g=(i.activeIncidents||0)>0,S=Pe(i.userId,i.name,i.nameEn,i.email,i.avatarColor,i.avatarUrl);return`
+          ${n.map(i=>{const p=V===i.userId,g=(i.activeIncidents||0)>0,S=Re(i.userId,i.name,i.nameEn,i.email,i.avatarColor,i.avatarUrl);return`
               <div
                 class="diag-user-card user-diag-card ${p?"is-active":""}"
                 data-action="filter-diagnostics-user"
@@ -441,14 +441,14 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                       </div>
                       ${i.isRealAccount?`
                         <span style="background:rgba(16,185,129,0.12);color:#059669;border:1px solid rgba(16,185,129,0.25);font-size:9px;font-weight:700;padding:1px 5px;border-radius:4px;flex-shrink:0;display:inline-flex;align-items:center;gap:3px;">
-                          ${V("active")} ${e("مفعل","Active")}
+                          ${G("active")} ${e("مفعل","Active")}
                         </span>
                       `:""}
                     </div>
                     <div style="font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${s(i.email||"")}</div>
                     <div style="display:flex;align-items:center;gap:6px;margin-top:4px;">
                       <span class="status-badge ${g?"urgent":"done"}" style="font-size:9px;padding:1px 6px;">
-                        ${g?_e(i.activeIncidents,{enOne:"Active",enMany:"Active",arOne:"حادث نشط",arTwo:"حادثان نشطان",arPlural:"حوادث نشطة",arAccusative:"حادثاً نشطاً"}):e("مستقر (0 أعطال)","Healthy (0 errors)")}
+                        ${g?Me(i.activeIncidents,{enOne:"Active",enMany:"Active",arOne:"حادث نشط",arTwo:"حادثان نشطان",arPlural:"حوادث نشطة",arAccusative:"حادثاً نشطاً"}):e("مستقر (0 أعطال)","Healthy (0 errors)")}
                       </span>
                     </div>
                   </div>
@@ -464,35 +464,35 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <div style="font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;">${e("تصفية حسب:","Filter by:")}</div>
 
           <select id="diag-severity-filter" data-action="filter-diagnostics-severity" class="filter-select select-compact select-sm diag-filter-select">
-            <option value="all" ${Q==="all"?"selected":""}>${e("جميع مستويات الخطورة","All Severities")}</option>
-            <option value="critical" ${Q==="critical"?"selected":""}>${e("حرجة (Critical)","Critical")}</option>
-            <option value="high" ${Q==="high"?"selected":""}>${e("مرتفعة (High)","High")}</option>
-            <option value="medium" ${Q==="medium"?"selected":""}>${e("متوسطة (Medium)","Medium")}</option>
-            <option value="low" ${Q==="low"?"selected":""}>${e("منخفضة (Low)","Low")}</option>
+            <option value="all" ${W==="all"?"selected":""}>${e("جميع مستويات الخطورة","All Severities")}</option>
+            <option value="critical" ${W==="critical"?"selected":""}>${e("حرجة (Critical)","Critical")}</option>
+            <option value="high" ${W==="high"?"selected":""}>${e("مرتفعة (High)","High")}</option>
+            <option value="medium" ${W==="medium"?"selected":""}>${e("متوسطة (Medium)","Medium")}</option>
+            <option value="low" ${W==="low"?"selected":""}>${e("منخفضة (Low)","Low")}</option>
           </select>
 
           <select id="diag-status-filter" data-action="filter-diagnostics-status" class="filter-select select-compact select-sm diag-filter-select">
-            <option value="all" ${ae==="all"?"selected":""}>${e("جميع الحالات","All Statuses")}</option>
-            <option value="active" ${ae==="active"?"selected":""}>${e("نشطة قيد المعالجة","Active")}</option>
-            <option value="resolved" ${ae==="resolved"?"selected":""}>${e("تم حلها بنجاح","Resolved")}</option>
+            <option value="all" ${Z==="all"?"selected":""}>${e("جميع الحالات","All Statuses")}</option>
+            <option value="active" ${Z==="active"?"selected":""}>${e("نشطة قيد المعالجة","Active")}</option>
+            <option value="resolved" ${Z==="resolved"?"selected":""}>${e("تم حلها بنجاح","Resolved")}</option>
           </select>
 
           <select id="diag-service-filter" data-action="filter-diagnostics-service" class="filter-select select-compact select-sm diag-filter-select">
-            <option value="all" ${ve==="all"?"selected":""}>${e("جميع الخدمات","All Services")}</option>
-            ${k.map(i=>`<option value="${s(i)}" ${ve===i?"selected":""}>${s(i)}</option>`).join("")}
+            <option value="all" ${te==="all"?"selected":""}>${e("جميع الخدمات","All Services")}</option>
+            ${k.map(i=>`<option value="${s(i)}" ${te===i?"selected":""}>${s(i)}</option>`).join("")}
           </select>
         </div>
 
         <div style="font-size:12px;color:var(--muted);">
-          ${e("عرض","Showing")} ${_e($.length,{enOne:"incident",enMany:"incidents",arOne:"حادث واحد",arTwo:"حادثان",arPlural:"حوادث",arAccusative:"حادثاً"})}
+          ${e("عرض","Showing")} ${Me($.length,{enOne:"incident",enMany:"incidents",arOne:"حادث واحد",arTwo:"حادثان",arPlural:"حوادث",arAccusative:"حادثاً"})}
           ${N?` (${e("للمستخدم:","for user:")} <strong>${s(N)}</strong>)`:""}
         </div>
       </div>
 
       <!-- 5. Detailed Incident Cards -->
       <div style="display:flex;flex-direction:column;gap:16px;">
-        ${$.length?$.map(i=>{const p=String(i.severity||"high").toLowerCase(),g=p==="critical",S=i.status==="resolved",u=Wt(p),L=i.occurrences||1,P=i.affectedUsers&&i.affectedUsers.length||1,W=i.origin==="backend_worker"?e("الخادم السحابي (Backend)","Backend Server"):e("واجهة العميل (Frontend)","Frontend Client"),q=i.service||(i.origin==="backend_worker"?"backend":"frontend"),Y=i.endpoint||(i.method&&i.route?`${i.method} ${i.route}`:i.route||""),B=Pe(i.userId,i.userName,i.userNameEn,i.userEmail,i.avatarColor,i.avatarUrl),X=e(i.errorMessage||"",i.errorMessageEn||i.errorMessage||""),Ge=e(i.suggestedSolution||"تحقق من صحة الكود ومسارات المعالجة.",i.suggestedSolutionEn||i.suggestedSolution||"Review code handling and request payload."),wt=i.stackTrace&&i.stackTrace!=="No stack trace provided."?i.stackTrace:e("لا يتوفر مسار تتبع (Stack Trace) لهذا الحادث.","No stack trace provided."),At=JSON.stringify({incidentId:i.id,fingerprint:i.fingerprint||null,service:q,origin:i.origin||"frontend_client",endpoint:Y||null,httpStatus:i.httpStatus||null,requestId:i.requestId||null,occurrences:L,affectedUsersCount:P,timestamp:i.timestamp,user:{id:i.userId,name:B.displayName,email:i.userEmail,role:i.userRole},client:{device:i.deviceType,browser:i.browser,os:i.os,resolution:i.screenResolution,viewport:i.viewport||null,memoryMb:i.memoryMb,ip:i.ip,location:`${i.city||""}, ${i.country||""}`},error:{type:i.errorType,message:X,stack:i.stackTrace},breadcrumbs:i.breadcrumbs,suggestedFix:Ge},null,2);return`
-            <article class="diag-incident-card ${g?"is-critical":p==="high"?"is-warning":""}">
+        ${$.length?$.map(i=>{const p=String(i.severity||"high").toLowerCase(),g=p==="critical",S=i.status==="resolved",u=Qt(p),C=i.occurrences||1,P=i.affectedUsers&&i.affectedUsers.length||1,Y=i.origin==="backend_worker"?e("الخادم السحابي (Backend)","Backend Server"):e("واجهة العميل (Frontend)","Frontend Client"),K=i.service||(i.origin==="backend_worker"?"backend":"frontend"),Q=i.endpoint||(i.method&&i.route?`${i.method} ${i.route}`:i.route||""),B=Re(i.userId,i.userName,i.userNameEn,i.userEmail,i.avatarColor,i.avatarUrl),ee=e(i.errorMessage||"",i.errorMessageEn||i.errorMessage||""),Je=e(i.suggestedSolution||"تحقق من صحة الكود ومسارات المعالجة.",i.suggestedSolutionEn||i.suggestedSolution||"Review code handling and request payload."),Dt=i.stackTrace&&i.stackTrace!=="No stack trace provided."?i.stackTrace:e("لا يتوفر مسار تتبع (Stack Trace) لهذا الحادث.","No stack trace provided."),It=JSON.stringify({incidentId:i.id,fingerprint:i.fingerprint||null,service:K,origin:i.origin||"frontend_client",endpoint:Q||null,httpStatus:i.httpStatus||null,requestId:i.requestId||null,occurrences:C,affectedUsersCount:P,timestamp:i.timestamp,user:{id:i.userId,name:B.displayName,email:i.userEmail,role:i.userRole},client:{device:i.deviceType,browser:i.browser,os:i.os,resolution:i.screenResolution,viewport:i.viewport||null,memoryMb:i.memoryMb,ip:i.ip,location:`${i.city||""}, ${i.country||""}`},error:{type:i.errorType,message:ee,stack:i.stackTrace},breadcrumbs:i.breadcrumbs,suggestedFix:Je},null,2),Le=q||r._targetDiagnosticIncidentId||null,Ke=!!(Le&&(i.id===Le||Array.isArray(i.relatedIds)&&i.relatedIds.includes(Le))),_t=Array.isArray(i.relatedIds)&&i.relatedIds.length?i.relatedIds.map(ue=>s(ue)).join(" "):s(i.id||"");return`
+            <article id="diag-inc-${s(i.id||"")}" data-incident-id="${s(i.id||"")}" data-related-ids="${_t}" class="diag-incident-card ${g?"is-critical":p==="high"?"is-warning":""}${Ke?" is-target-incident":""}"${Ke?' style="box-shadow:0 0 0 2px var(--teal, #0d6269);"':""}>
               <!-- Incident Head -->
               <div class="diag-incident-head">
                 <div style="display:flex;align-items:flex-start;gap:12px;min-width:0;flex:1;">
@@ -505,13 +505,13 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                       <span class="diag-sev-badge ${u.cls}">
                         ${s(u.label)}
                       </span>
-                      <span class="diag-tag-service">${s(q)}</span>
-                      <span class="diag-tag-origin">${s(W)}</span>
+                      <span class="diag-tag-service">${s(K)}</span>
+                      <span class="diag-tag-origin">${s(Y)}</span>
                       ${i.httpStatus?`<span class="diag-tag-http">HTTP ${s(String(i.httpStatus))}</span>`:""}
                       <span class="diag-tag-id">${s(i.id||"")}</span>
-                      ${L>1?`
+                      ${C>1?`
                         <span class="badge" style="background:rgba(239,68,68,0.12);color:var(--red);border:1px solid rgba(239,68,68,0.25);font-size:10px;font-weight:700;padding:2px 8px;border-radius:6px;display:inline-flex;align-items:center;gap:4px;">
-                          ${o("alert",11)} ${e(`تكرر ${L} مرات`,`${L} occurrences`)}
+                          ${o("alert",11)} ${e(`تكرر ${C} مرات`,`${C} occurrences`)}
                         </span>
                       `:""}
                       ${P>1?`
@@ -533,7 +533,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                       ${i.city||i.country||i.ip?`
                         <span class="diag-meta-item">${o("pin",12)} <span>${s([i.city,i.country].filter(Boolean).join(", "))}${i.ip?` (${s(i.ip)})`:""}</span></span>
                       `:""}
-                      <span class="diag-meta-item">${o("clock",12)} <span>${i.timestamp&&!isNaN(new Date(i.timestamp).getTime())?new Date(i.timestamp).toLocaleString(d.lang==="ar"?"ar-AE":"en-US"):"—"}</span></span>
+                      <span class="diag-meta-item">${o("clock",12)} <span>${i.timestamp&&!isNaN(new Date(i.timestamp).getTime())?new Date(i.timestamp).toLocaleString(r.lang==="ar"?"ar-AE":"en-US"):"—"}</span></span>
                     </div>
                   </div>
                 </div>
@@ -549,7 +549,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                       ${o("check",13)} ${e("تحديد كمعالج","Mark Resolved")}
                     </button>
                   `}
-                  <button type="button" class="btn btn-sm btn-soft" data-action="copy-debug-bundle" data-bundle="${s(At)}" style="font-size:11px;display:flex;align-items:center;gap:5px;" title="${e("نسخ كامل التقرير الفني لحل المشكلة فوراً","Copy complete technical debug bundle to clipboard")}">
+                  <button type="button" class="btn btn-sm btn-soft" data-action="copy-debug-bundle" data-bundle="${s(It)}" style="font-size:11px;display:flex;align-items:center;gap:5px;" title="${e("نسخ كامل التقرير الفني لحل المشكلة فوراً","Copy complete technical debug bundle to clipboard")}">
                     ${o("copy",13)} ${e("نسخ التقرير","Copy Debug")}
                   </button>
                 </div>
@@ -561,7 +561,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                 <div><span style="color:var(--muted);">${e("المتصفح:","Browser:")}</span> <strong>${s(i.browser||"Unknown")}</strong></div>
                 <div><span style="color:var(--muted);">${e("الجهاز / الشاشة:","Device / Viewport:")}</span> <strong>${s(i.deviceType||"Desktop")}${i.viewport?` · ${s(i.viewport)}`:i.screenResolution?` · ${s(i.screenResolution)}`:""}</strong></div>
                 <div><span style="color:var(--muted);">${e("ذاكرة الـ Heap:","Memory:")}</span> <strong style="color:${(i.memoryMb||0)>220?"var(--red)":"var(--teal)"};">${s(String(i.memoryMb??0))} MB</strong></div>
-                <div><span style="color:var(--muted);">${e("المسار / نقطة النهاية:","Route / Endpoint:")}</span> <strong style="color:var(--teal);font-family:var(--font-mono);">${s(Y||i.currentView||"#dashboard")}</strong></div>
+                <div><span style="color:var(--muted);">${e("المسار / نقطة النهاية:","Route / Endpoint:")}</span> <strong style="color:var(--teal);font-family:var(--font-mono);">${s(Q||i.currentView||"#dashboard")}</strong></div>
                 ${i.requestId?`<div><span style="color:var(--muted);">Request ID:</span> <strong style="font-family:var(--font-mono);">${s(i.requestId)}</strong></div>`:""}
               </div>
 
@@ -571,8 +571,8 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                   <span style="display:inline-flex;align-items:center;color:var(--teal);">${o("search",14)}</span> ${e("الخطأ وموقع الاستثناء البرمجي (Stack Trace):","Error Message & Call Stack:")}
                 </div>
                 <div class="diag-code-box">
-                  <div dir="auto" style="color:#ef4444;font-weight:700;margin-bottom:8px;">${s(X)}</div>
-                  <pre class="diag-stack-pre" dir="ltr">${s(wt)}</pre>
+                  <div dir="auto" style="color:#ef4444;font-weight:700;margin-bottom:8px;">${s(ee)}</div>
+                  <pre class="diag-stack-pre" dir="ltr">${s(Dt)}</pre>
                 </div>
               </div>
 
@@ -582,11 +582,11 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                   <span style="display:inline-flex;align-items:center;color:var(--teal);">${o("footprint",14)}</span> ${e("تسلسل خطوات المستخدم قبل الخطأ (5D Flight Recorder):","Step-by-Step Flight Recorder Timeline:")}
                 </div>
                 <div class="diag-timeline">
-                  ${(i.breadcrumbs||[]).length?i.breadcrumbs.map($e=>{const qe=Ot($e.category);return`
-                      <div class="diag-timeline-item ${qe}">
-                        <span class="diag-badge-category ${qe}">[${s($e.category||"action")}]</span>
-                        <span style="font-family:var(--font-mono);color:var(--muted);font-size:11px;" dir="ltr">[${s($e.time||"")}]</span>
-                        <span dir="auto" style="flex:1;">${s($e.message||"")}</span>
+                  ${(i.breadcrumbs||[]).length?i.breadcrumbs.map(ue=>{const Qe=Yt(ue.category);return`
+                      <div class="diag-timeline-item ${Qe}">
+                        <span class="diag-badge-category ${Qe}">[${s(ue.category||"action")}]</span>
+                        <span style="font-family:var(--font-mono);color:var(--muted);font-size:11px;" dir="ltr">[${s(ue.time||"")}]</span>
+                        <span dir="auto" style="flex:1;">${s(ue.message||"")}</span>
                       </div>
                     `}).join(""):`
                     <div style="font-size:12px;color:var(--muted);">${e("لا توجد خطوات سابقة مسجلة.","No prior breadcrumbs recorded.")}</div>
@@ -600,7 +600,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                   <span style="display:inline-flex;align-items:center;color:var(--teal);">${o("bulb",14)}</span> ${e("التشخيص التلقائي والحل الهندسي المقترح (Runbook Engine):","Automated Diagnosis & Runbook Recommendation:")}
                 </div>
                 <div dir="auto" style="font-size:12px;color:var(--ink);line-height:1.6;">
-                  ${s(Ge)}
+                  ${s(Je)}
                 </div>
               </div>
 
@@ -625,13 +625,13 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           </div>
         `}
       </div>
-  `}function ct(){return lt(!1),`
+  `}function ft(){const a=!!r._forceDiagnosticsRefresh;return r._forceDiagnosticsRefresh=!1,r._targetDiagnosticIncidentId&&(q=r._targetDiagnosticIncidentId,V="all",W="all",Z="all",te="all"),Ge(a).then(()=>{q&&ut({notifyMissing:a})}),`
     <section class="setting-section diag-section" id="diagnostics-dashboard">
-      ${dt()}
+      ${gt()}
     </section>
-  `}var be=Object.freeze({HOLD_LATCH_MS:3500,CACHE_TTL_MS:18e4,POLL_INTERVAL_MS:4e3,MAX_RUNS_DISPLAY:5}),se=null,Re=0,Ne=null,ze=!1,me=null;typeof window<"u"&&!window._darcVaultClearBound&&(window._darcVaultClearBound=!0,window.addEventListener("darc:session-cleared",()=>{se=null,Re=0,Ne=null,me=null}));function Ie(){return`darc_vault_${Date.now().toString(36)}_${Math.random().toString(36).substring(2,9)}`}async function pt(a=!1){const t=Date.now(),n=U();if(se&&!a&&Ne===n&&t-Re<be.CACHE_TTL_MS)return{data:se,error:null};ze=!0,me=null;const r=Ie();try{fe("vault","Fetching vault backups ledger from API",{traceId:r,force:a});const l=await F("/api/vault/backups"+(a?"?force=true":""),{headers:{"x-darc-trace-id":r}});return l&&l.backups&&(se=l,Re=t,Ne=n,me=null),{data:se,error:null}}catch(l){return console.warn("[VaultService] Failed to fetch vault backups:",l),me=l.message||e("فشل في جلب النسخ الاحتياطية من الخزنة","Failed to retrieve backups from vault"),fe("vault","Fetch error: "+(l.message||"unknown"),{traceId:r}),{data:se,error:me}}finally{ze=!1}}async function Ve(){const a=Ie();try{return(await F("/api/vault/runs",{headers:{"x-darc-trace-id":a},silent:!0}))?.runs||[]}catch(t){return console.warn("[VaultService] Failed to fetch workflow runs:",t),[]}}async function qt(){const a=Ie();return fe("vault","Triggering instant encrypted backup dispatch",{traceId:a}),await F("/api/vault/backup-now",{method:"POST",headers:{"x-darc-trace-id":a}})}async function Yt({backupFilename:a="latest",dryRun:t=!0,confirmationPhrase:n=""}){const r=Ie();return fe("vault","Dispatching disaster recovery workflow",{traceId:r,backupFilename:a,dryRun:t,isReal:!t}),await F("/api/vault/restore",{method:"POST",headers:{"x-darc-trace-id":r},body:JSON.stringify({backupFilename:a,dryRun:!!t,confirmationPhrase:n})})}function oe(){return{cachedVault:se,isLoading:ze,vaultError:me}}async function Jt(a){if(typeof navigator<"u"&&navigator.clipboard&&typeof navigator.clipboard.writeText=="function")try{return await navigator.clipboard.writeText(a),!0}catch{}if(typeof document<"u"){const t=document.createElement("textarea");t.value=a,t.style.position="fixed",t.style.left="-999999px",t.style.top="-999999px",document.body.appendChild(t),t.focus(),t.select();try{return document.execCommand("copy"),t.remove(),!0}catch{return t.remove(),!1}}return!1}var ua=Te({attachVaultEvents:()=>le,fetchVaultData:()=>ke,openRestoreWizardModal:()=>je,renderVaultSection:()=>ut}),J=null,xe=0,Z=[],te=null;typeof window<"u"&&!window._darcVaultRunsClearBound&&(window._darcVaultRunsClearBound=!0,window.addEventListener("darc:session-cleared",()=>{Z=[]}));function Be(a){const t=Oe(a,{includeSeconds:!1});return!t||t.date==="—"?{date:"—",time:"",full:"—"}:t}async function ke(a=!1){const t=await pt(a);return t.data&&Ve().then(n=>{Z=n.slice(0,be.MAX_RUNS_DISPLAY);const r=document.getElementById("vault-runs-ledger");r&&(r.innerHTML=Ce(Z))}),t.data}function ut(){const a=U(),{cachedVault:t,isLoading:n}=oe();return!t&&!n&&ke().then(()=>{const r=document.getElementById("vault-content-area");if(r){const l=oe();r.innerHTML=ge(a,l.cachedVault,l.vaultError,l.isLoading),le()}}).catch(r=>{const l=document.getElementById("vault-content-area");if(l){const c=oe();l.innerHTML=ge(a,c.cachedVault,r?.message||c.vaultError,!1),le()}}),`
+  `}var he=Object.freeze({HOLD_LATCH_MS:3500,CACHE_TTL_MS:18e4,POLL_INTERVAL_MS:4e3,MAX_RUNS_DISPLAY:5}),oe=null,ze=0,Be=null,je=!1,fe=null;typeof window<"u"&&!window._darcVaultClearBound&&(window._darcVaultClearBound=!0,window.addEventListener("darc:session-cleared",()=>{oe=null,ze=0,Be=null,fe=null}));function _e(){return`darc_vault_${Date.now().toString(36)}_${Math.random().toString(36).substring(2,9)}`}async function bt(a=!1){const t=Date.now(),n=U();if(oe&&!a&&Be===n&&t-ze<he.CACHE_TTL_MS)return{data:oe,error:null};je=!0,fe=null;const l=_e();try{ye("vault","Fetching vault backups ledger from API",{traceId:l,force:a});const d=await F("/api/vault/backups"+(a?"?force=true":""),{headers:{"x-darc-trace-id":l}});return d&&d.backups&&(oe=d,ze=t,Be=n,fe=null),{data:oe,error:null}}catch(d){return console.warn("[VaultService] Failed to fetch vault backups:",d),fe=d.message||e("فشل في جلب النسخ الاحتياطية من الخزنة","Failed to retrieve backups from vault"),ye("vault","Fetch error: "+(d.message||"unknown"),{traceId:l}),{data:oe,error:fe}}finally{je=!1}}async function qe(){const a=_e();try{return(await F("/api/vault/runs",{headers:{"x-darc-trace-id":a},silent:!0}))?.runs||[]}catch(t){return console.warn("[VaultService] Failed to fetch workflow runs:",t),[]}}async function Zt(){const a=_e();return ye("vault","Triggering instant encrypted backup dispatch",{traceId:a}),await F("/api/vault/backup-now",{method:"POST",headers:{"x-darc-trace-id":a}})}async function ea({backupFilename:a="latest",dryRun:t=!0,confirmationPhrase:n=""}){const l=_e();return ye("vault","Dispatching disaster recovery workflow",{traceId:l,backupFilename:a,dryRun:t,isReal:!t}),await F("/api/vault/restore",{method:"POST",headers:{"x-darc-trace-id":l},body:JSON.stringify({backupFilename:a,dryRun:!!t,confirmationPhrase:n})})}function de(){return{cachedVault:oe,isLoading:je,vaultError:fe}}async function ta(a){if(typeof navigator<"u"&&navigator.clipboard&&typeof navigator.clipboard.writeText=="function")try{return await navigator.clipboard.writeText(a),!0}catch{}if(typeof document<"u"){const t=document.createElement("textarea");t.value=a,t.style.position="fixed",t.style.left="-999999px",t.style.top="-999999px",document.body.appendChild(t),t.focus(),t.select();try{return document.execCommand("copy"),t.remove(),!0}catch{return t.remove(),!1}}return!1}var ya=De({attachVaultEvents:()=>pe,fetchVaultData:()=>Se,openRestoreWizardModal:()=>Fe,renderVaultSection:()=>yt}),X=null,we=0,ae=[],ie=null;typeof window<"u"&&!window._darcVaultRunsClearBound&&(window._darcVaultRunsClearBound=!0,window.addEventListener("darc:session-cleared",()=>{ae=[]}));function Ue(a){const t=Ve(a,{includeSeconds:!1});return!t||t.date==="—"?{date:"—",time:"",full:"—"}:t}async function Se(a=!1){const t=await bt(a);return t.data&&qe().then(n=>{ae=n.slice(0,he.MAX_RUNS_DISPLAY);const l=document.getElementById("vault-runs-ledger");l&&(l.innerHTML=Ce(ae))}),t.data}function yt(){const a=U(),{cachedVault:t,isLoading:n}=de();return!t&&!n&&Se().then(()=>{const l=document.getElementById("vault-content-area");if(l){const d=de();l.innerHTML=be(a,d.cachedVault,d.vaultError,d.isLoading),pe()}}).catch(l=>{const d=document.getElementById("vault-content-area");if(d){const c=de();d.innerHTML=be(a,c.cachedVault,l?.message||c.vaultError,!1),pe()}}),`
     <section class="setting-section settings-vault-wrap" id="vault-content-area">
-      ${ge(a,t,null,n)}
+      ${be(a,t,null,n)}
     </section>
   `}function Ce(a){return!a||a.length===0?`
       <div class="vault-empty-state">
@@ -651,15 +651,15 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           </tr>
         </thead>
         <tbody>
-          ${a.map(t=>{const n=t.conclusion==="success",r=t.conclusion==="failure",l=t.status==="in_progress"||t.status==="queued",c=Be(t.createdAt);let h="";l?h=`
+          ${a.map(t=>{const n=t.conclusion==="success",l=t.conclusion==="failure",d=t.status==="in_progress"||t.status==="queued",c=Ue(t.createdAt);let h="";d?h=`
                 <span class="status-badge progress">
-                  ${V("warning")} ${e("قيد التنفيذ","In Progress")}
+                  ${G("warning")} ${e("قيد التنفيذ","In Progress")}
                 </span>
               `:n?h=`
                 <span class="status-badge done">
                   ${o("check",11)} ${e("مكتمل","Completed")}
                 </span>
-              `:r?h=`
+              `:l?h=`
                 <span class="status-badge blocked">
                   ${o("alert",11)} ${e("تعثر","Failed")}
                 </span>
@@ -694,7 +694,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         </tbody>
       </table>
     </div>
-  `}function ge(a,t,n=null,r=!1){if(!t&&n)return`
+  `}function be(a,t,n=null,l=!1){if(!t&&n)return`
       <div class="vault-state-box is-error">
         <div class="vault-state-icon">${o("alert",24)}</div>
         <h3>${e("تعذر تحميل سجل النسخ الاحتياطية","Unable to load backup archives")}</h3>
@@ -704,13 +704,13 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <span>${e("إعادة المحاولة","Try Again")}</span>
         </button>
       </div>
-    `;if(!t||r)return`
+    `;if(!t||l)return`
       <div class="vault-state-box">
         <div class="vault-state-icon">${o("refresh",22)}</div>
         <h3>${e("جاري تحميل سجل النسخ الاحتياطية...","Loading backup archives...")}</h3>
         <p>${e("يتم التحقق من الملفات المشفرة في Google Drive.","Checking encrypted snapshots in Google Drive.")}</p>
       </div>
-    `;const l=t?.total||0,c=t?.latestBackup,h=t?.backups||[],x=c?Be(c.createdAt):null;return`
+    `;const d=t?.total||0,c=t?.latestBackup,h=t?.backups||[],x=c?Ue(c.createdAt):null;return`
     ${a?`
       <div class="analytics-banner">
         <span style="color:var(--teal);display:flex;align-items:center;flex-shrink:0;">${o("shield",20)}</span>
@@ -733,7 +733,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         <div class="vault-title-row">
           <h2>${e("النسخ الاحتياطي واستعادة النظام","Backups & Disaster Recovery")}</h2>
           <span class="status-badge done">
-            ${V("active")} ${e("التخزين السحابي متصل","Cloud Storage Connected")}
+            ${G("active")} ${e("التخزين السحابي متصل","Cloud Storage Connected")}
           </span>
         </div>
         <p>${e("تُحفظ نسخ قاعدة البيانات يومياً بتشفير AES-256 في أرشيف Google Drive و GitHub مع إمكانية الفحص التجريبي أو الاستعادة المباشرة.","Database snapshots are encrypted daily with AES-256 and archived to Google Drive and GitHub with dry-run verification.")}</p>
@@ -764,7 +764,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
 
       <div class="vault-metric-card">
         <span class="vault-metric-label">${e("النسخ المتوفرة","Saved Snapshots")}</span>
-        <div class="vault-metric-value is-teal">${l} ${e("نسخ","Archives")}</div>
+        <div class="vault-metric-value is-teal">${d} ${e("نسخ","Archives")}</div>
         <span class="vault-metric-sub">${e("حفظ دوري لمدة 30 يوماً","30-day rolling retention")}</span>
       </div>
 
@@ -811,7 +811,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
               </tr>
             </thead>
             <tbody>
-              ${h.map(y=>{const A=Be(y.createdAt);return`
+              ${h.map(y=>{const A=Ue(y.createdAt);return`
                   <tr>
                     <td data-label="${e("اسم ملف الأرشيف","Archive Filename")}">
                       <div class="vault-file-cell" title="${s(y.filename)}">
@@ -869,10 +869,10 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
       </div>
 
       <div id="vault-runs-ledger">
-        ${Ce(Z)}
+        ${Ce(ae)}
       </div>
     </div>
-  `}function le(){const a=document.getElementById("btn-retry-vault-fetch");a&&(a.onclick=async()=>{a.disabled=!0,a.innerHTML=`${o("refresh",13)} <span>${e("جاري التحميل...","Loading...")}</span>`,await ke(!0);const c=document.getElementById("vault-content-area");if(c){const h=oe();c.innerHTML=ge(U(),h.cachedVault,h.vaultError,h.isLoading),le()}});const t=document.getElementById("btn-trigger-backup-now");t&&(t.onclick=async()=>{t.disabled=!0,t.innerHTML=`${o("refresh",13)} <span>${e("جاري البدء...","Starting...")}</span>`;try{await qt(),R(e("تم بدء مهمة النسخ الاحتياطي بنجاح","Backup workflow started successfully")),vt()}catch(c){R(c.message||"Failed to dispatch backup","error")}finally{t.disabled=!1,t.innerHTML=`${o("upload",13)} <span>${e("نسخة فورية","Backup Now")}</span>`}});const n=document.getElementById("btn-refresh-vault");n&&(n.onclick=async()=>{n.disabled=!0,n.innerHTML=`${o("refresh",13)} <span>${e("جاري التحديث...","Refreshing...")}</span>`,await ke(!0);const c=document.getElementById("vault-content-area");if(c){const x=oe();c.innerHTML=ge(U(),x.cachedVault,x.vaultError,x.isLoading),le()}const h=oe();h.vaultError?R(h.vaultError,"error"):R(e("تم تحديث قائمة النسخ الاحتياطية","Backup list updated"))});const r=document.getElementById("btn-refresh-runs");r&&(r.onclick=async()=>{r.disabled=!0,Z=(await Ve()).slice(0,be.MAX_RUNS_DISPLAY);const c=document.getElementById("vault-runs-ledger");c&&(c.innerHTML=Ce(Z)),r.disabled=!1,R(e("تم تحديث سجل المهام","Execution history updated"))});const l=document.getElementById("btn-open-restore-wizard");l&&(l.onclick=()=>je("latest")),document.querySelectorAll(".btn-restore-target").forEach(c=>{c.onclick=()=>{je(c.getAttribute("data-filename"))}}),document.querySelectorAll(".btn-copy-cli").forEach(c=>{c.onclick=async()=>{const h=`openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass pass:"$BACKUP_ENCRYPTION_KEY" -in "${c.getAttribute("data-filename")}" | gunzip | psql "$SUPABASE_DB_URL"`;await Jt(h)?R(e("تم نسخ أمر فك التشفير إلى الحافظة","Decryption command copied to clipboard")):R(e("تعذر النسخ التلقائي، يرجى النسخ يدوياً","Could not auto-copy, please copy manually"),"error")}})}function vt(){te&&clearInterval(te);let a=0;te=setInterval(async()=>{if(typeof document<"u"&&!document.getElementById("vault-content-area")){clearInterval(te),te=null;return}if(typeof document<"u"&&document.hidden)return;a++;const t=await Ve();Z=t.slice(0,be.MAX_RUNS_DISPLAY);const n=document.getElementById("vault-runs-ledger");n&&(n.innerHTML=Ce(Z)),(!t.some(r=>r.status==="in_progress"||r.status==="queued")||a>15)&&(clearInterval(te),te=null,pt(!0).then(()=>{const r=document.getElementById("vault-content-area");if(r){const l=oe();r.innerHTML=ge(U(),l.cachedVault,l.vaultError,l.isLoading),le()}}))},be.POLL_INTERVAL_MS)}function je(a="latest"){fe("vault","Opened disaster recovery wizard modal",{targetFilename:a});const t=a==="latest"?e("أحدث نسخة تلقائية (Latest Snapshot)","Latest Automatic Snapshot"):a,n=`
+  `}function pe(){const a=document.getElementById("btn-retry-vault-fetch");a&&(a.onclick=async()=>{a.disabled=!0,a.innerHTML=`${o("refresh",13)} <span>${e("جاري التحميل...","Loading...")}</span>`,await Se(!0);const c=document.getElementById("vault-content-area");if(c){const h=de();c.innerHTML=be(U(),h.cachedVault,h.vaultError,h.isLoading),pe()}});const t=document.getElementById("btn-trigger-backup-now");t&&(t.onclick=async()=>{t.disabled=!0,t.innerHTML=`${o("refresh",13)} <span>${e("جاري البدء...","Starting...")}</span>`;try{await Zt(),R(e("تم بدء مهمة النسخ الاحتياطي بنجاح","Backup workflow started successfully")),ht()}catch(c){R(c.message||"Failed to dispatch backup","error")}finally{t.disabled=!1,t.innerHTML=`${o("upload",13)} <span>${e("نسخة فورية","Backup Now")}</span>`}});const n=document.getElementById("btn-refresh-vault");n&&(n.onclick=async()=>{n.disabled=!0,n.innerHTML=`${o("refresh",13)} <span>${e("جاري التحديث...","Refreshing...")}</span>`,await Se(!0);const c=document.getElementById("vault-content-area");if(c){const x=de();c.innerHTML=be(U(),x.cachedVault,x.vaultError,x.isLoading),pe()}const h=de();h.vaultError?R(h.vaultError,"error"):R(e("تم تحديث قائمة النسخ الاحتياطية","Backup list updated"))});const l=document.getElementById("btn-refresh-runs");l&&(l.onclick=async()=>{l.disabled=!0,ae=(await qe()).slice(0,he.MAX_RUNS_DISPLAY);const c=document.getElementById("vault-runs-ledger");c&&(c.innerHTML=Ce(ae)),l.disabled=!1,R(e("تم تحديث سجل المهام","Execution history updated"))});const d=document.getElementById("btn-open-restore-wizard");d&&(d.onclick=()=>Fe("latest")),document.querySelectorAll(".btn-restore-target").forEach(c=>{c.onclick=()=>{Fe(c.getAttribute("data-filename"))}}),document.querySelectorAll(".btn-copy-cli").forEach(c=>{c.onclick=async()=>{const h=`openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass pass:"$BACKUP_ENCRYPTION_KEY" -in "${c.getAttribute("data-filename")}" | gunzip | psql "$SUPABASE_DB_URL"`;await ta(h)?R(e("تم نسخ أمر فك التشفير إلى الحافظة","Decryption command copied to clipboard")):R(e("تعذر النسخ التلقائي، يرجى النسخ يدوياً","Could not auto-copy, please copy manually"),"error")}})}function ht(){ie&&clearInterval(ie);let a=0;ie=setInterval(async()=>{if(typeof document<"u"&&!document.getElementById("vault-content-area")){clearInterval(ie),ie=null;return}if(typeof document<"u"&&document.hidden)return;a++;const t=await qe();ae=t.slice(0,he.MAX_RUNS_DISPLAY);const n=document.getElementById("vault-runs-ledger");n&&(n.innerHTML=Ce(ae)),(!t.some(l=>l.status==="in_progress"||l.status==="queued")||a>15)&&(clearInterval(ie),ie=null,bt(!0).then(()=>{const l=document.getElementById("vault-content-area");if(l){const d=de();l.innerHTML=be(U(),d.cachedVault,d.vaultError,d.isLoading),pe()}}))},he.POLL_INTERVAL_MS)}function Fe(a="latest"){ye("vault","Opened disaster recovery wizard modal",{targetFilename:a});const t=a==="latest"?e("أحدث نسخة تلقائية (Latest Snapshot)","Latest Automatic Snapshot"):a,n=`
     <div class="restore-wizard-dialog">
       <div class="vault-target-bar">
         <span class="vault-target-label">${e("الأرشيف المستهدف:","Target Snapshot:")}</span>
@@ -923,10 +923,10 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
 
       <div id="restore-live-feedback" class="vault-live-feedback" style="display:none;"></div>
     </div>
-  `,r=document.getElementById("modal-root");if(!r){console.error("[Vault] modal-root element not found in DOM");return}r.innerHTML=He(e("معالج استعادة النسخ الاحتياطية","Backup Recovery Wizard"),e("فحص سلامة الأرشيف المشفر أو استعادة قاعدة البيانات","Verify archive integrity or restore database snapshot"),n,"restore-wizard","modal-lg");const l=document.getElementById("mode-dryrun"),c=document.getElementById("mode-real"),h=document.getElementById("real-confirm-box"),x=document.getElementById("hold-btn-text"),y=document.getElementById("btn-hold-restore"),A=document.getElementById("vault-hold-hint");if(!l||!c||!y){console.warn("[Vault] Wizard modal elements not ready in DOM");return}const T=()=>{const m=l.checked;h&&(h.style.display=m?"none":"block"),y.classList.toggle("is-danger",!m),x&&(m?x.innerHTML=`${o("shield",15)} <span>${e("اضغط مطولاً لبدء الفحص التجريبي (3.5 ثوانٍ)","Hold 3.5s to Run Verification")}</span>`:x.innerHTML=`${o("alert",15)} <span>${e("اضغط مطولاً لتأكيد الاستعادة الفعلية (3.5 ثوانٍ)","Hold 3.5s to Execute Live Restore")}</span>`)};l.onchange=T,c.onchange=T;const k=document.getElementById("hold-progress-bar");let $=0,E=0,N=0;const v=()=>{y.classList.add("is-shaking"),A&&(A.style.color="var(--amber)",A.textContent=e("يجب الاستمرار في الضغط لمدة 3.5 ثوانٍ لتأكيد العملية","Keep pressing and hold for 3.5s to confirm")),setTimeout(()=>{y.classList.remove("is-shaking"),A&&(A.style.color="var(--muted)",A.textContent=e("يتطلب الضغط المطول لمنع التشغيل غير المقصود.","Press and hold for 3.5 seconds to prevent accidental execution."))},1200)},w=m=>{const b=l.checked;if(!b&&(document.getElementById("input-confirm-phrase")?.value||"").trim()!=="RESTORE_PRODUCTION_DATABASE"){R(e("يرجى كتابة عبارة التأكيد RESTORE_PRODUCTION_DATABASE أولاً","Please enter confirmation phrase first"),"error");return}m.touches&&m.touches[0]&&(E=m.touches[0].clientX,N=m.touches[0].clientY),$=Date.now(),xe=0,k.style.width="0%",J=setInterval(()=>{if(!y.isConnected){clearInterval(J),J=null;return}const C=Date.now()-$;xe=Math.min(C/be.HOLD_LATCH_MS*100,100),k.style.width=xe+"%",xe>=100&&(clearInterval(J),J=null,k.style.width="0%",Kt(a,b))},50)},I=()=>{if(J){const m=Date.now()-$;clearInterval(J),J=null,k.style.width="0%",m>30&&m<800&&v()}},D=m=>{if(!J||!m.touches||!m.touches[0])return;const b=Math.abs(m.touches[0].clientX-E),C=Math.abs(m.touches[0].clientY-N);(b>10||C>10)&&I()};y.addEventListener("mousedown",w),y.addEventListener("mouseup",I),y.addEventListener("mouseleave",I),y.addEventListener("touchstart",w,{passive:!0}),y.addEventListener("touchmove",D,{passive:!0}),y.addEventListener("touchend",I),y.addEventListener("touchcancel",I)}async function Kt(a,t){const n=document.getElementById("restore-live-feedback"),r=document.getElementById("btn-hold-restore");r&&(r.disabled=!0),n&&(n.style.display="block",n.innerHTML=`
+  `,l=document.getElementById("modal-root");if(!l){console.error("[Vault] modal-root element not found in DOM");return}l.innerHTML=We(e("معالج استعادة النسخ الاحتياطية","Backup Recovery Wizard"),e("فحص سلامة الأرشيف المشفر أو استعادة قاعدة البيانات","Verify archive integrity or restore database snapshot"),n,"restore-wizard","modal-lg");const d=document.getElementById("mode-dryrun"),c=document.getElementById("mode-real"),h=document.getElementById("real-confirm-box"),x=document.getElementById("hold-btn-text"),y=document.getElementById("btn-hold-restore"),A=document.getElementById("vault-hold-hint");if(!d||!c||!y){console.warn("[Vault] Wizard modal elements not ready in DOM");return}const T=()=>{const m=d.checked;h&&(h.style.display=m?"none":"block"),y.classList.toggle("is-danger",!m),x&&(m?x.innerHTML=`${o("shield",15)} <span>${e("اضغط مطولاً لبدء الفحص التجريبي (3.5 ثوانٍ)","Hold 3.5s to Run Verification")}</span>`:x.innerHTML=`${o("alert",15)} <span>${e("اضغط مطولاً لتأكيد الاستعادة الفعلية (3.5 ثوانٍ)","Hold 3.5s to Execute Live Restore")}</span>`)};d.onchange=T,c.onchange=T;const k=document.getElementById("hold-progress-bar");let $=0,E=0,N=0;const v=()=>{y.classList.add("is-shaking"),A&&(A.style.color="var(--amber)",A.textContent=e("يجب الاستمرار في الضغط لمدة 3.5 ثوانٍ لتأكيد العملية","Keep pressing and hold for 3.5s to confirm")),setTimeout(()=>{y.classList.remove("is-shaking"),A&&(A.style.color="var(--muted)",A.textContent=e("يتطلب الضغط المطول لمنع التشغيل غير المقصود.","Press and hold for 3.5 seconds to prevent accidental execution."))},1200)},w=m=>{const b=d.checked;if(!b&&(document.getElementById("input-confirm-phrase")?.value||"").trim()!=="RESTORE_PRODUCTION_DATABASE"){R(e("يرجى كتابة عبارة التأكيد RESTORE_PRODUCTION_DATABASE أولاً","Please enter confirmation phrase first"),"error");return}m.touches&&m.touches[0]&&(E=m.touches[0].clientX,N=m.touches[0].clientY),$=Date.now(),we=0,k.style.width="0%",X=setInterval(()=>{if(!y.isConnected){clearInterval(X),X=null;return}const _=Date.now()-$;we=Math.min(_/he.HOLD_LATCH_MS*100,100),k.style.width=we+"%",we>=100&&(clearInterval(X),X=null,k.style.width="0%",aa(a,b))},50)},I=()=>{if(X){const m=Date.now()-$;clearInterval(X),X=null,k.style.width="0%",m>30&&m<800&&v()}},D=m=>{if(!X||!m.touches||!m.touches[0])return;const b=Math.abs(m.touches[0].clientX-E),_=Math.abs(m.touches[0].clientY-N);(b>10||_>10)&&I()};y.addEventListener("mousedown",w),y.addEventListener("mouseup",I),y.addEventListener("mouseleave",I),y.addEventListener("touchstart",w,{passive:!0}),y.addEventListener("touchmove",D,{passive:!0}),y.addEventListener("touchend",I),y.addEventListener("touchcancel",I)}async function aa(a,t){const n=document.getElementById("restore-live-feedback"),l=document.getElementById("btn-hold-restore");l&&(l.disabled=!0),n&&(n.style.display="block",n.innerHTML=`
       <div class="vault-feedback-line is-teal">${o("refresh",13)} <span>${e("جاري إرسال طلب الاستعادة إلى GitHub Actions...","Dispatching recovery workflow to GitHub Actions...")}</span></div>
       <div class="vault-feedback-meta">${e("الوضع:","Mode:")} ${t?"DRY_RUN":"PRODUCTION_RESTORE"}</div>
-    `);try{fe("vault","Triggering restore API call",{backupFilename:a,isDryRun:t}),await Yt({backupFilename:a,dryRun:t,confirmationPhrase:t?"DRY_RUN_REHEARSAL":"RESTORE_PRODUCTION_DATABASE"}),n&&(n.innerHTML+=`
+    `);try{ye("vault","Triggering restore API call",{backupFilename:a,isDryRun:t}),await ea({backupFilename:a,dryRun:t,confirmationPhrase:t?"DRY_RUN_REHEARSAL":"RESTORE_PRODUCTION_DATABASE"}),n&&(n.innerHTML+=`
         <div class="vault-feedback-line is-teal" style="margin-top:8px;">${o("check",13)} <span>${e("تم بدء المسار السحابي بنجاح.","Workflow started successfully.")}</span></div>
         <div style="margin-top:10px;">
           <a href="https://github.com/ahmad0105/Darc-design-team/actions/workflows/database-restore.yml" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-soft">
@@ -934,20 +934,20 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
             ${o("external",11)}
           </a>
         </div>
-      `),R(e("تم بدء عملية الاستعادة بنجاح","Recovery workflow started")),vt()}catch(l){n&&(n.innerHTML+=`
-        <div class="vault-feedback-line is-red" style="margin-top:8px;">${o("alert",13)} <span>${e("تعذر الإطلاق:","Error:")} ${s(l.message)}</span></div>
-      `),R(l.message||"Error triggering restore","error")}finally{r&&(r.disabled=!1)}}var va=Te({FULL_PERMISSIONS_CATALOG:()=>xt,canAccessSettingsSection:()=>G,ensureAdminPasskeysLoaded:()=>ht,exportAuditLogsXLS:()=>ta,fetchAuthDevices:()=>yt,fetchFullAuditHistory:()=>sa,fetchNotificationChannelsStatus:()=>bt,isBrowserNotificationsPrefEnabled:()=>ft,openRoleModal:()=>na,openUserModal:()=>oa,printAuditReport:()=>aa,renderSettings:()=>ia,renderTeam:()=>ea,renderUserActivityCell:()=>$t,revokeAuthDevice:()=>Zt,setBrowserNotificationsPref:()=>Qt}),mt="darc_browser_notifications_enabled",gt="darc_notif_channels_cache";function ft(){try{return typeof localStorage>"u"?!0:localStorage.getItem(mt)!=="false"}catch{return!0}}function Qt(a){try{typeof localStorage<"u"&&localStorage.setItem(mt,a?"true":"false")}catch{}}var j=null;try{if(typeof sessionStorage<"u"){const a=sessionStorage.getItem(gt);a&&(j=JSON.parse(a))}}catch{}var Ue=0,pe=null;function we(a,t=!1){const n=a?.channels||null;return[{key:"inApp",titleAr:"التنبيهات داخل المنصة",titleEn:"In-App Alerts",fallbackConnected:!0,defaultProviderAr:"المزامنة اللحظية (Realtime)",defaultProviderEn:"Realtime Engine"},{key:"whatsapp",titleAr:"تنبيهات واتساب المباشرة",titleEn:"WhatsApp Direct Alerts",fallbackConnected:!1,defaultProviderAr:"Baileys / Webhook",defaultProviderEn:"Baileys / Webhook"},{key:"email",titleAr:"بريد الإشعارات السحابي",titleEn:"Email Gateway",fallbackConnected:!1,defaultProviderAr:"Resend Cloud API",defaultProviderEn:"Resend Cloud API"}].map(r=>{const l=n?.[r.key]||null;if(!l&&t)return`
+      `),R(e("تم بدء عملية الاستعادة بنجاح","Recovery workflow started")),ht()}catch(d){n&&(n.innerHTML+=`
+        <div class="vault-feedback-line is-red" style="margin-top:8px;">${o("alert",13)} <span>${e("تعذر الإطلاق:","Error:")} ${s(d.message)}</span></div>
+      `),R(d.message||"Error triggering restore","error")}finally{l&&(l.disabled=!1)}}var ha=De({FULL_PERMISSIONS_CATALOG:()=>Tt,canAccessSettingsSection:()=>J,ensureAdminPasskeysLoaded:()=>St,exportAuditLogsXLS:()=>ra,fetchAuthDevices:()=>kt,fetchFullAuditHistory:()=>da,fetchNotificationChannelsStatus:()=>At,focusDiagnosticIncident:()=>mt,isBrowserNotificationsPrefEnabled:()=>wt,openRoleModal:()=>pa,openUserModal:()=>ua,printAuditReport:()=>la,renderSettings:()=>ca,renderTeam:()=>oa,renderUserActivityCell:()=>Et,revokeAuthDevice:()=>na,setBrowserNotificationsPref:()=>sa}),$t="darc_browser_notifications_enabled",xt="darc_notif_channels_cache";function wt(){try{return typeof localStorage>"u"?!0:localStorage.getItem($t)!=="false"}catch{return!0}}function sa(a){try{typeof localStorage<"u"&&localStorage.setItem($t,a?"true":"false")}catch{}}var j=null;try{if(typeof sessionStorage<"u"){const a=sessionStorage.getItem(xt);a&&(j=JSON.parse(a))}}catch{}var Oe=0,me=null;function Ae(a,t=!1){const n=a?.channels||null;return[{key:"inApp",titleAr:"التنبيهات داخل المنصة",titleEn:"In-App Alerts",fallbackConnected:!0,defaultProviderAr:"المزامنة اللحظية (Realtime)",defaultProviderEn:"Realtime Engine"},{key:"whatsapp",titleAr:"تنبيهات واتساب المباشرة",titleEn:"WhatsApp Direct Alerts",fallbackConnected:!1,defaultProviderAr:"Baileys / Webhook",defaultProviderEn:"Baileys / Webhook"},{key:"email",titleAr:"بريد الإشعارات السحابي",titleEn:"Email Gateway",fallbackConnected:!1,defaultProviderAr:"Resend Cloud API",defaultProviderEn:"Resend Cloud API"}].map(l=>{const d=n?.[l.key]||null;if(!d&&t)return`
         <div class="channel-status-card is-loading">
           <div class="channel-status-top">
-            <span class="channel-status-label">${e(r.titleAr,r.titleEn)}</span>
+            <span class="channel-status-label">${e(l.titleAr,l.titleEn)}</span>
             <span class="channel-status-pill is-checking">${e("جاري الفحص...","Checking...")}</span>
           </div>
-          <div class="channel-status-reason">${e(r.defaultProviderAr,r.defaultProviderEn)}</div>
+          <div class="channel-status-reason">${e(l.defaultProviderAr,l.defaultProviderEn)}</div>
         </div>
-      `;const c=l?!!(l.connected&&l.active):r.fallbackConnected,h=c?e("متصل ونشط","Connected"):l?.status==="disabled"?e("معطّل","Disabled"):l?.status==="unconfigured"?e("غير مهيّأ","Unconfigured"):e("غير متصل","Disconnected"),x=l?e(l.reasonAr||r.defaultProviderAr,l.reasonEn||r.defaultProviderEn):e("تعذر التحقق من حالة القناة","Unable to verify channel status");return`
+      `;const c=d?!!(d.connected&&d.active):l.fallbackConnected,h=c?e("متصل ونشط","Connected"):d?.status==="disabled"?e("معطّل","Disabled"):d?.status==="unconfigured"?e("غير مهيّأ","Unconfigured"):e("غير متصل","Disconnected"),x=d?e(d.reasonAr||l.defaultProviderAr,d.reasonEn||l.defaultProviderEn):e("تعذر التحقق من حالة القناة","Unable to verify channel status");return`
       <div class="channel-status-card ${c?"is-connected":"is-disconnected"}">
         <div class="channel-status-top">
-          <span class="channel-status-label">${e(r.titleAr,r.titleEn)}</span>
+          <span class="channel-status-label">${e(l.titleAr,l.titleEn)}</span>
           <span class="channel-status-pill ${c?"is-connected":"is-disconnected"}">
             ${c?o("check",12):o("close",12)}
             <span>${s(h)}</span>
@@ -955,31 +955,31 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         </div>
         <div class="channel-status-reason">${s(x)}</div>
       </div>
-    `}).join("")}async function bt(a=!1){return!a&&j&&Date.now()-Ue<25e3?j:(pe&&!a||(pe=F(a?"/api/notifications/channels-status?refresh=1":"/api/notifications/channels-status",{silent:!0}).then(t=>{if(t&&t.channels){const n=j?JSON.stringify(j.channels):"",r=JSON.stringify(t.channels);j=t,Ue=Date.now();try{typeof sessionStorage<"u"&&sessionStorage.setItem(gt,JSON.stringify(t))}catch{}if(typeof document<"u"&&d.view==="settings"&&d.settingsSection==="notifications"){const l=document.getElementById("settings-channels-matrix");l&&(n!==r||l.querySelector(".is-checking"))&&(l.innerHTML=we(j,!1))}}else if(typeof document<"u"&&d.view==="settings"&&d.settingsSection==="notifications"){const n=document.getElementById("settings-channels-matrix");n&&n.querySelector(".is-checking")&&(n.innerHTML=we(j,!1))}return j}).catch(()=>{if(typeof document<"u"&&d.view==="settings"&&d.settingsSection==="notifications"){const t=document.getElementById("settings-channels-matrix");t&&(!j||t.querySelector(".is-checking"))&&(t.innerHTML=we(j,!1))}return j}).finally(()=>{pe=null})),pe)}var _=null,Fe=0,ue=null;typeof window<"u"&&window.addEventListener("darc:session-cleared",()=>{j=null,Ue=0,pe=null,_=null,Fe=0,ue=null});function Xt(a=""){const t=String(a||"").toLowerCase();return t==="passkey"?e("مفتاح مرور (Passkey)","Passkey"):t==="passkey_2fa"?e("كلمة مرور + Passkey 2FA","Password + Passkey 2FA"):t==="password_reset"?e("استعادة كلمة المرور","Password Reset"):t==="invite_activate"?e("تفعيل الدعوة","Account Activation"):e("كلمة المرور","Password")}function Se(a,t=!1){if(!a&&t)return`
+    `}).join("")}async function At(a=!1){return!a&&j&&Date.now()-Oe<25e3?j:(me&&!a||(me=F(a?"/api/notifications/channels-status?refresh=1":"/api/notifications/channels-status",{silent:!0}).then(t=>{if(t&&t.channels){const n=j?JSON.stringify(j.channels):"",l=JSON.stringify(t.channels);j=t,Oe=Date.now();try{typeof sessionStorage<"u"&&sessionStorage.setItem(xt,JSON.stringify(t))}catch{}if(typeof document<"u"&&r.view==="settings"&&r.settingsSection==="notifications"){const d=document.getElementById("settings-channels-matrix");d&&(n!==l||d.querySelector(".is-checking"))&&(d.innerHTML=Ae(j,!1))}}else if(typeof document<"u"&&r.view==="settings"&&r.settingsSection==="notifications"){const n=document.getElementById("settings-channels-matrix");n&&n.querySelector(".is-checking")&&(n.innerHTML=Ae(j,!1))}return j}).catch(()=>{if(typeof document<"u"&&r.view==="settings"&&r.settingsSection==="notifications"){const t=document.getElementById("settings-channels-matrix");t&&(!j||t.querySelector(".is-checking"))&&(t.innerHTML=Ae(j,!1))}return j}).finally(()=>{me=null})),me)}var L=null,He=0,ge=null;typeof window<"u"&&window.addEventListener("darc:session-cleared",()=>{j=null,Oe=0,me=null,L=null,He=0,ge=null});function ia(a=""){const t=String(a||"").toLowerCase();return t==="passkey"?e("مفتاح مرور (Passkey)","Passkey"):t==="passkey_2fa"?e("كلمة مرور + Passkey 2FA","Password + Passkey 2FA"):t==="password_reset"?e("استعادة كلمة المرور","Password Reset"):t==="invite_activate"?e("تفعيل الدعوة","Account Activation"):e("كلمة المرور","Password")}function Ee(a,t=!1){if(!a&&t)return`
       <div class="security-devices-loading">
         <div class="security-device-skeleton"></div>
         <div class="security-device-skeleton"></div>
       </div>
     `;const n=Array.isArray(a?.devices)?a.devices:[];return n.length?`
     <div class="security-devices-list">
-      ${n.map(r=>{const l=String(r.deviceType||"desktop").toLowerCase(),c=l==="mobile"?"phone":l==="tablet"?"layers":"grid",h=r.deviceLabel||`${r.browser||"Browser"} on ${r.os||"OS"}`,x=r.location||[r.city,r.country].filter(Boolean).join(", ")||e("موقع غير محدد","Unknown location"),y=r.lastSeenAt?Oe(r.lastSeenAt):null,A=(y&&typeof y=="object"?y.full:y)||e("الآن","Just now");return`
-          <div class="security-device-row ${r.isCurrent?"is-current":""}">
+      ${n.map(l=>{const d=String(l.deviceType||"desktop").toLowerCase(),c=d==="mobile"?"phone":d==="tablet"?"layers":"grid",h=l.deviceLabel||`${l.browser||"Browser"} on ${l.os||"OS"}`,x=l.location||[l.city,l.country].filter(Boolean).join(", ")||e("موقع غير محدد","Unknown location"),y=l.lastSeenAt?Ve(l.lastSeenAt):null,A=(y&&typeof y=="object"?y.full:y)||e("الآن","Just now");return`
+          <div class="security-device-row ${l.isCurrent?"is-current":""}">
             <div class="security-device-main">
-              <div class="security-device-icon ${r.isCurrent?"is-current":""}">
+              <div class="security-device-icon ${l.isCurrent?"is-current":""}">
                 ${o(c,18)}
               </div>
               <div class="security-device-info">
                 <div class="security-device-title-row">
                   <strong class="security-device-name">${s(h)}</strong>
-                  ${r.isCurrent?`
+                  ${l.isCurrent?`
                     <span class="security-current-badge">
                       ${o("check",11)} ${e("هذا الجهاز الحالي","Current Device")}
                     </span>
                   `:""}
-                  <span class="security-method-badge">${s(Xt(r.authMethod))}</span>
+                  <span class="security-method-badge">${s(ia(l.authMethod))}</span>
                 </div>
                 <div class="security-device-meta">
-                  <span class="security-device-ip" dir="ltr">${s(r.maskedIp||"***.***.***.***")}</span>
+                  <span class="security-device-ip" dir="ltr">${s(l.maskedIp||"***.***.***.***")}</span>
                   <span class="security-meta-sep">·</span>
                   <span class="security-device-loc">${o("pin",11)} ${s(x)}</span>
                   <span class="security-meta-sep">·</span>
@@ -988,10 +988,10 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
               </div>
             </div>
             <div class="security-device-actions">
-              ${r.isCurrent?`
-                <span class="security-active-dot">${V("active")} ${e("نشط الآن","Active now")}</span>
+              ${l.isCurrent?`
+                <span class="security-active-dot">${G("active")} ${e("نشط الآن","Active now")}</span>
               `:`
-                <button type="button" class="btn btn-ghost btn-sm security-revoke-btn" data-action="revoke-auth-device" data-device-id="${s(r.id)}" title="${e("إنهاء جلسة هذا الجهاز","Revoke this device session")}">
+                <button type="button" class="btn btn-ghost btn-sm security-revoke-btn" data-action="revoke-auth-device" data-device-id="${s(l.id)}" title="${e("إنهاء جلسة هذا الجهاز","Revoke this device session")}">
                   ${o("logout",13)} ${e("إنهاء الجلسة","Revoke")}
                 </button>
               `}
@@ -1007,7 +1007,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <p>${e("ستظهر هنا الأجهزة التي تم تسجيل الدخول منها إلى حسابك فور توثيق الجلسة.","Verified devices signed into your account will appear here automatically.")}</p>
         </div>
       </div>
-    `}async function yt(a=!1){return!a&&_&&Date.now()-Fe<25e3?_:(ue&&!a||(ue=F("/api/auth/devices",{silent:!0}).then(t=>{if(t&&Array.isArray(t.devices)){const n=_?JSON.stringify(_.devices):"",r=JSON.stringify(t.devices);if(_=t,Fe=Date.now(),n!==r&&typeof document<"u"&&d.view==="settings"&&d.settingsSection==="security"){const l=document.getElementById("security-recent-devices-container");l&&(l.innerHTML=Se(_,!1));const c=document.getElementById("security-devices-count");c&&(c.textContent=String(t.devices.length))}}return _}).catch(()=>{if(typeof document<"u"&&d.view==="settings"&&d.settingsSection==="security"){const t=document.getElementById("security-recent-devices-container");t&&!_&&(t.innerHTML=Se({devices:[]},!1))}return _}).finally(()=>{ue=null})),ue)}async function Zt(a){if(a&&(await F(`/api/auth/devices/${encodeURIComponent(a)}`,{method:"DELETE"}),_&&Array.isArray(_.devices)&&(_={..._,devices:_.devices.filter(t=>t.id!==a)}),typeof document<"u")){const t=document.getElementById("security-recent-devices-container");t&&(t.innerHTML=Se(_,!1));const n=document.getElementById("security-devices-count");n&&_?.devices&&(n.textContent=String(_.devices.length))}}function ht(a=!1){!O()||U()||!a&&(Array.isArray(d._adminPasskeys)||d._adminPasskeysLoading)||(d._adminPasskeysLoading=!0,F("/api/auth/passkeys",{silent:!0}).then(t=>{d._adminPasskeys=Array.isArray(t?.passkeys)?t.passkeys:[],d._requirePasskey2fa=!!t?.requirePasskey2fa}).catch(()=>{d._adminPasskeys=[]}).finally(()=>{d._adminPasskeysLoading=!1,typeof window<"u"&&typeof window.renderView=="function"&&d.view==="settings"&&d.settingsSection==="security"&&window.renderView(!0)}))}function ea(){if(!O()&&!M("manage_users"))return`<section class="panel"><div class="empty">${o("alert",18)}<span>${e("غير مصرح لك بعرض هذه الصفحة.","You are not authorized to view this page.")}</span></div></section>`;const a=d.data?.user?.id;let t=(d.data?.users||[]).filter(n=>n.status!=="inactive");return a!=="usr_ahmad"?t=t.filter(n=>n.id!=="usr_ahmad"):t=[...t].sort((n,r)=>n.id==="usr_ahmad"?-1:r.id==="usr_ahmad"?1:0),`
+    `}async function kt(a=!1){return!a&&L&&Date.now()-He<25e3?L:(ge&&!a||(ge=F("/api/auth/devices",{silent:!0}).then(t=>{if(t&&Array.isArray(t.devices)){const n=L?JSON.stringify(L.devices):"",l=JSON.stringify(t.devices);if(L=t,He=Date.now(),n!==l&&typeof document<"u"&&r.view==="settings"&&r.settingsSection==="security"){const d=document.getElementById("security-recent-devices-container");d&&(d.innerHTML=Ee(L,!1));const c=document.getElementById("security-devices-count");c&&(c.textContent=String(t.devices.length))}}return L}).catch(()=>{if(typeof document<"u"&&r.view==="settings"&&r.settingsSection==="security"){const t=document.getElementById("security-recent-devices-container");t&&!L&&(t.innerHTML=Ee({devices:[]},!1))}return L}).finally(()=>{ge=null})),ge)}async function na(a){if(a&&(await F(`/api/auth/devices/${encodeURIComponent(a)}`,{method:"DELETE"}),L&&Array.isArray(L.devices)&&(L={...L,devices:L.devices.filter(t=>t.id!==a)}),typeof document<"u")){const t=document.getElementById("security-recent-devices-container");t&&(t.innerHTML=Ee(L,!1));const n=document.getElementById("security-devices-count");n&&L?.devices&&(n.textContent=String(L.devices.length))}}function St(a=!1){!H()||U()||!a&&(Array.isArray(r._adminPasskeys)||r._adminPasskeysLoading)||(r._adminPasskeysLoading=!0,F("/api/auth/passkeys",{silent:!0}).then(t=>{r._adminPasskeys=Array.isArray(t?.passkeys)?t.passkeys:[],r._requirePasskey2fa=!!t?.requirePasskey2fa}).catch(()=>{r._adminPasskeys=[]}).finally(()=>{r._adminPasskeysLoading=!1,typeof window<"u"&&typeof window.renderView=="function"&&r.view==="settings"&&r.settingsSection==="security"&&window.renderView(!0)}))}function oa(){if(!H()&&!M("manage_users"))return`<section class="panel"><div class="empty">${o("alert",18)}<span>${e("غير مصرح لك بعرض هذه الصفحة.","You are not authorized to view this page.")}</span></div></section>`;const a=r.data?.user?.id;let t=(r.data?.users||[]).filter(n=>n.status!=="inactive");return a!=="usr_ahmad"?t=t.filter(n=>n.id!=="usr_ahmad"):t=[...t].sort((n,l)=>n.id==="usr_ahmad"?-1:l.id==="usr_ahmad"?1:0),`
     <div class="page-head">
       <div>
         <p class="eyebrow">${e("الأشخاص والمسؤوليات","PEOPLE & OWNERSHIP")}</p>
@@ -1015,44 +1015,44 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         <p>${e("كل عضو يعرف دوره، مسؤولياته، وما يحتاج إغلاقه بعد ذلك.","Every member has a clear role, responsibility, and next action.")}</p>
       </div>
       <div class="page-actions">
-        ${O()||M("manage_users")?`<button class="btn btn-primary" data-action="new-user">${o("plus",15)} ${f("addMember")}</button>`:""}
+        ${H()||M("manage_users")?`<button class="btn btn-primary" data-action="new-user">${o("plus",15)} ${f("addMember")}</button>`:""}
       </div>
     </div>
     <div class="team-grid">
-      ${t.map(n=>{const r=Et(n.id,d.data?.tasks||[]),l=n.id==="usr_ahmad";return`
-          <article class="member-card ${n.id===a?"is-current":""} ${l?"system-developer-card":""}">
+      ${t.map(n=>{const l=Pt(n.id,r.data?.tasks||[]),d=n.id==="usr_ahmad";return`
+          <article class="member-card ${n.id===a?"is-current":""} ${d?"system-developer-card":""}">
             <div class="member-card-head">
               <div class="member-card-person">
-                ${Me(n,"avatar-lg")}
+                ${Ne(n,"avatar-lg")}
                 <div class="member-card-person-copy">
                   <strong>${s(e(n.name,n.nameEn||n.name))}</strong>
-                  <span>${s(e(n.jobTitleAr||(l?"المبرمج / مدير النظام":""),n.jobTitleEn||n.jobTitleAr||""))}</span>
+                  <span>${s(e(n.jobTitleAr||(d?"المبرمج / مدير النظام":""),n.jobTitleEn||n.jobTitleAr||""))}</span>
                 </div>
               </div>
-              ${l?`<span class="stealth-dev-badge">${o("shield",12)} ${e("مدير ومطور النظام","Super Admin & Dev")}</span>`:Tt()&&n.id!==d.data?.user?.id?`<button class="member-menu" data-action="open-user" data-user-id="${s(n.id)}">${o("more",15)}</button>`:""}
+              ${d?`<span class="stealth-dev-badge">${o("shield",12)} ${e("مدير ومطور النظام","Super Admin & Dev")}</span>`:Mt()&&n.id!==r.data?.user?.id?`<button class="member-menu" data-action="open-user" data-user-id="${s(n.id)}">${o("more",15)}</button>`:""}
             </div>
             <div class="member-card-role">
-              <span class="status-badge ${n.status==="active"?"done":"not_started"}">${s(ie(n))}</span>
+              <span class="status-badge ${n.status==="active"?"done":"not_started"}">${s(re(n))}</span>
             </div>
             <div class="member-card-stats">
-              <span>${f("progress")} <strong>${r.progress}%</strong></span>
-              <span>${r.tasks} ${f("tasks")}</span>
+              <span>${f("progress")} <strong>${l.progress}%</strong></span>
+              <span>${l.tasks} ${f("tasks")}</span>
             </div>
             <div class="member-email">${n.email?s(n.email):f("noEmail")}</div>
           </article>
         `}).join("")}
     </div>
-  `}function $t(a){const t=a.lastActiveAt||a.customFields?.lastActiveAt,n=a.lastLoginAt||a.customFields?.lastLoginAt;if(!t&&!n)return`<span class="activity-never">${e("لم يسجل دخول بعد","Never logged in")}</span>`;const r=Date.now(),l=t?new Date(t).getTime():0,c=a.id===d.data?.user?.id?0:l&&!isNaN(l)?Math.floor((r-l)/6e4):999999,h=c>=0&&c<=5;let x="";if(h)x=`<span class="activity-pill online"><span class="activity-dot online"></span> ${e("نشط الآن","Online")}</span>`;else if(c<60)x=`<span class="activity-pill recent"><span class="activity-dot recent"></span> ${e(`منذ ${c} دقيقة`,`${c}m ago`)}</span>`;else if(c<1440){const A=Math.floor(c/60);x=`<span class="activity-pill idle"><span class="activity-dot idle"></span> ${e(`منذ ${A} ساعة`,`${A}h ago`)}</span>`}else l>0&&(x=`<span class="activity-pill idle"><span class="activity-dot idle"></span> ${ye(t,!1)}</span>`);const y=n?`<span class="activity-sub" title="${s(n)}">${e("دخول:","Login:")} ${ye(n,!0)}</span>`:"";return`<div class="activity-wrapper">${x}${y}</div>`}function We(a){return Oe(a,{includeSeconds:!0})}function Ee(a){const t=a.action||"",n=a.entityType||a.entity_type||"",r=a.details||{};let l="badge-neutral",c=t,h=n;t==="login"?(l="badge-teal",c=e("تسجيل دخول","Sign In"),h=e("جلسة نظام","System Session")):t==="create"?(l="badge-mint",c=e("إنشاء جديد","Created")):t==="update"?(l="badge-blue",c=e("تعديل بيانات","Updated")):t==="delete"?(l="badge-red",c=e("نقل للمهملات","Moved to Trash")):t==="status_change"?(l="badge-amber",c=e("تغيير حالة","Status Changed")):t==="export_report"?(l="badge-teal",c=e("تصدير تقرير","Exported Report")):t==="restore"?(l="badge-mint",c=e("استعادة","Restored")):t==="purge"?(l="badge-danger",c=e("حذف نهائي","Purged")):t==="invite"&&(l="badge-blue",c=e("دعوة مستخدم","Invite Sent")),n==="task"?h=e("مهمة","Task"):n==="project"?h=e("مشروع","Project"):n==="document"?h=e("مستند","Document"):n==="user"?h=e("مستخدم","User"):n==="report"?h=e("تقرير","Report"):n==="role"&&(h=e("دور وصلاحيات","Role"));let x="—";return r.title||r.name?x=`<strong>${s(r.title||r.name)}</strong>`:t==="status_change"&&(r.oldStatus||r.newStatus)?x=`<span>${s(re(r.oldStatus))} → <strong>${s(re(r.newStatus))}</strong></span>`:a.entityId&&(x=`<code style="font-size:11px;color:var(--muted);">${s(a.entityId)}</code>`),{badgeClass:l,actionLabel:c,entityLabel:h,detailHtml:x}}function ta(a=null){if(!M("view_audit_logs")&&!O()){R(e("ليس لديك صلاحية لتصدير سجل الرقابة.","You do not have permission to export audit logs."),!0);return}const t=a||d._lastFilteredAuditLogs||d.data?.auditLogs||[];if(!t.length){R(e("لا توجد عمليات لتصديرها.","No logs to export."),!0);return}const n=kt(),r=n.displayName,l=n.logoUrl,c=d.data?.user||{},h=e(c.name,c.nameEn||c.name)||"Admin",x=et(),y=tt();let A=`
+  `}function Et(a){const t=a.lastActiveAt||a.customFields?.lastActiveAt,n=a.lastLoginAt||a.customFields?.lastLoginAt;if(!t&&!n)return`<span class="activity-never">${e("لم يسجل دخول بعد","Never logged in")}</span>`;const l=Date.now(),d=t?new Date(t).getTime():0,c=a.id===r.data?.user?.id?0:d&&!isNaN(d)?Math.floor((l-d)/6e4):999999,h=c>=0&&c<=5;let x="";if(h)x=`<span class="activity-pill online"><span class="activity-dot online"></span> ${e("نشط الآن","Online")}</span>`;else if(c<60)x=`<span class="activity-pill recent"><span class="activity-dot recent"></span> ${e(`منذ ${c} دقيقة`,`${c}m ago`)}</span>`;else if(c<1440){const A=Math.floor(c/60);x=`<span class="activity-pill idle"><span class="activity-dot idle"></span> ${e(`منذ ${A} ساعة`,`${A}h ago`)}</span>`}else d>0&&(x=`<span class="activity-pill idle"><span class="activity-dot idle"></span> ${$e(t,!1)}</span>`);const y=n?`<span class="activity-sub" title="${s(n)}">${e("دخول:","Login:")} ${$e(n,!0)}</span>`:"";return`<div class="activity-wrapper">${x}${y}</div>`}function Ye(a){return Ve(a,{includeSeconds:!0})}function Te(a){const t=a.action||"",n=a.entityType||a.entity_type||"",l=a.details||{};let d="badge-neutral",c=t,h=n;t==="login"?(d="badge-teal",c=e("تسجيل دخول","Sign In"),h=e("جلسة نظام","System Session")):t==="create"?(d="badge-mint",c=e("إنشاء جديد","Created")):t==="update"?(d="badge-blue",c=e("تعديل بيانات","Updated")):t==="delete"?(d="badge-red",c=e("نقل للمهملات","Moved to Trash")):t==="status_change"?(d="badge-amber",c=e("تغيير حالة","Status Changed")):t==="export_report"?(d="badge-teal",c=e("تصدير تقرير","Exported Report")):t==="restore"?(d="badge-mint",c=e("استعادة","Restored")):t==="purge"?(d="badge-danger",c=e("حذف نهائي","Purged")):t==="invite"&&(d="badge-blue",c=e("دعوة مستخدم","Invite Sent")),n==="task"?h=e("مهمة","Task"):n==="project"?h=e("مشروع","Project"):n==="document"?h=e("مستند","Document"):n==="user"?h=e("مستخدم","User"):n==="report"?h=e("تقرير","Report"):n==="role"&&(h=e("دور وصلاحيات","Role"));let x="—";return l.title||l.name?x=`<strong>${s(l.title||l.name)}</strong>`:t==="status_change"&&(l.oldStatus||l.newStatus)?x=`<span>${s(ce(l.oldStatus))} → <strong>${s(ce(l.newStatus))}</strong></span>`:a.entityId&&(x=`<code style="font-size:11px;color:var(--muted);">${s(a.entityId)}</code>`),{badgeClass:d,actionLabel:c,entityLabel:h,detailHtml:x}}function ra(a=null){if(!M("view_audit_logs")&&!H()){R(e("ليس لديك صلاحية لتصدير سجل الرقابة.","You do not have permission to export audit logs."),!0);return}const t=a||r._lastFilteredAuditLogs||r.data?.auditLogs||[];if(!t.length){R(e("لا توجد عمليات لتصديرها.","No logs to export."),!0);return}const n=Ct(),l=n.displayName,d=n.logoUrl,c=r.data?.user||{},h=e(c.name,c.nameEn||c.name)||"Admin",x=it(),y=nt();let A=`
     <table>
       <tr>
         <th colspan="7" class="title" style="font-size:18px;font-weight:bold;background:#0d6269;color:#ffffff;text-align:center;padding:12px;">
-          ${l?`<img src="${s(l)}" height="38" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:10px;" />`:""}
-          <span style="vertical-align:middle;">${e("سجل الرقابة والتدقيق الأمني والعمليات — "+s(r),"Audit & Security Trail Report — "+s(r))}</span>
+          ${d?`<img src="${s(d)}" height="38" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:10px;" />`:""}
+          <span style="vertical-align:middle;">${e("سجل الرقابة والتدقيق الأمني والعمليات — "+s(l),"Audit & Security Trail Report — "+s(l))}</span>
         </th>
       </tr>
       <tr>
         <th colspan="7" class="subtitle" style="font-size:13px;background:#eef2f2;color:#1e293b;text-align:center;padding:8px;">
-          ${e("المؤسسة:","Company:")} ${s(r)} | ${e("المشرف المستخرج:","Exported by:")} ${s(h)} | ${e("تاريخ التصدير:","Export Date:")} ${s(x)} ${s(y)}
+          ${e("المؤسسة:","Company:")} ${s(l)} | ${e("المشرف المستخرج:","Exported by:")} ${s(h)} | ${e("تاريخ التصدير:","Export Date:")} ${s(x)} ${s(y)}
         </th>
       </tr>
       <tr>
@@ -1070,17 +1070,17 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         <th style="padding:8px;border:1px solid #cbd5e1;">${e("نوع العنصر","Entity")}</th>
         <th style="padding:8px;border:1px solid #cbd5e1;">${e("التفاصيل والتغييرات","Details / Context")}</th>
       </tr>
-  `;t.forEach((k,$)=>{const E=k.user||(k.userId?(d.data?.users||[]).find(C=>C.id===k.userId):null),N=E?e(E.name,E.nameEn||E.name):e("النظام","System"),v=E?ie(E):"—",w=We(k.createdAt),{actionLabel:I,entityLabel:D}=Ee(k);let m="";k.details?.title||k.details?.name?m=k.details.title||k.details.name:k.action==="status_change"?m=`${re(k.details?.oldStatus)} → ${re(k.details?.newStatus)}`:k.details&&typeof k.details=="object"?m=JSON.stringify(k.details):m=String(k.details||k.entityId||"—");const b=$%2===0?"#ffffff":"#f8fafc";A+=`
+  `;t.forEach((k,$)=>{const E=k.user||(k.userId?(r.data?.users||[]).find(_=>_.id===k.userId):null),N=E?e(E.name,E.nameEn||E.name):e("النظام","System"),v=E?re(E):"—",w=Ye(k.createdAt),{actionLabel:I,entityLabel:D}=Te(k);let m="";k.details?.title||k.details?.name?m=k.details.title||k.details.name:k.action==="status_change"?m=`${ce(k.details?.oldStatus)} → ${ce(k.details?.newStatus)}`:k.details&&typeof k.details=="object"?m=JSON.stringify(k.details):m=String(k.details||k.entityId||"—");const b=$%2===0?"#ffffff":"#f8fafc";A+=`
       <tr style="background:${b};font-size:11px;vertical-align:middle;">
-        <td style="padding:6px 8px;border:1px solid #e2e8f0;font-family:monospace;text-align:center;">${s(ee(k.id||"—"))}</td>
-        <td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:center;">${s(ee(`${w.date} ${w.time}`))}</td>
-        <td style="padding:6px 8px;border:1px solid #e2e8f0;font-weight:bold;">${s(ee(N))}</td>
-        <td style="padding:6px 8px;border:1px solid #e2e8f0;">${s(ee(v))}</td>
-        <td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:center;">${s(ee(I))}</td>
-        <td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:center;">${s(ee(D))}</td>
-        <td style="padding:6px 8px;border:1px solid #e2e8f0;">${s(ee(m))}</td>
+        <td style="padding:6px 8px;border:1px solid #e2e8f0;font-family:monospace;text-align:center;">${s(se(k.id||"—"))}</td>
+        <td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:center;">${s(se(`${w.date} ${w.time}`))}</td>
+        <td style="padding:6px 8px;border:1px solid #e2e8f0;font-weight:bold;">${s(se(N))}</td>
+        <td style="padding:6px 8px;border:1px solid #e2e8f0;">${s(se(v))}</td>
+        <td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:center;">${s(se(I))}</td>
+        <td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:center;">${s(se(D))}</td>
+        <td style="padding:6px 8px;border:1px solid #e2e8f0;">${s(se(m))}</td>
       </tr>
-    `}),A+="</table>";const T=new Date().toISOString().split("T")[0];It(`DARC_Audit_Trail_${T}`,A),R(e("تم تصدير ملف سجل التدقيق بنجاح.","Audit trail exported successfully.")),F("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",entityId:`rep_audit_${T}`,details:{reportType:"Audit_Logs_Excel",count:t.length}})}).catch(()=>{})}function aa(a=null){const t=a||d._lastFilteredAuditLogs||d.data?.auditLogs||[];if(!t.length){R(e("لا توجد عمليات لطباعتها.","No logs to print."),!0);return}const n=d.data?.company||{},r=e(n.nameAr||n.name,n.nameEn||n.name)||"DARC Design Team";let l=n.logoUrl||"";l.startsWith("/")&&typeof window<"u"&&window.location?.origin&&(l=`${window.location.origin}${l}`);const c=d.data?.user||{},h=e(c.name,c.nameEn||c.name)||"Admin",x=et(),y=tt(),A=t.length,T=t.filter(m=>m.action==="create").length,k=t.filter(m=>m.action==="update"||m.action==="status_change").length,$=t.filter(m=>m.action==="delete"||m.action==="purge"||m.action==="trash").length;let E="";t.forEach((m,b)=>{const C=m.user||(m.userId?(d.data?.users||[]).find(P=>P.id===m.userId):null),i=C?e(C.name,C.nameEn||C.name):e("النظام","System"),p=C?ie(C):"—",g=We(m.createdAt),{actionLabel:S,entityLabel:u}=Ee(m);let L="";m.details?.title||m.details?.name?L=m.details.title||m.details.name:m.action==="status_change"?L=`${re(m.details?.oldStatus)} → ${re(m.details?.newStatus)}`:m.details&&typeof m.details=="object"?L=JSON.stringify(m.details):L=String(m.details||m.entityId||"—"),E+=`
+    `}),A+="</table>";const T=new Date().toISOString().split("T")[0];Nt(`DARC_Audit_Trail_${T}`,A),R(e("تم تصدير ملف سجل التدقيق بنجاح.","Audit trail exported successfully.")),F("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",entityId:`rep_audit_${T}`,details:{reportType:"Audit_Logs_Excel",count:t.length}})}).catch(()=>{})}function la(a=null){const t=a||r._lastFilteredAuditLogs||r.data?.auditLogs||[];if(!t.length){R(e("لا توجد عمليات لطباعتها.","No logs to print."),!0);return}const n=r.data?.company||{},l=e(n.nameAr||n.name,n.nameEn||n.name)||"DARC Design Team";let d=n.logoUrl||"";d.startsWith("/")&&typeof window<"u"&&window.location?.origin&&(d=`${window.location.origin}${d}`);const c=r.data?.user||{},h=e(c.name,c.nameEn||c.name)||"Admin",x=it(),y=nt(),A=t.length,T=t.filter(m=>m.action==="create").length,k=t.filter(m=>m.action==="update"||m.action==="status_change").length,$=t.filter(m=>m.action==="delete"||m.action==="purge"||m.action==="trash").length;let E="";t.forEach((m,b)=>{const _=m.user||(m.userId?(r.data?.users||[]).find(P=>P.id===m.userId):null),i=_?e(_.name,_.nameEn||_.name):e("النظام","System"),p=_?re(_):"—",g=Ye(m.createdAt),{actionLabel:S,entityLabel:u}=Te(m);let C="";m.details?.title||m.details?.name?C=m.details.title||m.details.name:m.action==="status_change"?C=`${ce(m.details?.oldStatus)} → ${ce(m.details?.newStatus)}`:m.details&&typeof m.details=="object"?C=JSON.stringify(m.details):C=String(m.details||m.entityId||"—"),E+=`
       <tr>
         <td style="font-family:monospace;font-size:10px;color:#64748b;text-align:center;">${s(m.id||String(b+1))}</td>
         <td style="font-weight:bold;white-space:nowrap;">${s(g.date)} <span style="font-size:10px;font-weight:normal;color:#64748b;">${s(g.time)}</span></td>
@@ -1092,11 +1092,11 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <span class="print-badge">${s(S)}</span>
         </td>
         <td style="text-align:center;font-weight:600;">${s(u)}</td>
-        <td style="font-size:11px;color:#334155;">${s(L)}</td>
+        <td style="font-size:11px;color:#334155;">${s(C)}</td>
       </tr>
     `});const N=`
     <!DOCTYPE html>
-    <html lang="${d.lang}" dir="${d.lang==="ar"?"rtl":"ltr"}">
+    <html lang="${r.lang}" dir="${r.lang==="ar"?"rtl":"ltr"}">
     <head>
       <meta charset="utf-8" />
       <title>DARC Audit & Security Report - ${new Date().toISOString().split("T")[0]}</title>
@@ -1133,7 +1133,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           margin-top: 4px;
         }
         .report-meta-box {
-          text-align: ${d.lang==="ar"?"left":"right"};
+          text-align: ${r.lang==="ar"?"left":"right"};
           font-size: 11px;
           color: #334155;
         }
@@ -1168,7 +1168,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         th, td {
           border: 1px solid #cbd5e1;
           padding: 7px 9px;
-          text-align: ${d.lang==="ar"?"right":"left"};
+          text-align: ${r.lang==="ar"?"right":"left"};
           vertical-align: middle;
         }
         th {
@@ -1242,8 +1242,8 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
 
       <header class="report-header">
         <div>
-          ${l?`<img src="${s(l)}" alt="Logo" style="height:44px;object-fit:contain;margin-bottom:6px;display:block;" />`:""}
-          <h1 class="brand-title">${s(r)}</h1>
+          ${d?`<img src="${s(d)}" alt="Logo" style="height:44px;object-fit:contain;margin-bottom:6px;display:block;" />`:""}
+          <h1 class="brand-title">${s(l)}</h1>
           <div class="report-subtitle">${e("تقرير الرقابة والتدقيق الأمني وسجل العمليات الإدارية","Official Security Audit & Governance Operations Trail")}</div>
         </div>
         <div class="report-meta-box">
@@ -1319,7 +1319,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         <iframe id="audit-print-preview-iframe" style="width:100%;height:100%;border:none;background:#ffffff;" srcdoc="${s(N)}"></iframe>
       </div>
     </div>
-  `,v.style.display="flex";let w;const I=()=>{v.style.display="none",v.innerHTML="",window.removeEventListener("keydown",w)};w=m=>{m.key==="Escape"&&I()},window.addEventListener("keydown",w),document.getElementById("btn-close-audit-print-modal")?.addEventListener("click",I),document.getElementById("btn-print-audit-iframe")?.addEventListener("click",()=>{const m=document.getElementById("audit-print-preview-iframe");m&&m.contentWindow&&(m.contentWindow.focus(),m.contentWindow.print())});const D=document.getElementById("audit-print-preview-iframe");D?.addEventListener("load",()=>{try{D.contentDocument?.getElementById("audit-iframe-inner-print-btn")?.addEventListener("click",()=>{D.contentWindow?.focus(),D.contentWindow?.print()})}catch{}}),F("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",entityId:`rep_audit_print_${Date.now()}`,details:{reportType:"Audit_Logs_Print_PDF",count:t.length}})}).catch(()=>{})}async function sa(){try{R(e("جاري تحميل سجل التدقيق التاريخي الكامل...","Loading complete audit history..."));const a=await F("/api/audit?limit=1000");a&&a.logs&&(d.data.auditLogs=a.logs,d.auditFullHistoryLoaded=!0,renderView(),R(e(`تم جلب ${a.logs.length} عملية بنجاح.`,`Loaded ${a.logs.length} audit logs.`)))}catch(a){R(a.message||e("فشل جلب السجل التاريخي.","Failed to fetch audit history."),!0)}}function ia(){const a=d.data?.user?.id,t=O(),n=G("company"),r=G("whatsapp"),l=G("roles"),c=G("accounts"),h=G("trash"),x=G("audit"),y=G("analytics"),A=G("diagnostics"),T=G("vault"),k=[["profile",e("الملف الشخصي","Profile")],["notifications",e("الإشعارات والتنبيهات","Notifications & Alerts")],...n?[["company",f("company")]]:[],...r?[["whatsapp",e("تنبيهات واتساب","WhatsApp Alerts")]]:[],...l?[["roles",f("roles")]]:[],...c?[["accounts",f("accounts")]]:[],["security",e("الأمان","Security")],...h?[["trash",e("سلة المهملات","Trash")]]:[],...x?[["audit",f("audit")]]:[],...y?[["analytics",e("المراقبة والزيارات والأداء","Observability & Analytics")]]:[],...A?[["diagnostics",e("تشخيص الأعطال والمستخدمين","Error Logs & User Diagnostics")]]:[],...T?[["vault",e("مركز النسخ والتعافي من الكوارث","Disaster Recovery & Vault")]]:[]];k.some(([v])=>v===d.settingsSection)||(d.settingsSection=k[0]?.[0]||"profile");const $=d.data?.user||{};let E="";if(d.settingsSection==="profile"&&(E=`
+  `,v.style.display="flex";let w;const I=()=>{v.style.display="none",v.innerHTML="",window.removeEventListener("keydown",w)};w=m=>{m.key==="Escape"&&I()},window.addEventListener("keydown",w),document.getElementById("btn-close-audit-print-modal")?.addEventListener("click",I),document.getElementById("btn-print-audit-iframe")?.addEventListener("click",()=>{const m=document.getElementById("audit-print-preview-iframe");m&&m.contentWindow&&(m.contentWindow.focus(),m.contentWindow.print())});const D=document.getElementById("audit-print-preview-iframe");D?.addEventListener("load",()=>{try{D.contentDocument?.getElementById("audit-iframe-inner-print-btn")?.addEventListener("click",()=>{D.contentWindow?.focus(),D.contentWindow?.print()})}catch{}}),F("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",entityId:`rep_audit_print_${Date.now()}`,details:{reportType:"Audit_Logs_Print_PDF",count:t.length}})}).catch(()=>{})}async function da(){try{R(e("جاري تحميل سجل التدقيق التاريخي الكامل...","Loading complete audit history..."));const a=await F("/api/audit?limit=1000");a&&a.logs&&(r.data.auditLogs=a.logs,r.auditFullHistoryLoaded=!0,renderView(),R(e(`تم جلب ${a.logs.length} عملية بنجاح.`,`Loaded ${a.logs.length} audit logs.`)))}catch(a){R(a.message||e("فشل جلب السجل التاريخي.","Failed to fetch audit history."),!0)}}function ca(){const a=r.data?.user?.id,t=H(),n=J("company"),l=J("whatsapp"),d=J("roles"),c=J("accounts"),h=J("trash"),x=J("audit"),y=J("analytics"),A=J("diagnostics"),T=J("vault"),k=[["profile",e("الملف الشخصي","Profile")],["notifications",e("الإشعارات والتنبيهات","Notifications & Alerts")],...n?[["company",f("company")]]:[],...l?[["whatsapp",e("تنبيهات واتساب","WhatsApp Alerts")]]:[],...d?[["roles",f("roles")]]:[],...c?[["accounts",f("accounts")]]:[],["security",e("الأمان","Security")],...h?[["trash",e("سلة المهملات","Trash")]]:[],...x?[["audit",f("audit")]]:[],...y?[["analytics",e("المراقبة والزيارات والأداء","Observability & Analytics")]]:[],...A?[["diagnostics",e("تشخيص الأعطال والمستخدمين","Error Logs & User Diagnostics")]]:[],...T?[["vault",e("مركز النسخ والتعافي من الكوارث","Disaster Recovery & Vault")]]:[]];k.some(([v])=>v===r.settingsSection)||(r.settingsSection=k[0]?.[0]||"profile");const $=r.data?.user||{};let E="";if(r.settingsSection==="profile"&&(E=`
       <section class="setting-section">
         <div class="panel-head">
           <div>
@@ -1331,7 +1331,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         <div class="profile-avatar-card">
           <label for="user-avatar-file-input" class="avatar-upload-trigger" id="profile-avatar-preview" role="button" tabindex="0" title="${e("انقر لرفع صورة شخصية جديدة","Click to upload a new profile picture")}">
             <div class="avatar-upload-circle">
-              ${$.avatarUrl?`<img src="${s($.avatarUrl)}" alt="Avatar" loading="lazy" decoding="async" class="avatar-upload-img" data-img-fallback="sibling" /><div class="avatar-upload-fallback" style="display:none;background:${/^#[0-9a-f]{6}$/i.test($.avatarColor||"")?$.avatarColor:"#0d6269"};">${s(Ke($))}</div>`:`<div class="avatar-upload-fallback" style="background:${/^#[0-9a-f]{6}$/i.test($.avatarColor||"")?$.avatarColor:"#0d6269"};">${s(Ke($))}</div>`}
+              ${$.avatarUrl?`<img src="${s($.avatarUrl)}" alt="Avatar" loading="lazy" decoding="async" class="avatar-upload-img" data-img-fallback="sibling" /><div class="avatar-upload-fallback" style="display:none;background:${/^#[0-9a-f]{6}$/i.test($.avatarColor||"")?$.avatarColor:"#0d6269"};">${s(et($))}</div>`:`<div class="avatar-upload-fallback" style="background:${/^#[0-9a-f]{6}$/i.test($.avatarColor||"")?$.avatarColor:"#0d6269"};">${s(et($))}</div>`}
               <div class="avatar-upload-overlay">
                 ${o("upload",18)}
                 <span>${e("تغيير","Change")}</span>
@@ -1340,7 +1340,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           </label>
           <div class="profile-avatar-meta">
             <h3 class="profile-user-name">${s(e($.name,$.nameEn||$.name))}</h3>
-            <p class="profile-user-role" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;"><span>${s(e($.jobTitleAr||"",$.jobTitleEn||$.jobTitleAr||""))}</span><span class="status-badge done">${s(ie($))}</span></p>
+            <p class="profile-user-role" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;"><span>${s(e($.jobTitleAr||"",$.jobTitleEn||$.jobTitleAr||""))}</span><span class="status-badge done">${s(re($))}</span></p>
             <div class="profile-upload-actions">
               <input type="file" id="user-avatar-file-input" accept="image/jpeg,image/png,image/webp" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0;opacity:0;pointer-events:none;" />
               <label for="user-avatar-file-input" class="btn btn-soft btn-sm" role="button" tabindex="0" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
@@ -1377,8 +1377,8 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
             <div class="field full">
               <label for="settings-calendar-system">${e("نظام التقويم المفضل في المنصة","Preferred Calendar System")}</label>
               <select id="settings-calendar-system" name="calendarSystem">
-                <option value="gregorian" ${Ye()==="gregorian"?"selected":""}>${e("التقويم الميلادي (Gregorian) — اليوم / الشهر / السنة","Gregorian Calendar — Day / Month / Year")}</option>
-                <option value="hijri" ${Ye()==="hijri"?"selected":""}>${e("التقويم الهجري (أم القرى) — اليوم / الشهر / السنة","Hijri Calendar (Umm al-Qura) — Day / Month / Year")}</option>
+                <option value="gregorian" ${Xe()==="gregorian"?"selected":""}>${e("التقويم الميلادي (Gregorian) — اليوم / الشهر / السنة","Gregorian Calendar — Day / Month / Year")}</option>
+                <option value="hijri" ${Xe()==="hijri"?"selected":""}>${e("التقويم الهجري (أم القرى) — اليوم / الشهر / السنة","Hijri Calendar (Umm al-Qura) — Day / Month / Year")}</option>
               </select>
               <small class="field-hint">${e("يحدد صيغة عرض التواريخ في سجل العمليات، الجداول، وإحصائيات المشاريع في حسابك.","Sets the date format across audit logs, tables, and project analytics in your account.")}</small>
             </div>
@@ -1388,7 +1388,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           </div>
         </form>
       </section>
-    `),d.settingsSection==="company"&&(t||M("manage_settings"))){const v=d.data?.company||{};E=`
+    `),r.settingsSection==="company"&&(t||M("manage_settings"))){const v=r.data?.company||{};E=`
       <section class="setting-section">
         <div class="panel-head">
           <div>
@@ -1432,7 +1432,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
             </div>
             <div class="field full">
               <label for="company-email-status">${f("emailStatus")}</label>
-              <input id="company-email-status" value="${s(d.data?.emailConfigured?f("emailConfigured"):f("emailNotConfigured"))}" disabled />
+              <input id="company-email-status" value="${s(r.data?.emailConfigured?f("emailConfigured"):f("emailNotConfigured"))}" disabled />
             </div>
           </div>
           <div class="form-actions" style="margin-top:20px;">
@@ -1453,7 +1453,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <div class="report-stat"><span>${f("simpleProgress")}</span><strong style="color:var(--ink-soft)">—</strong></div>
         </div>
       </section>
-    `}if(d.settingsSection==="security"&&(E=`
+    `}if(r.settingsSection==="security"&&(E=`
       <section class="setting-section">
         <div class="panel-head">
           <div>
@@ -1461,7 +1461,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
             <p>${e("تغيير كلمة المرور أو تسجيل الخروج من كافة الأجهزة.","Change your password or sign out from all devices.")}</p>
           </div>
         </div>
-        ${ht(),yt(!1),""}
+        ${St(),kt(!1),""}
         <form data-action="change-password">
           <div class="form-grid" style="margin-top:18px">
             <div class="field"><label>${e("كلمة المرور الحالية","Current password")}</label><input type="password" name="oldPassword" autocomplete="current-password" required /></div>
@@ -1476,7 +1476,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
               <h3 class="security-devices-title">
                 ${o("shield",16)}
                 <span>${e("الأجهزة النشطة وتسجيلات الدخول الأخيرة","Recent Devices & Active Sessions")}</span>
-                <span class="security-devices-count" id="security-devices-count">${Array.isArray(_?.devices)?_.devices.length:0}</span>
+                <span class="security-devices-count" id="security-devices-count">${Array.isArray(L?.devices)?L.devices.length:0}</span>
               </h3>
               <p class="security-devices-sub">
                 ${e("الأجهزة التي سجّلت الدخول فعلياً إلى حسابك، مع المتصفح ونظام التشغيل والموقع التقريبي.","Verified devices that signed into your account, with OS, browser, masked IP, and last activity.")}
@@ -1487,11 +1487,11 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
             </button>
           </div>
           <div id="security-recent-devices-container">
-            ${Se(_,!_)}
+            ${Ee(L,!L)}
           </div>
         </div>
         <hr style="margin:28px 0;border:0;border-top:1px solid var(--line)">
-        ${O()&&!U()?`
+        ${H()&&!U()?`
         <div style="margin-bottom:28px;">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
             <div>
@@ -1507,15 +1507,15 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
               ${o("plus",14)} ${e("إضافة Apple Passkey","Add Apple Passkey")}
             </button>
           </div>
-          ${Array.isArray(d._adminPasskeys)?d._adminPasskeys.length>0?`
+          ${Array.isArray(r._adminPasskeys)?r._adminPasskeys.length>0?`
               <div style="display:grid;gap:10px;margin-bottom:14px;">
-                ${d._adminPasskeys.map(v=>`
+                ${r._adminPasskeys.map(v=>`
                   <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface);">
                     <div>
                       <div style="font-weight:700;font-size:13px;color:var(--ink);">${s(v.name||"Apple Passkey")}</div>
                       <div style="font-size:11px;color:var(--muted);margin-top:2px;">
-                        ${e("أُضيف:","Added:")} ${v.createdAt?ye(v.createdAt):"-"}
-                        ${v.lastUsedAt?` · ${e("آخر استخدام:","Last used:")} ${ye(v.lastUsedAt)}`:""}
+                        ${e("أُضيف:","Added:")} ${v.createdAt?$e(v.createdAt):"-"}
+                        ${v.lastUsedAt?` · ${e("آخر استخدام:","Last used:")} ${$e(v.lastUsedAt)}`:""}
                       </div>
                     </div>
                     <button type="button" class="btn btn-ghost btn-sm" style="color:var(--red);" data-action="delete-admin-passkey" data-cred-id="${s(v.id)}">
@@ -1525,7 +1525,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                 `).join("")}
               </div>
               <label style="display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:var(--surface-soft);border:1px solid var(--line);cursor:pointer;font-size:12px;">
-                <input type="checkbox" data-action="toggle-passkey-2fa" ${d._requirePasskey2fa?"checked":""} style="accent-color:var(--teal);width:16px;height:16px;" />
+                <input type="checkbox" data-action="toggle-passkey-2fa" ${r._requirePasskey2fa?"checked":""} style="accent-color:var(--teal);width:16px;height:16px;" />
                 <span><strong>${e("إلزام التحقق عبر Passkey عند الدخول بكلمة المرور (2FA) — مع بقاء الدخول المباشر بالبصمة متاحاً","Require Apple Passkey 2FA on password sign-in (direct Passkey sign-in remains enabled)")}</strong></span>
               </label>
             `:`<p style="font-size:12px;color:var(--muted);margin:0;">${e('لا توجد مفاتيح مرور مسجلة بعد. اضغط "إضافة Apple Passkey" لتسجيل جهازك.','No passkeys registered yet. Click "Add Apple Passkey" to enroll this device.')}</p>`:`<p style="font-size:12px;color:var(--muted);margin:0;">${e("جاري تحميل مفاتيح المرور...","Loading passkeys...")}</p>`}
@@ -1539,7 +1539,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <button class="btn btn-danger btn-sm" data-action="logout-all">${e("تسجيل خروج للكل","Sign out all")}</button>
         </div>
       </section>
-    `),d.settingsSection==="notifications"){setTimeout(()=>{bt(!1)},0);const v=Pt(),w=_t()&&!Lt(),I=v==="granted",D=v==="denied",m=ft(),b=!w&&I&&m,C=w?e("مدعومة عبر إضافة التطبيق للشاشة الرئيسية (PWA)","Supported via Add to Home Screen (PWA)"):D?e("محظورة من إعدادات المتصفح — اسمح بها من أيقونة القفل بشريط العنوان","Blocked in browser settings — allow via the lock icon in your address bar"):b?e("مفعّلة وتستقبل التنبيهات الفورية على هذا المتصفح","Active and receiving alerts on this browser"):I?e("متوقفة مؤقتاً على هذا الجهاز — فعّل المفتاح لاستئناف التنبيهات","Paused on this device — turn on the switch to resume alerts"):e("متوقفة — فعّل المفتاح لطلب صلاحية إشعارات المتصفح","Off — toggle on to enable browser notifications");E=`
+    `),r.settingsSection==="notifications"){setTimeout(()=>{At(!1)},0);const v=Ut(),w=jt()&&!Bt(),I=v==="granted",D=v==="denied",m=wt(),b=!w&&I&&m,_=w?e("مدعومة عبر إضافة التطبيق للشاشة الرئيسية (PWA)","Supported via Add to Home Screen (PWA)"):D?e("محظورة من إعدادات المتصفح — اسمح بها من أيقونة القفل بشريط العنوان","Blocked in browser settings — allow via the lock icon in your address bar"):b?e("مفعّلة وتستقبل التنبيهات الفورية على هذا المتصفح","Active and receiving alerts on this browser"):I?e("متوقفة مؤقتاً على هذا الجهاز — فعّل المفتاح لاستئناف التنبيهات","Paused on this device — turn on the switch to resume alerts"):e("متوقفة — فعّل المفتاح لطلب صلاحية إشعارات المتصفح","Off — toggle on to enable browser notifications");E=`
       <section class="setting-section">
         <div class="panel-head">
           <div>
@@ -1567,7 +1567,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                 </p>
                 <div class="settings-notif-state ${b?"is-on":D?"is-blocked":"is-off"}">
                   ${b?o("check",12):D?o("close",12):o("info",12)}
-                  <span>${s(C)}</span>
+                  <span>${s(_)}</span>
                 </div>
               </div>
             </div>
@@ -1632,12 +1632,12 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
               </button>
             </div>
             <div class="settings-channels-grid" id="settings-channels-matrix">
-              ${we(j,!j)}
+              ${Ae(j,!j)}
             </div>
           </div>
         </div>
       </section>
-    `}if(d.settingsSection==="accounts"&&c){const v=O()||M("view_user_activity"),w=O()||M("manage_users"),I=O()||M("manage_existing_account_permissions")||M("manage_users"),D=O()&&!U();let m=d.data?.users||[];a!=="usr_ahmad"&&(m=m.filter(b=>b.id!=="usr_ahmad")),E=`
+    `}if(r.settingsSection==="accounts"&&c){const v=H()||M("view_user_activity"),w=H()||M("manage_users"),I=H()||M("manage_existing_account_permissions")||M("manage_users"),D=H()&&!U();let m=r.data?.users||[];a!=="usr_ahmad"&&(m=m.filter(b=>b.id!=="usr_ahmad")),E=`
       <section class="setting-section">
         <div class="panel-head">
           <div>
@@ -1660,19 +1660,19 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
               </tr>
             </thead>
             <tbody>
-              ${m.map(b=>{const C=b.id==="usr_ahmad",i=b.phone||b.customFields?.phone||"";return`
+              ${m.map(b=>{const _=b.id==="usr_ahmad",i=b.phone||b.customFields?.phone||"";return`
                   <tr>
                     <td>
                       <div class="team-member">
-                        ${Me(b)}
+                        ${Ne(b)}
                         <div class="team-member-copy">
                           <strong>${s(e(b.name,b.nameEn||b.name))}</strong>
-                          <span>${s(e(b.jobTitleAr||(C?"المبرمج / مدير النظام":""),b.jobTitleEn||b.jobTitleAr||""))}</span>
+                          <span>${s(e(b.jobTitleAr||(_?"المبرمج / مدير النظام":""),b.jobTitleEn||b.jobTitleAr||""))}</span>
                         </div>
                       </div>
                     </td>
                     <td>
-                      ${C?`<span class="stealth-dev-badge">${o("shield",12)} ${e("مدير ومطور النظام","Super Admin & Dev")}</span>`:s(ie(b))}
+                      ${_?`<span class="stealth-dev-badge">${o("shield",12)} ${e("مدير ومطور النظام","Super Admin & Dev")}</span>`:s(re(b))}
                     </td>
                     <td class="team-email-cell">
                       ${b.email?`<span dir="ltr">${s(b.email)}</span>`:`<span style="color:var(--muted)">${f("noEmail")}</span>`}
@@ -1685,22 +1685,22 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                     </td>
                     ${v?`
                       <td>
-                        ${$t(b)}
+                        ${Et(b)}
                       </td>
                     `:""}
                     ${I?`
                       <td>
                         <div class="role-actions">
-                          ${C?`
+                          ${_?`
                             <button class="btn btn-soft btn-sm" data-action="open-user" data-user-id="${s(b.id)}">${f("edit")}</button>
                           `:`
                             <button class="btn btn-soft btn-sm" data-action="open-user" data-user-id="${s(b.id)}">${f("edit")}</button>
-                            ${b.id!==d.data?.user?.id?`
+                            ${b.id!==r.data?.user?.id?`
                               <button class="btn btn-soft btn-sm" data-action="force-password-user" data-user-id="${s(b.id)}" title="${b.status==="pending"?e("تفعيل الحساب يدوياً","Activate manually"):e("تغيير كلمة المرور","Change password")}">${o(b.status==="pending"?"check":"settings",13)}</button>
                               ${D?`<button class="btn btn-soft btn-sm" data-action="impersonate-user" data-user-id="${s(b.id)}" title="${e("دخول كـ هذا الحساب","Impersonate this account")}">${o("user",13)}</button>`:""}
                             `:""}
-                            ${b.id!==d.data?.user?.id&&b.email?`<button class="btn btn-ghost btn-sm" data-action="invite-user" data-user-id="${s(b.id)}">${o("send",13)}</button>`:""}
-                            ${b.id!==d.data?.user?.id?`<button class="btn btn-danger btn-sm" data-action="deactivate-user" data-user-id="${s(b.id)}">${o("trash",13)}</button>`:""}
+                            ${b.id!==r.data?.user?.id&&b.email?`<button class="btn btn-ghost btn-sm" data-action="invite-user" data-user-id="${s(b.id)}">${o("send",13)}</button>`:""}
+                            ${b.id!==r.data?.user?.id?`<button class="btn btn-danger btn-sm" data-action="deactivate-user" data-user-id="${s(b.id)}">${o("trash",13)}</button>`:""}
                           `}
                         </div>
                       </td>
@@ -1711,7 +1711,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           </table>
         </div>
       </section>
-    `}if(d.settingsSection==="roles"&&(t||M("manage_roles"))&&(E=`
+    `}if(r.settingsSection==="roles"&&(t||M("manage_roles"))&&(E=`
       <section class="setting-section">
         <div class="panel-head">
           <div>
@@ -1721,7 +1721,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           ${t||M("manage_roles")?`<button class="btn btn-primary btn-sm" data-action="new-role">${o("plus",14)} ${f("addRole")}</button>`:""}
         </div>
         <div class="role-list">
-          ${(d.data?.roles||[]).map(v=>`
+          ${(r.data?.roles||[]).map(v=>`
             <div class="role-row">
               <div class="role-copy">
                 <div class="role-title-row">
@@ -1739,7 +1739,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           `).join("")}
         </div>
       </section>
-    `),d.settingsSection==="trash"&&h){if(!d.trash&&typeof sessionStorage<"u")try{const p=sessionStorage.getItem("darc_trash_cache");p&&(d.trash=JSON.parse(p))}catch{}!d.trashLoaded&&!d._trashFetching&&(d._trashFetching=!0,F("/api/trash").then(p=>{d.trash=Array.isArray(p)?p:p.trash||[...(p.projects||[]).map(g=>({...g,type:"project"})),...(p.tasks||[]).map(g=>({...g,type:"task"})),...(p.documents||[]).map(g=>({...g,type:"document"}))],d.trashLoaded=!0,d._trashFetching=!1;try{typeof sessionStorage<"u"&&sessionStorage.setItem("darc_trash_cache",JSON.stringify(d.trash))}catch{}typeof window.renderView=="function"&&window.renderView()}).catch(p=>{d._trashFetching=!1,console.error("[Trash fetch error]",p)}));const v=d.trash||[],w=d.trashFilter||"all",I=(d.trashQuery||"").trim().toLowerCase(),D=v.filter(p=>{if(w!=="all"&&p.type!==w)return!1;if(!I)return!0;const g=(e(p.nameAr||p.titleAr,p.nameEn||p.titleEn)||p.name||p.title||p.originalName||"").toLowerCase(),S=(p.code||p.projectCode||"").toLowerCase(),u=(p.projectNameAr||p.projectNameEn||"").toLowerCase();return g.includes(I)||S.includes(I)||u.includes(I)}),m=v.filter(p=>p.type==="project").length,b=v.filter(p=>p.type==="task").length,C=v.filter(p=>p.type==="document").length,i=v.length?`
+    `),r.settingsSection==="trash"&&h){if(!r.trash&&typeof sessionStorage<"u")try{const p=sessionStorage.getItem("darc_trash_cache");p&&(r.trash=JSON.parse(p))}catch{}!r.trashLoaded&&!r._trashFetching&&(r._trashFetching=!0,F("/api/trash").then(p=>{r.trash=Array.isArray(p)?p:p.trash||[...(p.projects||[]).map(g=>({...g,type:"project"})),...(p.tasks||[]).map(g=>({...g,type:"task"})),...(p.documents||[]).map(g=>({...g,type:"document"}))],r.trashLoaded=!0,r._trashFetching=!1;try{typeof sessionStorage<"u"&&sessionStorage.setItem("darc_trash_cache",JSON.stringify(r.trash))}catch{}typeof window.renderView=="function"&&window.renderView()}).catch(p=>{r._trashFetching=!1,console.error("[Trash fetch error]",p)}));const v=r.trash||[],w=r.trashFilter||"all",I=(r.trashQuery||"").trim().toLowerCase(),D=v.filter(p=>{if(w!=="all"&&p.type!==w)return!1;if(!I)return!0;const g=(e(p.nameAr||p.titleAr,p.nameEn||p.titleEn)||p.name||p.title||p.originalName||"").toLowerCase(),S=(p.code||p.projectCode||"").toLowerCase(),u=(p.projectNameAr||p.projectNameEn||"").toLowerCase();return g.includes(I)||S.includes(I)||u.includes(I)}),m=v.filter(p=>p.type==="project").length,b=v.filter(p=>p.type==="task").length,_=v.filter(p=>p.type==="document").length,i=v.length?`
       <div class="trash-notice-banner">
         <div class="trash-notice-icon">${o("info",16)}</div>
         <div class="trash-notice-text">
@@ -1768,12 +1768,12 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <button type="button" class="btn btn-sm ${w==="document"?"btn-primary":"btn-ghost"}" data-action="filter-trash" data-filter="document">
             ${o("document",14)}
             <span>${e("المستندات","Documents")}</span>
-            <span class="badge ${w==="document"?"badge-on-primary":"badge-neutral"}">${C}</span>
+            <span class="badge ${w==="document"?"badge-on-primary":"badge-neutral"}">${_}</span>
           </button>
         </div>
         <div class="search-box search-sm trash-search-box">
           ${o("search",14)}
-          <input type="search" placeholder="${e("بحث في المحذوفات...","Search deleted items...")}" value="${s(d.trashQuery||"")}" data-action="search-trash-input" />
+          <input type="search" placeholder="${e("بحث في المحذوفات...","Search deleted items...")}" value="${s(r.trashQuery||"")}" data-action="search-trash-input" />
         </div>
       </div>
 
@@ -1787,11 +1787,11 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                 <th>${e("المشروع التابع له","Project")}</th>
                 <th>${e("الحالة السابقة","Prior Status")}</th>
                 <th>${e("تاريخ الحذف","Deleted At")}</th>
-                <th style="text-align:${d.lang==="ar"?"left":"right"}">${e("الإجراءات","Actions")}</th>
+                <th style="text-align:${r.lang==="ar"?"left":"right"}">${e("الإجراءات","Actions")}</th>
               </tr>
             </thead>
             <tbody>
-              ${D.map(p=>{const g=p.type==="project",S=p.type==="task",u=p.type==="document",L=e(p.nameAr||p.titleAr,p.nameEn||p.titleEn)||p.name||p.title||p.originalName||p.code||e("عنصر محذوف","Deleted item"),P=!g&&p.projectId?(d.data?.projects||[]).find(X=>X.id===p.projectId):null,W=p.projectNameAr||p.projectNameEn||(P?e(P.nameAr,P.nameEn||P.nameAr):null),q=p.projectCode||P?.code,Y=u&&p.size?p.size>1048576?(p.size/1048576).toFixed(1)+" MB":Math.round(p.size/1024)+" KB":"",B=t||M("manage_trash")||p.uploaderId===a;return`
+              ${D.map(p=>{const g=p.type==="project",S=p.type==="task",u=p.type==="document",C=e(p.nameAr||p.titleAr,p.nameEn||p.titleEn)||p.name||p.title||p.originalName||p.code||e("عنصر محذوف","Deleted item"),P=!g&&p.projectId?(r.data?.projects||[]).find(ee=>ee.id===p.projectId):null,Y=p.projectNameAr||p.projectNameEn||(P?e(P.nameAr,P.nameEn||P.nameAr):null),K=p.projectCode||P?.code,Q=u&&p.size?p.size>1048576?(p.size/1048576).toFixed(1)+" MB":Math.round(p.size/1024)+" KB":"",B=t||M("manage_trash")||p.uploaderId===a;return`
                   <tr class="trash-row">
                     <td>
                       <div class="trash-item-cell">
@@ -1799,9 +1799,9 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                           ${o(g?"building":S?"checklist":"document",14)}
                         </div>
                         <div>
-                          <strong class="trash-item-title">${s(L)}</strong>
+                          <strong class="trash-item-title">${s(C)}</strong>
                           ${p.code||g?`<span class="trash-item-code">${s(p.code||p.id)}</span>`:""}
-                          ${u&&Y?`<span class="trash-item-code" style="color:var(--muted);">${Y}</span>`:""}
+                          ${u&&Q?`<span class="trash-item-code" style="color:var(--muted);">${Q}</span>`:""}
                         </div>
                       </div>
                     </td>
@@ -1813,21 +1813,21 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                     </td>
                     <td>
                       <span class="trash-parent-badge">
-                        ${g?`<span class="mini-badge" style="background:var(--mint);color:var(--teal);">${e("مشروع رئيسي","Primary Project")}</span>`:W?`${o("building",11)} <span>${s(W)}${q?` (${s(q)})`:""}</span>${u&&(p.taskTitleAr||p.taskTitleEn)?` <span style="font-size:11px;color:var(--muted)">· ${s(e(p.taskTitleAr,p.taskTitleEn||p.taskTitleAr))}</span>`:""}`:'<span style="color:var(--muted)">—</span>'}
+                        ${g?`<span class="mini-badge" style="background:var(--mint);color:var(--teal);">${e("مشروع رئيسي","Primary Project")}</span>`:Y?`${o("building",11)} <span>${s(Y)}${K?` (${s(K)})`:""}</span>${u&&(p.taskTitleAr||p.taskTitleEn)?` <span style="font-size:11px;color:var(--muted)">· ${s(e(p.taskTitleAr,p.taskTitleEn||p.taskTitleAr))}</span>`:""}`:'<span style="color:var(--muted)">—</span>'}
                       </span>
                     </td>
                     <td>
-                      ${p.status?`<span class="status-badge ${s(p.status)}">${s(re(p.status))}</span>`:'<span style="color:var(--muted)">—</span>'}
+                      ${p.status?`<span class="status-badge ${s(p.status)}">${s(ce(p.status))}</span>`:'<span style="color:var(--muted)">—</span>'}
                     </td>
                     <td>
                       <span class="trash-date" title="${s(p.deletedAt||"")}">
-                        ${ye(p.deletedAt,!0)}
+                        ${$e(p.deletedAt,!0)}
                       </span>
                     </td>
-                    <td style="text-align:${d.lang==="ar"?"left":"right"}">
+                    <td style="text-align:${r.lang==="ar"?"left":"right"}">
                       <div style="display:inline-flex;align-items:center;gap:6px;">
                         <button class="btn btn-soft btn-sm restore-btn" data-action="restore-item" data-type="${s(p.type)}" data-id="${s(p.id)}" title="${e("استعادة العنصر وإعادته للعمل","Restore item to active")}">
-                          ${o(d.lang==="ar"?"arrow":"arrowLeft",12)} ${e("استعادة","Restore")}
+                          ${o(r.lang==="ar"?"arrow":"arrowLeft",12)} ${e("استعادة","Restore")}
                         </button>
                         ${B?`
                           <button class="btn btn-danger btn-sm" data-action="purge-trash-item" data-type="${s(p.type)}" data-id="${s(p.id)}" title="${e("حذف العنصر نهائياً","Permanently delete item")}">
@@ -1847,7 +1847,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <span>${e("لا توجد نتائج تطابق بحثك في سلة المهملات.","No items match your search in trash.")}</span>
         </div>
       `}
-    `:!d.trashLoaded&&!v.length?`
+    `:!r.trashLoaded&&!v.length?`
       <div style="padding:48px 20px;text-align:center;">
         <div style="width:32px;height:32px;margin:0 auto 14px;border:3px solid var(--line);border-top-color:var(--teal);border-radius:50%;animation:spin 0.75s linear infinite;"></div>
         <div style="font-size:14px;font-weight:700;color:var(--ink);">${e("جاري فحص واسترجاع عناصر سلة المهملات...","Loading recycle bin items...")}</div>
@@ -1865,7 +1865,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
             <div style="display:flex;align-items:center;gap:10px;">
               <h2>${e("سلة المهملات","Recycle Bin")}</h2>
               <span class="mini-badge badge-neutral" style="padding:3px 9px;font-size:10px;font-weight:700;">
-                ${!d.trashLoaded&&!v.length?e("جاري التحميل...","Loading..."):`${v.length} ${e("عناصر","items")}`}
+                ${!r.trashLoaded&&!v.length?e("جاري التحميل...","Loading..."):`${v.length} ${e("عناصر","items")}`}
               </span>
             </div>
             <p>${e("استعراض واستعادة المشاريع والمهام والمستندات المحذوفة مؤقتاً، أو حذفها نهائياً.","Review, restore, or permanently purge temporarily deleted projects, tasks, and documents.")}</p>
@@ -1880,7 +1880,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         </div>
         ${i}
       </section>
-    `}if(d.settingsSection==="audit"&&(t||M("view_audit_logs"))){const v=[...d.data?.auditLogs||[]].sort((g,S)=>new Date(S.createdAt).getTime()-new Date(g.createdAt).getTime()),w=d.auditFilterAction||"all",I=d.auditFilterEntity||"all",D=d.auditFilterUser||"all",m=(d.auditSearchQuery||"").trim().toLowerCase(),b=v.filter(g=>{if(w!=="all"&&g.action!==w||I!=="all"&&(g.entityType||g.entity_type)!==I||D!=="all"&&(g.userId||g.user_id||g.user?.id)!==D)return!1;if(m){const S=g.user||(g.userId?(d.data?.users||[]).find(X=>X.id===g.userId):null),u=(S&&e(S.name,S.nameEn||S.name)||"").toLowerCase(),{actionLabel:L,entityLabel:P}=Ee(g),W=(L||g.action||"").toLowerCase(),q=(P||g.entityType||"").toLowerCase(),Y=(g.id||g.entityId||"").toLowerCase(),B=g.details&&typeof g.details=="object"?JSON.stringify(g.details).toLowerCase():String(g.details||"").toLowerCase();if(!(u.includes(m)||W.includes(m)||q.includes(m)||Y.includes(m)||B.includes(m)))return!1}return!0});d._lastFilteredAuditLogs=b;const C=[["all",e("كافة العمليات","All Actions")],["create",e("إنشاء جديد","Create")],["update",e("تعديل بيانات","Update")],["status_change",e("تغيير حالة","Status Change")],["delete",e("نقل للمهملات","Delete / Trash")],["restore",e("استعادة","Restore")],["purge",e("حذف نهائي","Purge")],["export_report",e("تصدير تقرير","Export Report")],["login",e("تسجيل دخول","Sign In")],["invite",e("دعوة مستخدم","Invite")]],i=[["all",e("كافة العناصر","All Entities")],["project",e("المشاريع","Projects")],["task",e("المهام","Tasks")],["document",e("المستندات","Documents")],["user",e("المستخدمين","Users")],["role",e("الأدوار والصلاحيات","Roles")],["company",e("إعدادات الشركة","Company Settings")],["report",e("التقارير","Reports")]],p=w!=="all"||I!=="all"||D!=="all"||!!m;E=`
+    `}if(r.settingsSection==="audit"&&(t||M("view_audit_logs"))){const v=[...r.data?.auditLogs||[]].sort((g,S)=>new Date(S.createdAt).getTime()-new Date(g.createdAt).getTime()),w=r.auditFilterAction||"all",I=r.auditFilterEntity||"all",D=r.auditFilterUser||"all",m=(r.auditSearchQuery||"").trim().toLowerCase(),b=v.filter(g=>{if(w!=="all"&&g.action!==w||I!=="all"&&(g.entityType||g.entity_type)!==I||D!=="all"&&(g.userId||g.user_id||g.user?.id)!==D)return!1;if(m){const S=g.user||(g.userId?(r.data?.users||[]).find(ee=>ee.id===g.userId):null),u=(S&&e(S.name,S.nameEn||S.name)||"").toLowerCase(),{actionLabel:C,entityLabel:P}=Te(g),Y=(C||g.action||"").toLowerCase(),K=(P||g.entityType||"").toLowerCase(),Q=(g.id||g.entityId||"").toLowerCase(),B=g.details&&typeof g.details=="object"?JSON.stringify(g.details).toLowerCase():String(g.details||"").toLowerCase();if(!(u.includes(m)||Y.includes(m)||K.includes(m)||Q.includes(m)||B.includes(m)))return!1}return!0});r._lastFilteredAuditLogs=b;const _=[["all",e("كافة العمليات","All Actions")],["create",e("إنشاء جديد","Create")],["update",e("تعديل بيانات","Update")],["status_change",e("تغيير حالة","Status Change")],["delete",e("نقل للمهملات","Delete / Trash")],["restore",e("استعادة","Restore")],["purge",e("حذف نهائي","Purge")],["export_report",e("تصدير تقرير","Export Report")],["login",e("تسجيل دخول","Sign In")],["invite",e("دعوة مستخدم","Invite")]],i=[["all",e("كافة العناصر","All Entities")],["project",e("المشاريع","Projects")],["task",e("المهام","Tasks")],["document",e("المستندات","Documents")],["user",e("المستخدمين","Users")],["role",e("الأدوار والصلاحيات","Roles")],["company",e("إعدادات الشركة","Company Settings")],["report",e("التقارير","Reports")]],p=w!=="all"||I!=="all"||D!=="all"||!!m;E=`
       <section class="setting-section">
         <div class="panel-head" style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">
           <div>
@@ -1898,7 +1898,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
             <p>${e("سجل رقابي شامل يسجل هوية المنفذ بدقة، ونوع النشاط، وتاريخ وساعة التعديل بالثواني.","Comprehensive audit trail tracking user identity, activity type, and exact timestamp down to the second.")}</p>
           </div>
           <div class="page-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            ${d.auditFullHistoryLoaded?"":`
+            ${r.auditFullHistoryLoaded?"":`
               <button class="btn btn-ghost btn-sm" data-action="load-full-audit" title="${e("جلب الأرشيف الكامل للسجلات من السيرفر","Load complete audit archive")}">
                 ${o("refresh",13)} ${e("تحميل الأرشيف الكامل","Load All History")}
               </button>
@@ -1915,18 +1915,18 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         <div class="view-toolbar audit-toolbar" style="gap:10px;margin-bottom:16px;">
           <div class="search-box audit-search-box">
             ${o("search",14)}
-            <input type="search" placeholder="${e("بحث فوري بالمنفذ، العملية، أو التفاصيل...","Search by actor, action, details...")}" value="${s(d.auditSearchQuery||"")}" data-action="search-audit-input" />
+            <input type="search" placeholder="${e("بحث فوري بالمنفذ، العملية، أو التفاصيل...","Search by actor, action, details...")}" value="${s(r.auditSearchQuery||"")}" data-action="search-audit-input" />
           </div>
           <div class="audit-toolbar-filters">
             <select class="filter-select select-compact" data-action="filter-audit-action">
-              ${C.map(([g,S])=>`<option value="${g}" ${w===g?"selected":""}>${S}</option>`).join("")}
+              ${_.map(([g,S])=>`<option value="${g}" ${w===g?"selected":""}>${S}</option>`).join("")}
             </select>
             <select class="filter-select select-compact" data-action="filter-audit-entity">
               ${i.map(([g,S])=>`<option value="${g}" ${I===g?"selected":""}>${S}</option>`).join("")}
             </select>
             <select class="filter-select select-compact" data-action="filter-audit-user">
               <option value="all">${e("كافة المستخدمين","All Users")}</option>
-              ${(d.data?.users||[]).map(g=>`<option value="${g.id}" ${D===g.id?"selected":""}>${s(e(g.name,g.nameEn||g.name))}</option>`).join("")}
+              ${(r.data?.users||[]).map(g=>`<option value="${g.id}" ${D===g.id?"selected":""}>${s(e(g.name,g.nameEn||g.name))}</option>`).join("")}
             </select>
             ${p?`
               <button class="btn btn-ghost btn-sm audit-clear-btn" data-action="reset-audit-filters" title="${e("إعادة تعيين الفلاتر","Reset filters")}">
@@ -1944,33 +1944,33 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
                   <th style="padding:12px 14px;">${e("المستخدم / المنفذ","User / Actor")}</th>
                   <th style="padding:12px 14px;">${e("نوع النشاط والعملية","Action & Target")}</th>
                   <th style="padding:12px 14px;">${e("التفاصيل والتغيير","Details / Context")}</th>
-                  <th style="padding:12px 14px;text-align:${d.lang==="ar"?"left":"right"};">${e("التاريخ والوقت الدقيق","Exact Date & Time")}</th>
+                  <th style="padding:12px 14px;text-align:${r.lang==="ar"?"left":"right"};">${e("التاريخ والوقت الدقيق","Exact Date & Time")}</th>
                 </tr>
               </thead>
               <tbody>
-                ${b.map(g=>{const S=g.user||(g.userId?(d.data?.users||[]).find(X=>X.id===g.userId):null),u=S?e(S.name,S.nameEn||S.name):e("النظام","System"),L=S?ie(S):e("تلقائي","Automated"),P=We(g.createdAt),{badgeClass:W,actionLabel:q,entityLabel:Y,detailHtml:B}=Ee(g);return`
+                ${b.map(g=>{const S=g.user||(g.userId?(r.data?.users||[]).find(ee=>ee.id===g.userId):null),u=S?e(S.name,S.nameEn||S.name):e("النظام","System"),C=S?re(S):e("تلقائي","Automated"),P=Ye(g.createdAt),{badgeClass:Y,actionLabel:K,entityLabel:Q,detailHtml:B}=Te(g);return`
                     <tr style="border-bottom:1px solid var(--line);transition:background 0.15s ease;">
                       <td style="padding:12px 14px;vertical-align:middle;">
                         <div style="display:flex;align-items:center;gap:10px;">
-                          ${Me(S)}
+                          ${Ne(S)}
                           <div>
                             <div style="font-size:12.5px;font-weight:700;color:var(--ink);">${s(u)}</div>
-                            <div style="font-size:10.5px;color:var(--muted);">${s(L)}</div>
+                            <div style="font-size:10.5px;color:var(--muted);">${s(C)}</div>
                           </div>
                         </div>
                       </td>
                       <td style="padding:12px 14px;vertical-align:middle;">
                         <div style="display:inline-flex;align-items:center;gap:6px;">
-                          <span class="badge ${W}" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;">
-                            ${s(q)}
+                          <span class="badge ${Y}" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;">
+                            ${s(K)}
                           </span>
-                          <span style="font-size:11.5px;font-weight:600;color:var(--ink-soft);">${s(Y)}</span>
+                          <span style="font-size:11.5px;font-weight:600;color:var(--ink-soft);">${s(Q)}</span>
                         </div>
                       </td>
                       <td style="padding:12px 14px;vertical-align:middle;color:var(--ink);font-size:12px;">
                         ${B}
                       </td>
-                      <td style="padding:12px 14px;vertical-align:middle;text-align:${d.lang==="ar"?"left":"right"};white-space:nowrap;">
+                      <td style="padding:12px 14px;vertical-align:middle;text-align:${r.lang==="ar"?"left":"right"};white-space:nowrap;">
                         <div style="font-size:12px;font-weight:700;color:var(--ink);">${s(P.date)}</div>
                         <div style="font-size:11px;color:var(--muted);font-family:monospace;margin-top:2px;display:inline-flex;align-items:center;gap:4px;">
                           ${o("clock",11)}
@@ -1994,7 +1994,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           </div>
         `}
       </section>
-    `}if(d.settingsSection==="analytics"&&y&&(E=ot()),d.settingsSection==="diagnostics"&&A&&(E=ct()),d.settingsSection==="vault"&&T&&(E=ut(),requestAnimationFrame(()=>{le()})),d.settingsSection==="whatsapp"&&r){const v=U(),w=d.data?.company?.customFields?.whatsapp||d.data?.company?.custom_fields?.whatsapp||{};E=`
+    `}if(r.settingsSection==="analytics"&&y&&(E=ct()),r.settingsSection==="diagnostics"&&A&&(E=ft()),r.settingsSection==="vault"&&T&&(E=yt(),requestAnimationFrame(()=>{pe()})),r.settingsSection==="whatsapp"&&l){const v=U(),w=r.data?.company?.customFields?.whatsapp||r.data?.company?.custom_fields?.whatsapp||{};E=`
       <section class="setting-section">
         ${v?`
           <div class="demo-whatsapp-banner" style="background:rgba(13,98,105,0.08);border:1px solid rgba(13,98,105,0.25);border-radius:10px;padding:12px 16px;margin-bottom:16px;display:flex;align-items:center;gap:12px;">
@@ -2106,17 +2106,17 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         <p>${N?e("إدارة إعدادات الشركة والحسابات والأدوار والنظام.","Manage workspace, accounts, roles, and settings."):e("إدارة معلومات حسابك وكلمة المرور وصورتك الشخصية.","Manage your account info, password, and personal avatar.")}</p>
       </div>
       <div class="page-actions">
-        <span class="status-badge done">${o(t?"shield":"user",13)} ${s(ie($))}</span>
+        <span class="status-badge done">${o(t?"shield":"user",13)} ${s(re($))}</span>
       </div>
     </div>
     <div class="settings-layout">
       <aside class="settings-nav">
-        ${k.map(([v,w])=>`<button class="${d.settingsSection===v?"active":""}" data-action="settings-section" data-section="${v}">${w}</button>`).join("")}
+        ${k.map(([v,w])=>`<button class="${r.settingsSection===v?"active":""}" data-action="settings-section" data-section="${v}">${w}</button>`).join("")}
       </aside>
       <div class="settings-content">${E}</div>
     </div>
-  `}var xt=[{id:"view_projects",category:"projects",categoryAr:"المشاريع والفرق",categoryEn:"Projects & Teams",nameAr:"عرض المشاريع",nameEn:"View Projects"},{id:"create_projects",category:"projects",categoryAr:"المشاريع والفرق",categoryEn:"Projects & Teams",nameAr:"إنشاء مشاريع جديدة",nameEn:"Create Projects"},{id:"edit_projects",category:"projects",categoryAr:"المشاريع والفرق",categoryEn:"Projects & Teams",nameAr:"تعديل بيانات ومراحل المشاريع",nameEn:"Edit Projects"},{id:"delete_projects",category:"projects",categoryAr:"المشاريع والفرق",categoryEn:"Projects & Teams",nameAr:"حذف المشاريع",nameEn:"Delete Projects"},{id:"manage_project_members",category:"projects",categoryAr:"المشاريع والفرق",categoryEn:"Projects & Teams",nameAr:"إدارة وتعيين أعضاء المشروع",nameEn:"Manage Project Members"},{id:"create_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"إنشاء المهام والمخرجات",nameEn:"Create Tasks"},{id:"edit_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"تعديل تفاصيل وحالة المهام",nameEn:"Edit Tasks"},{id:"delete_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"حذف المهام",nameEn:"Delete Tasks"},{id:"assign_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"إسناد وتوزيع المهام للمنفذين",nameEn:"Assign Tasks"},{id:"review_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"مراجعة المخرجات الهندسية",nameEn:"Review Deliverables"},{id:"approve_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"اعتماد وتوقيع المخرجات الهندسية",nameEn:"Approve Deliverables"},{id:"manage_reminders",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"إدارة التذكيرات والمتابعات",nameEn:"Manage Reminders"},{id:"upload_documents",category:"documents",categoryAr:"المخططات والمكتبة القياسية",categoryEn:"Drawings & Deliverables Library",nameAr:"رفع وإدارة المخططات والمستندات",nameEn:"Upload Documents"},{id:"delete_documents",category:"documents",categoryAr:"المخططات والمكتبة القياسية",categoryEn:"Drawings & Deliverables Library",nameAr:"حذف المخططات والمستندات",nameEn:"Delete Documents"},{id:"manage_templates",category:"documents",categoryAr:"المخططات والمكتبة القياسية",categoryEn:"Drawings & Deliverables Library",nameAr:"إدارة مكتبة القوالب والمخرجات القياسية",nameEn:"Manage Templates Library"},{id:"view_dashboard",category:"reports",categoryAr:"المؤشرات والتقارير",categoryEn:"Analytics & Reports",nameAr:"عرض لوحة التحكم والمؤشرات",nameEn:"View Dashboard"},{id:"view_reports",category:"reports",categoryAr:"المؤشرات والتقارير",categoryEn:"Analytics & Reports",nameAr:"عرض صفحة التقارير والمؤشرات",nameEn:"View Reports"},{id:"export_reports",category:"reports",categoryAr:"المؤشرات والتقارير",categoryEn:"Analytics & Reports",nameAr:"تصدير التقارير (Excel)",nameEn:"Export Reports (Excel)"},{id:"manage_users",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"إدارة ودعوة وتفعيل حسابات المستخدمين",nameEn:"Manage Users"},{id:"manage_existing_account_permissions",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"تعديل أدوار وصلاحيات الحسابات الموجودة",nameEn:"Manage Existing Account Permissions"},{id:"view_user_activity",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"متابعة أوقات دخول ونشاط المستخدمين",nameEn:"View User Logins & Activity Timestamps"},{id:"manage_roles",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"إنشاء وتعديل الأدوار والصلاحيات",nameEn:"Manage Roles & Permissions"},{id:"manage_settings",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"إدارة إعدادات النظام والشركة ومساحة العمل",nameEn:"Manage Company & Settings"},{id:"manage_trash",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"إدارة واستعادة سلة المهملات",nameEn:"Manage Trash"},{id:"view_audit_logs",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"استعراض سجل الرقابة والعمليات الأمنية",nameEn:"View Audit Logs"}];function na(a=null){const t=d.data?.permissionsCatalog&&d.data.permissionsCatalog.length>=10?d.data.permissionsCatalog:xt,n=new Map;t.forEach(y=>{const A=y.category||"general",T=e(y.categoryAr||A,y.categoryEn||A);n.has(A)||n.set(A,{name:T,items:[]}),n.get(A).items.push(y)});const r=a?.id==="admin"||a?.permissions&&a.permissions.includes("*"),l=Array.from(n.entries()).map(([y,A])=>{const T=A.items.map(k=>{const $=k.id||k.key,E=e(k.nameAr||k.ar,k.nameEn||k.en||$),N=r||a?.permissions&&(a.permissions.includes($)||typeof Le<"u"&&Le[$]&&a.permissions.includes(Le[$])),v=r?"disabled":"";return`
-        <label class="permission-option" style="cursor:${r?"default":"pointer"};">
+  `}var Tt=[{id:"view_projects",category:"projects",categoryAr:"المشاريع والفرق",categoryEn:"Projects & Teams",nameAr:"عرض المشاريع",nameEn:"View Projects"},{id:"create_projects",category:"projects",categoryAr:"المشاريع والفرق",categoryEn:"Projects & Teams",nameAr:"إنشاء مشاريع جديدة",nameEn:"Create Projects"},{id:"edit_projects",category:"projects",categoryAr:"المشاريع والفرق",categoryEn:"Projects & Teams",nameAr:"تعديل بيانات ومراحل المشاريع",nameEn:"Edit Projects"},{id:"delete_projects",category:"projects",categoryAr:"المشاريع والفرق",categoryEn:"Projects & Teams",nameAr:"حذف المشاريع",nameEn:"Delete Projects"},{id:"manage_project_members",category:"projects",categoryAr:"المشاريع والفرق",categoryEn:"Projects & Teams",nameAr:"إدارة وتعيين أعضاء المشروع",nameEn:"Manage Project Members"},{id:"create_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"إنشاء المهام والمخرجات",nameEn:"Create Tasks"},{id:"edit_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"تعديل تفاصيل وحالة المهام",nameEn:"Edit Tasks"},{id:"delete_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"حذف المهام",nameEn:"Delete Tasks"},{id:"assign_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"إسناد وتوزيع المهام للمنفذين",nameEn:"Assign Tasks"},{id:"review_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"مراجعة المخرجات الهندسية",nameEn:"Review Deliverables"},{id:"approve_tasks",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"اعتماد وتوقيع المخرجات الهندسية",nameEn:"Approve Deliverables"},{id:"manage_reminders",category:"tasks",categoryAr:"المهام والتنفيذ",categoryEn:"Tasks & Execution",nameAr:"إدارة التذكيرات والمتابعات",nameEn:"Manage Reminders"},{id:"upload_documents",category:"documents",categoryAr:"المخططات والمكتبة القياسية",categoryEn:"Drawings & Deliverables Library",nameAr:"رفع وإدارة المخططات والمستندات",nameEn:"Upload Documents"},{id:"delete_documents",category:"documents",categoryAr:"المخططات والمكتبة القياسية",categoryEn:"Drawings & Deliverables Library",nameAr:"حذف المخططات والمستندات",nameEn:"Delete Documents"},{id:"manage_templates",category:"documents",categoryAr:"المخططات والمكتبة القياسية",categoryEn:"Drawings & Deliverables Library",nameAr:"إدارة مكتبة القوالب والمخرجات القياسية",nameEn:"Manage Templates Library"},{id:"view_dashboard",category:"reports",categoryAr:"المؤشرات والتقارير",categoryEn:"Analytics & Reports",nameAr:"عرض لوحة التحكم والمؤشرات",nameEn:"View Dashboard"},{id:"view_reports",category:"reports",categoryAr:"المؤشرات والتقارير",categoryEn:"Analytics & Reports",nameAr:"عرض صفحة التقارير والمؤشرات",nameEn:"View Reports"},{id:"export_reports",category:"reports",categoryAr:"المؤشرات والتقارير",categoryEn:"Analytics & Reports",nameAr:"تصدير التقارير (Excel)",nameEn:"Export Reports (Excel)"},{id:"manage_users",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"إدارة ودعوة وتفعيل حسابات المستخدمين",nameEn:"Manage Users"},{id:"manage_existing_account_permissions",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"تعديل أدوار وصلاحيات الحسابات الموجودة",nameEn:"Manage Existing Account Permissions"},{id:"view_user_activity",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"متابعة أوقات دخول ونشاط المستخدمين",nameEn:"View User Logins & Activity Timestamps"},{id:"manage_roles",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"إنشاء وتعديل الأدوار والصلاحيات",nameEn:"Manage Roles & Permissions"},{id:"manage_settings",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"إدارة إعدادات النظام والشركة ومساحة العمل",nameEn:"Manage Company & Settings"},{id:"manage_trash",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"إدارة واستعادة سلة المهملات",nameEn:"Manage Trash"},{id:"view_audit_logs",category:"admin",categoryAr:"النظام والأمان",categoryEn:"Administration & Governance",nameAr:"استعراض سجل الرقابة والعمليات الأمنية",nameEn:"View Audit Logs"}];function pa(a=null){const t=r.data?.permissionsCatalog&&r.data.permissionsCatalog.length>=10?r.data.permissionsCatalog:Tt,n=new Map;t.forEach(y=>{const A=y.category||"general",T=e(y.categoryAr||A,y.categoryEn||A);n.has(A)||n.set(A,{name:T,items:[]}),n.get(A).items.push(y)});const l=a?.id==="admin"||a?.permissions&&a.permissions.includes("*"),d=Array.from(n.entries()).map(([y,A])=>{const T=A.items.map(k=>{const $=k.id||k.key,E=e(k.nameAr||k.ar,k.nameEn||k.en||$),N=l||a?.permissions&&(a.permissions.includes($)||typeof Pe<"u"&&Pe[$]&&a.permissions.includes(Pe[$])),v=l?"disabled":"";return`
+        <label class="permission-option" style="cursor:${l?"default":"pointer"};">
           <input type="checkbox" name="permissions" value="${s($)}" ${N?"checked":""} ${v} />
           <span style="font-weight:500;">${s(E)}</span>
         </label>
@@ -2130,7 +2130,7 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           ${T}
         </div>
       </div>
-    `}).join(""),c=r?"":`
+    `}).join(""),c=l?"":`
     <div style="display:flex;justify-content:space-between;align-items:center;margin:15px 0 8px;">
       <p class="field-hint" style="margin:0;font-weight:600;color:var(--ink);">${f("permissions")} <span style="font-weight:normal;color:var(--muted);font-size:11px;">(${t.length} ${e("صلاحية متاحة","available permissions")})</span></p>
       <div style="display:inline-flex;gap:6px;">
@@ -2150,14 +2150,14 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
           <textarea name="descriptionAr" rows="2">${s(a?.descriptionAr||"")}</textarea>
         </div>
       </div>
-      ${r?`
+      ${l?`
         <div class="role-modal-note" style="margin-top:15px;">
           ${e("مدير النظام يملك صلاحيات الإدارة الشاملة [*] الكاملة على كافة جوانب النظام والشركة ولا يمكن تقليصها.","The system administrator always keeps full root privileges [*] across all aspects of the system.")}
         </div>
       `:`
         ${c}
         <div style="max-height:360px;overflow-y:auto;padding-inline-end:4px;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface-soft);">
-          ${l}
+          ${d}
         </div>
       `}
       <div class="modal-actions" style="margin-top:18px;">
@@ -2165,4 +2165,4 @@ import{t as Te}from"./rolldown-runtime-BvFgDX7w.js";import{$ as kt,A as fe,D as 
         <button type="submit" class="btn btn-primary">${o("check",14)} ${a?f("save"):f("create")}</button>
       </div>
     </form>
-  `;document.getElementById("modal-root").innerHTML=He(a?e("تعديل الدور والصلاحيات","Edit role & permissions"):f("addRole"),e("تحديد الصلاحيات الدقيقة لهذا الدور ومجالات الوصول في النظام.","Define granular permissions and workspace access levels for this role."),h,"role","modal-lg");const x=document.getElementById("modal-root");if(x){const y=x.querySelector("#btn-perm-select-all"),A=x.querySelector("#btn-perm-deselect-all");y&&y.addEventListener("click",()=>{x.querySelectorAll('input[name="permissions"]:not(:disabled)').forEach(T=>T.checked=!0)}),A&&A.addEventListener("click",()=>{x.querySelectorAll('input[name="permissions"]:not(:disabled)').forEach(T=>T.checked=!1)})}}function oa(a=null){if(a?.id==="usr_ahmad"&&d.data?.user?.id!=="usr_ahmad")return R(e("لا يمكن تعديل حساب مدير ومطور النظام.","System Developer account is protected."),!0);if(!a&&!O()&&!M("manage_users"))return R(f("adminOnly"),!0);const t=!O()&&!M("manage_users"),n=t?"disabled":"",r=(d.data?.roles||[]).filter(c=>O()||c.id!=="admin"),l=`<form id="user-form" data-user-id="${s(a?.id||"")}" data-permission-only="${t}"><div class="form-grid"><div class="field full"><label>${f("nameAr")}</label><input name="name" value="${s(a?.name||"")}" ${n} required /></div><div class="field"><label>${f("jobTitle")}</label><input name="jobTitleAr" value="${s(a?.jobTitleAr||"")}" ${n} /></div><div class="field"><label>${f("email")}</label><input name="email" type="email" value="${s(a?.email||"")}" placeholder="name@darc.com" ${n} /></div><div class="field"><label>${e("رقم الواتساب للتنبيهات","WhatsApp Phone")}</label><input name="phone" type="tel" dir="ltr" value="${s(a?.phone||a?.customFields?.phone||"")}" placeholder="${e("مثال: +966501234567","e.g. +966501234567")}" pattern="^\\+?[0-9]{7,16}$" ${n} /></div><div class="field"><label>${f("role")}</label><select name="roleId">${r.map(c=>`<option value="${s(c.id)}" ${a?.roleId===c.id?"selected":""}>${s(e(c.nameAr,c.nameEn))}</option>`).join("")}</select></div></div><div class="field-hint">${t?e("يمكنك هنا تغيير دور الحساب الموجود فقط. إدارة الاسم والبريد والحذف وإضافة الحسابات محصورة بأحمد مدير النظام.","Here you can change the role of an existing account only. Names, email, deletion, and account creation remain restricted to Ahmed, the system administrator."):e("إذا تركت البريد فارغًا يبقى الحساب مسجلًا داخل الفريق بانتظار دعوة. عند إضافة بريد يمكنك إرسال دعوة من قائمة الحسابات.","If email is left blank, the member remains in the team directory awaiting an invite. Add an email to send an invitation from Accounts.")}</div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">${f("cancel")}</button><button type="submit" class="btn btn-primary">${o("check",14)} ${a?t?e("حفظ الصلاحية","Save permission"):f("save"):f("create")}</button></div></form>`;document.getElementById("modal-root").innerHTML=He(a?t?e("تعديل صلاحية الحساب","Change account permission"):e("تعديل حساب العضو","Edit member account"):f("addMember"),e("الصلاحية تحدد ما يستطيع العضو رؤيته وتعديله داخل المشاريع.","The role defines what this member can see and change across projects."),l,"user")}export{ca as i,ua as n,pa as r,va as t};
+  `;document.getElementById("modal-root").innerHTML=We(a?e("تعديل الدور والصلاحيات","Edit role & permissions"):f("addRole"),e("تحديد الصلاحيات الدقيقة لهذا الدور ومجالات الوصول في النظام.","Define granular permissions and workspace access levels for this role."),h,"role","modal-lg");const x=document.getElementById("modal-root");if(x){const y=x.querySelector("#btn-perm-select-all"),A=x.querySelector("#btn-perm-deselect-all");y&&y.addEventListener("click",()=>{x.querySelectorAll('input[name="permissions"]:not(:disabled)').forEach(T=>T.checked=!0)}),A&&A.addEventListener("click",()=>{x.querySelectorAll('input[name="permissions"]:not(:disabled)').forEach(T=>T.checked=!1)})}}function ua(a=null){if(a?.id==="usr_ahmad"&&r.data?.user?.id!=="usr_ahmad")return R(e("لا يمكن تعديل حساب مدير ومطور النظام.","System Developer account is protected."),!0);if(!a&&!H()&&!M("manage_users"))return R(f("adminOnly"),!0);const t=!H()&&!M("manage_users"),n=t?"disabled":"",l=(r.data?.roles||[]).filter(c=>H()||c.id!=="admin"),d=`<form id="user-form" data-user-id="${s(a?.id||"")}" data-permission-only="${t}"><div class="form-grid"><div class="field full"><label>${f("nameAr")}</label><input name="name" value="${s(a?.name||"")}" ${n} required /></div><div class="field"><label>${f("jobTitle")}</label><input name="jobTitleAr" value="${s(a?.jobTitleAr||"")}" ${n} /></div><div class="field"><label>${f("email")}</label><input name="email" type="email" value="${s(a?.email||"")}" placeholder="name@darc.com" ${n} /></div><div class="field"><label>${e("رقم الواتساب للتنبيهات","WhatsApp Phone")}</label><input name="phone" type="tel" dir="ltr" value="${s(a?.phone||a?.customFields?.phone||"")}" placeholder="${e("مثال: +966501234567","e.g. +966501234567")}" pattern="^\\+?[0-9]{7,16}$" ${n} /></div><div class="field"><label>${f("role")}</label><select name="roleId">${l.map(c=>`<option value="${s(c.id)}" ${a?.roleId===c.id?"selected":""}>${s(e(c.nameAr,c.nameEn))}</option>`).join("")}</select></div></div><div class="field-hint">${t?e("يمكنك هنا تغيير دور الحساب الموجود فقط. إدارة الاسم والبريد والحذف وإضافة الحسابات محصورة بأحمد مدير النظام.","Here you can change the role of an existing account only. Names, email, deletion, and account creation remain restricted to Ahmed, the system administrator."):e("إذا تركت البريد فارغًا يبقى الحساب مسجلًا داخل الفريق بانتظار دعوة. عند إضافة بريد يمكنك إرسال دعوة من قائمة الحسابات.","If email is left blank, the member remains in the team directory awaiting an invite. Add an email to send an invitation from Accounts.")}</div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">${f("cancel")}</button><button type="submit" class="btn btn-primary">${o("check",14)} ${a?t?e("حفظ الصلاحية","Save permission"):f("save"):f("create")}</button></div></form>`;document.getElementById("modal-root").innerHTML=We(a?t?e("تعديل صلاحية الحساب","Change account permission"):e("تعديل حساب العضو","Edit member account"):f("addMember"),e("الصلاحية تحدد ما يستطيع العضو رؤيته وتعديله داخل المشاريع.","The role defines what this member can see and change across projects."),d,"user")}export{fa as i,ya as n,ba as r,ha as t};

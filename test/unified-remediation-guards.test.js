@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Hono } from 'hono';
 import { resolveAuthHashRoute } from '../public/src/core/utils.js';
+import telemetryApp from '../darc-cloud-backend/src/features/telemetry/telemetry.routes.js';
+import { recordErrorIncident, getIncidentsPerUser } from '../darc-cloud-backend/src/features/telemetry/telemetry.service.js';
+import { createBatchNotifications } from '../darc-cloud-backend/src/features/notifications/notifications.service.js';
+import { sendIncidentAlertEmail } from '../darc-cloud-backend/src/features/email/email.service.js';
 
 test('Stage 1 Guard: CI/CD workflows enforce least-privilege permissions, encrypted pre-restore snapshot, and boolean inputs.dry_run', () => {
   const wfDir = path.resolve('.github/workflows');
@@ -86,4 +91,136 @@ test('Stage 4 & 5 Guard: CSS cascade DOM order, print media guard, clone-form sa
   const exportsSrc = fs.readFileSync(path.resolve('public/src/features/projects/project-exports.js'), 'utf8');
   assert.match(exportsSrc, /esc\(sanitizeForSpreadsheet\(company\.displayName\)\)/, 'XLS exports must sanitize company.displayName against formula injection');
   assert.match(exportsSrc, /id="print-preview-iframe" sandbox="allow-same-origin allow-modals"/, 'Print preview iframe must include sandbox attribute');
+});
+
+test('Stage 6 Guard: Technical reports stealth usr_ahmad isolation, anti-spoofing, secret scrubbing, and alert channel safety', async () => {
+  const insertedAudits = [];
+  const insertedNotifs = [];
+  const db = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        order() { return this; },
+        limit() {
+          if (table === 'audit_logs') {
+            return Promise.resolve({
+              data: [
+                {
+                  id: 'aud_ahmad_inc',
+                  user_id: 'usr_ahmad',
+                  action: 'error_incident',
+                  entity_type: 'incident',
+                  entity_id: 'inc_ahmad_secret_1',
+                  created_at: new Date().toISOString(),
+                  details: {
+                    id: 'inc_ahmad_secret_1',
+                    userId: 'usr_ahmad',
+                    userName: 'Ahmad',
+                    userEmail: 'ahmad@darc-design.bond',
+                    errorType: 'TestStealthErr',
+                    errorMessage: 'Internal stealth check',
+                    status: 'active',
+                    timestamp: new Date().toISOString()
+                  }
+                }
+              ],
+              error: null
+            });
+          }
+          return Promise.resolve({ data: [], error: null });
+        },
+        then(resolve) {
+          if (table === 'users') {
+            return resolve({
+              data: [
+                { id: 'usr_ahmad', name: 'Ahmad', email: 'ahmad@darc-design.bond', role_id: 'admin', status: 'active' },
+                { id: 'usr_mgr', name: 'Manager', email: 'mgr@darc-design.bond', role_id: 'admin', status: 'active' }
+              ],
+              error: null
+            });
+          }
+          return resolve({ data: [], error: null });
+        },
+        insert(rows) {
+          if (table === 'audit_logs') insertedAudits.push(...rows);
+          if (table === 'notifications') insertedNotifs.push(...rows);
+          return Promise.resolve({ data: rows, error: null });
+        }
+      };
+    }
+  };
+
+  // 1. Stealth usr_ahmad must NEVER appear in getIncidentsPerUser for non-Ahmad viewer
+  const mgrView = await getIncidentsPerUser(db, null, false, {}, 'usr_mgr');
+  assert.ok(!mgrView.users.some((u) => u.userId === 'usr_ahmad'), 'Non-Ahmad admin must not see usr_ahmad in diagnostics users');
+  assert.ok(!mgrView.incidents.some((i) => i.userId === 'usr_ahmad' || i.id === 'inc_ahmad_secret_1'), 'Non-Ahmad admin must not see usr_ahmad incidents');
+  const filteredMgrView = await getIncidentsPerUser(db, 'usr_ahmad', false, {}, 'usr_mgr');
+  assert.equal(filteredMgrView.incidents.length, 0, 'Filtering userId=usr_ahmad by another user must return 0 incidents');
+
+  // Ahmad himself sees his own incidents
+  const ahmadView = await getIncidentsPerUser(db, null, false, {}, 'usr_ahmad');
+  assert.ok(ahmadView.incidents.some((i) => i.id === 'inc_ahmad_secret_1'), 'usr_ahmad must still see his own diagnostics incidents');
+
+  // 2. Server-side scrubbing removes Bearer tokens, DB URIs & reset tokens before persistence
+  const scrubbedRec = await recordErrorIncident({ _db: db }, {
+    userId: 'usr_mgr',
+    errorType: 'LeakTestError',
+    errorMessage: 'Auth failed Bearer dummy-bearer-placeholder at postgres://user:pass@db.example.com/app?token=dummy_tok_123'
+  });
+  assert.ok(!scrubbedRec.incident.errorMessage.includes('dummy-bearer-placeholder'), 'Bearer token must be scrubbed on server');
+  assert.ok(!scrubbedRec.incident.errorMessage.includes('db.example.com'), 'Postgres URI must be scrubbed on server');
+  assert.ok(!scrubbedRec.incident.errorMessage.includes('dummy_tok_123'), 'Query token must be scrubbed on server');
+
+  // 3. Unauthenticated POST /report-error cannot spoof backend_worker, critical severity, or userEmail victim attribution
+  const app = new Hono();
+  app.use('*', async (c, next) => {
+    c.env = { _db: db };
+    await next();
+  });
+  app.route('/api/telemetry', telemetryApp);
+  const res = await app.request('http://localhost/api/telemetry/report-error', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'curl/8.5.0' },
+    body: JSON.stringify({
+      origin: 'backend_worker',
+      severity: 'critical',
+      userEmail: 'mgr@darc-design.bond',
+      userName: 'Spoofed Manager',
+      titleAr: 'Fake Critical Server Breach',
+      errorType: 'SpoofProbeError',
+      errorMessage: 'Unauthenticated spoof probe'
+    })
+  });
+  assert.equal(res.status, 200);
+  const persistedSpoof = insertedAudits.find((a) => a.details?.errorType === 'SpoofProbeError')?.details;
+  assert.ok(persistedSpoof, 'Report must be recorded');
+  assert.equal(persistedSpoof.origin, 'frontend_client', 'Unauthenticated report-error must lock origin to frontend_client');
+  assert.notEqual(persistedSpoof.severity, 'critical', 'Unauthenticated report-error cannot escalate severity to critical');
+  assert.equal(persistedSpoof.userEmail, '', 'Unauthenticated report-error must not retain arbitrary victim userEmail');
+  assert.equal(persistedSpoof.browser, 'Unknown', 'Unknown User-Agent must be recorded as Unknown instead of Chrome');
+
+  // 4. createBatchNotifications strictly blocks developer_tech_alert for non-developer users
+  insertedNotifs.length = 0;
+  await createBatchNotifications(db, [
+    { userId: 'usr_mgr', type: 'developer_tech_alert', titleAr: 'Leak', titleEn: 'Leak', messageAr: 'x', messageEn: 'x' },
+    { userId: 'usr_ahmad', type: 'developer_tech_alert', titleAr: 'Dev', titleEn: 'Dev', messageAr: 'x', messageEn: 'x' }
+  ]);
+  assert.equal(insertedNotifs.length, 1);
+  assert.equal(insertedNotifs[0].user_id, 'usr_ahmad');
+
+  // 5. Email incident subject strips CRLF characters and notifications click uses switchView('settings')
+  const emailSim = await sendIncidentAlertEmail({}, { titleAr: 'Line1\r\nBcc: evil@example.com', userName: 'User\nTwo' });
+  assert.equal(emailSim.simulated, true);
+  assert.doesNotMatch(emailSim.subject, /[\r\n]/, 'Incident email subject must strip CRLF sequences');
+
+  const eventsSrc = fs.readFileSync(path.resolve('public/src/core/events.js'), 'utf8');
+  assert.match(eventsSrc, /if \(notifType === 'developer_tech_alert'\)[\s\S]*state\.settingsSection = 'diagnostics';\s*switchView\('settings'\);[\s\S]*focusDiagnosticIncident/, 'developer_tech_alert click must call switchView(settings) and focusDiagnosticIncident');
+
+  const diagSrc = fs.readFileSync(path.resolve('public/src/features/settings/diagnostics.js'), 'utf8');
+  assert.match(diagSrc, /export function focusDiagnosticIncident/, 'diagnostics.js must export focusDiagnosticIncident');
+  assert.match(diagSrc, /data-related-ids="/, 'diagnostics cards must bind relatedIds for deep-linked alerts');
+
+  const bootstrapSrc = fs.readFileSync(path.resolve('darc-cloud-backend/src/features/bootstrap/bootstrap.route.js'), 'utf8');
+  assert.match(bootstrapSrc, /n\.type !== 'developer_tech_alert' \|\| userId === 'usr_ahmad'/, 'bootstrap must apply developer_tech_alert boundary');
 });

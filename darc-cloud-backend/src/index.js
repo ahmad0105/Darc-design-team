@@ -501,6 +501,10 @@ app.use('/api/*', async (c, next) => {
       if (tok && c.env?.JWT_SECRET) {
         try {
           const p = await verify(tok, c.env.JWT_SECRET, 'HS256');
+          const nowSec = Math.floor(Date.now() / 1000);
+          if (p?.absExp && nowSec >= Number(p.absExp)) {
+            throw new Error('absExp expired');
+          }
           if (p?.isDemo || p?.userId === 'usr_demo') {
             c.set('isDemo', true);
             c.set('userId', 'usr_demo');

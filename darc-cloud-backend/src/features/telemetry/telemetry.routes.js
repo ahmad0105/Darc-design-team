@@ -46,15 +46,17 @@ function parseClientInfo(userAgent = '') {
   if (/mobile|android|iphone|ipod/i.test(ua)) deviceType = 'mobile';
   else if (/tablet|ipad/i.test(ua)) deviceType = 'tablet';
 
-  let browser = 'Chrome';
+  let browser = 'Unknown';
   if (ua.includes('edg/')) browser = 'Edge';
   else if (ua.includes('safari') && !ua.includes('chrome')) browser = 'Safari';
   else if (ua.includes('firefox')) browser = 'Firefox';
+  else if (ua.includes('chrome') || ua.includes('chromium')) browser = 'Chrome';
 
-  let os = 'macOS';
+  let os = 'Unknown';
   if (ua.includes('win')) os = 'Windows';
+  else if (ua.includes('iphone') || ua.includes('ipad') || ua.includes('ipod')) os = 'iOS';
   else if (ua.includes('android')) os = 'Android';
-  else if (ua.includes('iphone') || ua.includes('ipad')) os = 'iOS';
+  else if (ua.includes('mac os x') || ua.includes('macintosh')) os = 'macOS';
   else if (ua.includes('linux')) os = 'Linux';
 
   return { deviceType, browser, os };
@@ -140,7 +142,7 @@ app.post('/heartbeat', async (c) => {
 const _errorReportLimits = new Map(); // ip -> { count: number, resetAt: number }
 const _errorDeduplication = new Map(); // hash -> timestamp
 
-function isErrorReportRateLimited(ip) {
+function isErrorReportRateLimited(ip, isAuthenticated = false) {
   const now = Date.now();
   if (_errorReportLimits.size > 300) {
     for (const [k, v] of _errorReportLimits.entries()) {
@@ -152,14 +154,15 @@ function isErrorReportRateLimited(ip) {
       _errorReportLimits.delete(oldest);
     }
   }
-  let item = _errorReportLimits.get(ip);
+  const key = `${isAuthenticated ? 'auth' : 'anon'}:${ip}`;
+  let item = _errorReportLimits.get(key);
   if (!item || now > item.resetAt) {
     item = { count: 1, resetAt: now + 10 * 60 * 1000 }; // 10 minutes window
-    _errorReportLimits.set(ip, item);
+    _errorReportLimits.set(key, item);
     return false;
   }
   item.count += 1;
-  return item.count > 6; // Max 6 incident reports per 10 minutes per IP
+  return item.count > (isAuthenticated ? 6 : 4);
 }
 
 function isDuplicateErrorReport(ip, errorKey) {
@@ -189,8 +192,8 @@ app.post('/report-error', async (c) => {
   try {
     const ip = getClientIp(c);
 
-    // Anti-Abuse Guard: Prevent Denial-of-Service / Email Flood
-    if (isErrorReportRateLimited(ip)) {
+    // Anti-Abuse Guard: Tighter cap for unauthenticated callers to prevent alert/email/log floods
+    if (isErrorReportRateLimited(ip, Boolean(c.get('userId')))) {
       return c.json({ ok: false, error: 'تم إرسال عدد كبير من البلاغات في فترة قصيرة، يرجى الانتظار.' }, 429);
     }
 
@@ -204,39 +207,85 @@ app.post('/report-error', async (c) => {
       } catch (err) {}
     }
 
-    // Anti-Spoofing: Unauthenticated clients cannot impersonate arbitrary registered users
+    // Anti-Spoofing: Authenticated real users NEVER downgrade into demo sandbox; unauthenticated callers cannot spoof real accounts
     const authenticatedUserId = c.get('userId');
-    const userId = authenticatedUserId || (body.userId === 'usr_demo' ? 'usr_demo' : 'anonymous');
-    const isDemoReport = Boolean(c.get('isDemo') || userId === 'usr_demo' || String(userId).startsWith('usr_demo') || body.isDemo);
-
-    // D1 & D6: Short-circuit Demo error reports strictly into sandbox (zero production DB/email/latency pollution)
-    if (isDemoReport) {
-      c.set('isDemo', true);
-      await recordErrorIncident(null, {
-        ...body,
-        userId: String(userId).startsWith('usr_demo') ? userId : 'usr_demo',
-        isDemo: true
-      });
-      return c.json({ ok: true, isDemo: true, message: 'تم تسجيل تفاصيل المشكلة في بيئة العرض التجريبية.' });
-    }
+    const isAuthenticatedReal = Boolean(authenticatedUserId && authenticatedUserId !== 'usr_demo');
+    const isDemoReport = Boolean(
+      c.get('isDemo') ||
+      authenticatedUserId === 'usr_demo' ||
+      (!isAuthenticatedReal && (body.userId === 'usr_demo' || body.isDemo))
+    );
+    const userId = isAuthenticatedReal
+      ? authenticatedUserId
+      : (isDemoReport ? 'usr_demo' : 'anonymous');
 
     const errKey = `${userId}:${String(body.errorType || body.errorName || 'err').slice(0, 40)}:${String(body.errorMessage || body.message || '').slice(0, 80)}`;
     if (isDuplicateErrorReport(ip, errKey)) {
       return c.json({ ok: true, deduplicated: true, skipped: true, message: 'تم تسجيل هذا البلاغ مسبقاً خلال الدقائق الماضية.' });
     }
 
-    // Cloudflare Edge Geolocation detection (never fabricate default city/country when absent)
-    const rawCountry = c.req.header('cf-ipcountry') || c.req.raw?.cf?.country || body.country || '';
+    // D1 & D6: Short-circuit Demo error reports strictly into sandbox (zero production DB/email/latency pollution)
+    if (isDemoReport) {
+      c.set('isDemo', true);
+      const { fingerprint: _dfp, suggestedSolution: _ds, suggestedSolutionEn: _dse, emailAlert: _dea, ...safeDemoBody } = body || {};
+      await recordErrorIncident(null, {
+        ...safeDemoBody,
+        origin: 'frontend_client',
+        severity: safeDemoBody.severity === 'low' ? 'low' : 'medium',
+        userId: 'usr_demo',
+        userEmail: 'demo@darc-design.bond',
+        isDemo: true
+      });
+      return c.json({ ok: true, isDemo: true, message: 'تم تسجيل تفاصيل المشكلة في بيئة العرض التجريبية.' });
+    }
+
+    // Cloudflare Edge Geolocation precedence (never trust client spoofing over CF headers)
+    const rawCountry = c.req.header('cf-ipcountry') || c.req.raw?.cf?.country || '';
     const country = sanitizeString(String(rawCountry)).slice(0, 10).toUpperCase() || null;
-    const rawCity = c.req.header('cf-ipcity') || c.req.raw?.cf?.city || body.city || '';
+    const rawCity = c.req.header('cf-ipcity') || c.req.raw?.cf?.city || '';
     const city = sanitizeString(String(rawCity)).slice(0, 80) || null;
     const userAgent = c.req.header('user-agent') || '';
     const { deviceType, browser, os } = parseClientInfo(userAgent);
 
-    const { fingerprint: _ignoredFingerprint, suggestedSolution: _ignoredSolution, ...safeBody } = body || {};
+    const {
+      fingerprint: _ignoredFingerprint,
+      suggestedSolution: _ignoredSolution,
+      suggestedSolutionEn: _ignoredSolutionEn,
+      origin: _ignoredOrigin,
+      emailAlert: _ignoredEmailAlert,
+      userId: _ignoredUserId,
+      userName: rawUserName,
+      userNameEn: rawUserNameEn,
+      userEmail: rawUserEmail,
+      userRole: rawUserRole,
+      titleAr: rawTitleAr,
+      titleEn: rawTitleEn,
+      severity: rawSeverity,
+      ...safeBody
+    } = body || {};
+
+    const safeSeverity = isAuthenticatedReal
+      ? rawSeverity
+      : (rawSeverity === 'low' ? 'low' : 'medium');
+
     await recordErrorIncident(c.env, {
       ...safeBody,
       userId,
+      ...(isAuthenticatedReal ? {
+        userName: rawUserName,
+        userNameEn: rawUserNameEn,
+        userRole: rawUserRole,
+        titleAr: rawTitleAr,
+        titleEn: rawTitleEn
+      } : {
+        userName: 'زائر غير مسجل',
+        userNameEn: 'Guest Visitor',
+        userEmail: '',
+        userRole: 'زائر (صفحة الدخول)'
+      }),
+      ...(isAuthenticatedReal && rawUserEmail ? { userEmail: rawUserEmail } : {}),
+      severity: safeSeverity,
+      origin: 'frontend_client',
       isDemo: isDemoReport,
       service: typeof safeBody.service === 'string' ? sanitizeString(safeBody.service).slice(0, 40) : 'frontend',
       route: typeof safeBody.route === 'string' ? sanitizeString(safeBody.route).slice(0, 160) : (typeof safeBody.currentView === 'string' ? sanitizeString(safeBody.currentView).slice(0, 80) : null),
@@ -247,16 +296,16 @@ app.post('/report-error', async (c) => {
       country,
       city,
       ip,
-      deviceType: safeBody.deviceType || deviceType,
-      browser: safeBody.browser || browser,
-      os: safeBody.os || os
+      deviceType: userAgent ? deviceType : (safeBody.deviceType || deviceType),
+      browser: userAgent ? browser : (safeBody.browser || browser),
+      os: userAgent ? os : (safeBody.os || os)
     });
 
     // Minimal acknowledgment only: never leak prior incident stacks, breadcrumbs, or user data on unauthenticated route
     return c.json({ ok: true, message: 'تم تسجيل تفاصيل المشكلة بنجاح وتحديث السجل الفني.' });
   } catch (err) {
-    console.error('[Telemetry] Heartbeat error:', err);
-    return c.json({ ok: false, error: 'تعذر تسجيل نبض المراقبة.' }, 500);
+    console.error('[Telemetry] Report error failure:', err);
+    return c.json({ ok: false, error: 'تعذر تسجيل البلاغ التقني.' }, 500);
   }
 });
 
@@ -268,7 +317,8 @@ app.get('/incidents', async (c) => {
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
   const userIdFilter = c.req.query('userId') || null;
   const supabase = isDemo ? null : c.get('supabase');
-  const result = await getIncidentsPerUser(supabase, userIdFilter, isDemo, c.env);
+  const viewerUserId = c.get('userId') || null;
+  const result = await getIncidentsPerUser(supabase, userIdFilter, isDemo, c.env, viewerUserId);
   return c.json(result);
 });
 
@@ -276,6 +326,9 @@ app.get('/incidents', async (c) => {
 app.patch('/incidents/:id/resolve', async (c) => {
   if (!(await canManageDiagnostics(c))) {
     return c.json({ error: 'غير مصرح لك بمعالجة بلاغات الأعطال' }, 403);
+  }
+  if (!c.get('isDemo') && (c.get('isImpersonating') || c.get('impersonatedBy'))) {
+    return c.json({ error: 'غير مصرح بإجراء هذا التعديل أثناء جلسة انتحال الشخصية' }, 403);
   }
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
   const incidentId = c.req.param('id');
@@ -298,6 +351,9 @@ app.patch('/incidents/:id/resolve', async (c) => {
   }
   const supabase = c.get('supabase');
   const result = await resolveIncident(incidentId, userId, supabase);
+  if (result.found === false) {
+    return c.json({ ok: false, error: 'تعذر العثور على البلاغ المحدد' }, 404);
+  }
   return c.json(result);
 });
 
@@ -305,6 +361,9 @@ app.patch('/incidents/:id/resolve', async (c) => {
 app.post('/test-error', async (c) => {
   if (!(await canManageDiagnostics(c))) {
     return c.json({ error: 'غير مصرح لك بإجراء محاكاة للأعطال' }, 403);
+  }
+  if (!c.get('isDemo') && (c.get('isImpersonating') || c.get('impersonatedBy'))) {
+    return c.json({ error: 'غير مصرح بإجراء هذا الفحص أثناء جلسة انتحال الشخصية' }, 403);
   }
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
   if (isDemo) {
@@ -330,6 +389,9 @@ app.post('/test-error', async (c) => {
 app.post('/test-email', async (c) => {
   if (!(await canManageDiagnostics(c))) {
     return c.json({ error: 'غير مصرح لك باختبار التنبيهات البريدية' }, 403);
+  }
+  if (!c.get('isDemo') && (c.get('isImpersonating') || c.get('impersonatedBy'))) {
+    return c.json({ error: 'غير مصرح بإجراء هذا الاختبار أثناء جلسة انتحال الشخصية' }, 403);
   }
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
   if (isDemo) {
@@ -381,8 +443,8 @@ app.post('/test-email', async (c) => {
       ...result
     });
   } catch (err) {
-    console.error('[Telemetry] Heartbeat error:', err);
-    return c.json({ ok: false, error: 'تعذر تسجيل نبض المراقبة.' }, 500);
+    console.error('[Telemetry] Test email error:', err);
+    return c.json({ ok: false, error: 'تعذر إرسال رسالة الاختبار البريدية.' }, 500);
   }
 });
 
@@ -390,6 +452,9 @@ app.post('/test-email', async (c) => {
 app.post('/test-anomaly', async (c) => {
   if (!(await canManageDiagnostics(c))) {
     return c.json({ error: 'غير مصرح لك بإجراء محاكاة التنبيهات' }, 403);
+  }
+  if (!c.get('isDemo') && (c.get('isImpersonating') || c.get('impersonatedBy'))) {
+    return c.json({ error: 'غير مصرح بإجراء هذا الفحص أثناء جلسة انتحال الشخصية' }, 403);
   }
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
   if (isDemo) {

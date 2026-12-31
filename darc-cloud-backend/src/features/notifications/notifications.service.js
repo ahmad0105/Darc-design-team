@@ -52,16 +52,18 @@ export async function createNotification(supabase, entry) {
       return null;
     }
 
-    // Dispatch WhatsApp alert to the individual user if they have a real phone number configured
-    import('../whatsapp/whatsapp.service.js').then(({ dispatchDirectNotificationAlert }) => {
-      dispatchDirectNotificationAlert(supabase, targetUserId, {
-        title: std.titleAr,
-        content: std.messageAr,
-        type: std.type,
-        taskId: entry.taskId || entry.task_id,
-        projectId: entry.projectId || entry.project_id
-      }).catch(err => console.warn('[WhatsApp Direct Alert]', err.message));
-    }).catch(() => {});
+    // Dispatch WhatsApp alert ONLY for business/project alerts — never for developer_tech_alert
+    if (std.type !== 'developer_tech_alert') {
+      import('../whatsapp/whatsapp.service.js').then(({ dispatchDirectNotificationAlert }) => {
+        dispatchDirectNotificationAlert(supabase, targetUserId, {
+          title: std.titleAr,
+          content: std.messageAr,
+          type: std.type,
+          taskId: entry.taskId || entry.task_id,
+          projectId: entry.projectId || entry.project_id
+        }).catch(err => console.warn('[WhatsApp Direct Alert]', err.message));
+      }).catch(() => {});
+    }
   } catch(e) {
     console.warn('[Notifications] Could not create:', e.message);
   }
@@ -92,7 +94,14 @@ export async function createBatchNotifications(supabase, entries = []) {
     if (realEntries.length === 0 || !supabase) return;
 
     const rows = realEntries
-      .filter(entry => Boolean(entry.userId || entry.user_id))
+      .filter(entry => {
+        const uid = entry.userId || entry.user_id;
+        if (!uid) return false;
+        if (entry.type === 'developer_tech_alert' && uid !== resolveDeveloperAccountId(entry.env || null)) {
+          return false;
+        }
+        return true;
+      })
       .map(entry => {
         const std = buildStandardNotification(entry);
         const id = 'notif_' + (crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(8).toString('hex'));
@@ -123,10 +132,10 @@ export async function createBatchNotifications(supabase, entries = []) {
       return;
     }
 
-    // Dispatch WhatsApp direct alerts in parallel
+    // Dispatch WhatsApp direct alerts in parallel (never for developer_tech_alert)
     import('../whatsapp/whatsapp.service.js').then(({ dispatchDirectNotificationAlert }) => {
       for (const row of rows) {
-        if (row.user_id) {
+        if (row.user_id && row.type !== 'developer_tech_alert') {
           dispatchDirectNotificationAlert(supabase, row.user_id, {
             title: row.title_ar,
             content: row.message_ar,

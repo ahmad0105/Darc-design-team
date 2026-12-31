@@ -95,7 +95,9 @@ export function showNotifications() {
       const displaySubtitle = message && message !== title ? `${message} · ` : '';
 
       const isDrawing = notification.type === 'document_review' || notification.type === 'document_approved' || notification.documentId;
-      const targetBadge = notification.taskId ? `<span style="display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:2px 6px;border-radius:4px;background:var(--surface-soft);color:var(--teal);border:1px solid var(--line);font-weight:600;">${icon('check', 10)} ${choose('فتح المهمة', 'Open Task')}</span>` :
+      const isTechAlert = notification.type === 'developer_tech_alert';
+      const targetBadge = isTechAlert ? `<span style="display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:2px 6px;border-radius:4px;background:var(--surface-soft);color:var(--red);border:1px solid var(--line);font-weight:600;">${icon('alert', 10)} ${choose('فتح التشخيص', 'Diagnostics')}</span>` :
+        notification.taskId ? `<span style="display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:2px 6px;border-radius:4px;background:var(--surface-soft);color:var(--teal);border:1px solid var(--line);font-weight:600;">${icon('check', 10)} ${choose('فتح المهمة', 'Open Task')}</span>` :
         isDrawing ? `<span style="display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:2px 6px;border-radius:4px;background:var(--surface-soft);color:var(--blue);border:1px solid var(--line);font-weight:600;">${icon('document', 10)} ${choose('معاينة المخطط', 'View Drawing')}</span>` :
         notification.projectId ? `<span style="display:inline-flex;align-items:center;gap:3px;font-size:10px;padding:2px 6px;border-radius:4px;background:var(--surface-soft);color:var(--mint-strong);border:1px solid var(--line);font-weight:600;">${icon('building', 10)} ${choose('المشروع', 'Project')}</span>` : '';
 
