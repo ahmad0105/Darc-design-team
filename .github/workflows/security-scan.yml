@@ -7,10 +7,14 @@ on:
   pull_request:
     branches:
       - main
+  schedule:
+    # Weekly Monday 03:00 UTC security sweep even without new commits
+    - cron: '0 3 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
+  security-events: write
 
 jobs:
   semgrep-sast:
@@ -22,7 +26,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      - name: Run Full Semgrep Report (ERROR + WARNING)
+      - name: Run Full Semgrep Report & Generate SARIF (ERROR + WARNING)
         run: >
           semgrep scan
           --config p/javascript
@@ -32,7 +36,16 @@ jobs:
           --exclude dist
           --exclude node_modules
           --exclude public/src/styles-backup-baseline
+          --sarif
+          --output semgrep.sarif
           public/src darc-cloud-backend/src
+
+      - name: Upload SARIF to GitHub Security (Code Scanning Alerts)
+        if: always() && hashFiles('semgrep.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep-sast
 
       - name: Enforce Blocking Gate on ERROR Severity
         run: >
