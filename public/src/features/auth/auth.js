@@ -3,10 +3,17 @@ import { api, invalidateBootstrapEtag, flushPendingLogout, clearAllClientSession
 import { choose, esc, icon, t, savePreferencesCookies, setSessionIndicator, isSafeMediaUrl, applyCompanyFavicon } from '../../core/utils.js';
 import { recordBreadcrumb, sendHeartbeat } from '../../core/telemetry.js';
 import { modalShell, renderLoading, showToast, hideSplashScreen } from '../../shared/ui.js';
-import { loadData, renderApp } from '../../core/router.js';
 import { getOfflineBootstrap, saveOfflineBootstrap, clearOfflineBootstrap } from '../../core/offline.js';
-import { ensureRealtimeConnected } from '../../core/realtime.js';
 import { isPasskeySupported, loginWithPasskey } from './passkey-client.js';
+
+async function loadWorkspaceRuntime() {
+  if (typeof window !== 'undefined' && typeof window.__darcBootWorkspace === 'function') {
+    return window.__darcBootWorkspace({ runInit: false });
+  }
+  const ws = await import('../../core/workspace-boot.js');
+  ws.initWorkspaceRuntime({ runInit: false });
+  return ws;
+}
 
 function getAuthCompanyLogo() {
   let logo = '/company-logo.png';
@@ -629,14 +636,16 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         }
       }
 
+      const ws = await loadWorkspaceRuntime();
+
       // 1. Ultra-Fast Zero-Latency Path: If backend pre-bundled bootstrap (e.g. demo sandbox)
       if (loginRes?.bootstrap) {
         state.data = loginRes.bootstrap;
         saveOfflineBootstrap(loginRes.bootstrap);
-        renderApp();
-        ensureRealtimeConnected();
+        ws.renderApp();
+        ws.ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
-        loadData(true).catch(() => {});
+        ws.loadData(true).catch(() => {});
         return;
       }
 
@@ -645,10 +654,10 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       if (cached && cached.user && (cached.user.id === loginRes?.user?.id || loginRes?.user?.email === cached.user?.email)) {
         cached.user = loginRes.user || cached.user;
         state.data = cached;
-        renderApp(); // Instant 0ms Paint!
-        ensureRealtimeConnected();
+        ws.renderApp(); // Instant 0ms Paint!
+        ws.ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
-        loadData(true).catch(() => {});
+        ws.loadData(true).catch(() => {});
         return;
       }
 
@@ -658,9 +667,9 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       }
       invalidateBootstrapEtag();
       renderLoading();
-      await loadData();
-      renderApp();
-      ensureRealtimeConnected();
+      await ws.loadData();
+      ws.renderApp();
+      ws.ensureRealtimeConnected();
       if (typeof window.startLiveSync === 'function') window.startLiveSync();
     } catch (error) {
       _isLoginSubmitting = false;
@@ -766,23 +775,24 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
           window.location.hash = '#dashboard';
         }
       }
+      const ws = await loadWorkspaceRuntime();
       if (loginRes?.bootstrap) {
         state.data = loginRes.bootstrap;
         saveOfflineBootstrap(loginRes.bootstrap);
-        renderApp();
-        ensureRealtimeConnected();
+        ws.renderApp();
+        ws.ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
-        loadData(true).catch(() => {});
+        ws.loadData(true).catch(() => {});
         return;
       }
       const cached = getOfflineBootstrap();
       if (cached && cached.user && (cached.user.id === loginRes?.user?.id || loginRes?.user?.email === cached.user?.email)) {
         cached.user = loginRes.user || cached.user;
         state.data = cached;
-        renderApp();
-        ensureRealtimeConnected();
+        ws.renderApp();
+        ws.ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
-        loadData(true).catch(() => {});
+        ws.loadData(true).catch(() => {});
         return;
       }
       if (cached) {
@@ -790,9 +800,9 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
       }
       invalidateBootstrapEtag();
       renderLoading();
-      await loadData();
-      renderApp();
-      ensureRealtimeConnected();
+      await ws.loadData();
+      ws.renderApp();
+      ws.ensureRealtimeConnected();
       if (typeof window.startLiveSync === 'function') window.startLiveSync();
     } catch (err) {
       _isLoginSubmitting = false;
@@ -1016,9 +1026,10 @@ export function renderResetPassword(token, errorMessage = '') {
       window.history.replaceState({}, '', '#dashboard');
       renderLoading();
       try {
-        await loadData();
-        renderApp();
-        ensureRealtimeConnected();
+        const ws = await loadWorkspaceRuntime();
+        await ws.loadData();
+        ws.renderApp();
+        ws.ensureRealtimeConnected();
         if (typeof window.startLiveSync === 'function') window.startLiveSync();
       } catch (_) {
         renderLogin(

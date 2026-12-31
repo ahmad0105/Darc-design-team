@@ -54,7 +54,7 @@ if (typeof globalThis.CustomEvent === 'undefined') {
 }
 
 // Dynamically load DarcApp after browser globals are established
-const { DarcApp } = await import('../public/app.js');
+const { DarcApp } = await import('../public/src/core/workspace-boot.js');
 import { enqueueOfflineMutation, clearPendingMutations, syncPendingMutations } from '../public/src/core/offline.js';
 import { scrubPII, getRecentBreadcrumbs } from '../public/src/core/telemetry.js';
 

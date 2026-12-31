@@ -39,8 +39,9 @@ test('Performance bundle budget: dist/ JS & CSS chunks stay within size limits',
 
   const files = fs.readdirSync(assetsDir);
   const budgets = [
-    { prefix: 'main-', ext: '.js', maxBytes: 30 * 1024 },
-    { prefix: 'core-events-', ext: '.js', maxBytes: 500 * 1024 },
+    { prefix: 'main-', ext: '.js', maxBytes: 15 * 1024 },
+    { prefix: 'core-boot-', ext: '.js', maxBytes: 310 * 1024 },
+    { prefix: 'core-events-', ext: '.js', maxBytes: 240 * 1024 },
     { prefix: 'feature-settings-', ext: '.js', maxBytes: 250 * 1024 },
     { prefix: 'feature-doc-viewer-', ext: '.js', maxBytes: 180 * 1024 },
     { prefix: 'feature-reports-', ext: '.js', maxBytes: 90 * 1024 },
@@ -84,8 +85,10 @@ test('Lazy-chunk waterfall guard: main-*.js and core-events-*.js never staticall
 
   for (const file of entryChunks) {
     const content = fs.readFileSync(path.join(assetsDir, file), 'utf8');
-    // Match static ES imports at top of bundle referencing lazy feature-* or dragdrop-* chunks
-    const staticImportRe = /\bimport\s*(?:\{[^}]*\}|\*\s*as\s+\w+|\w+)?\s*from\s*["']\.\/((?:feature-[^"']+|dragdrop-[^"']+)\.js)["']/g;
+    // Match static ES imports at top of bundle referencing lazy feature-* or dragdrop-* chunks (and core-events-* from main-*)
+    const staticImportRe = file.startsWith('main-')
+      ? /\bimport\s*(?:\{[^}]*\}|\*\s*as\s+\w+|\w+)?\s*from\s*["']\.\/((?:core-events-[^"']+|feature-[^"']+|dragdrop-[^"']+)\.js)["']/g
+      : /\bimport\s*(?:\{[^}]*\}|\*\s*as\s+\w+|\w+)?\s*from\s*["']\.\/((?:feature-[^"']+|dragdrop-[^"']+)\.js)["']/g;
     let m;
     while ((m = staticImportRe.exec(content)) !== null) {
       violations.push(`${file} statically imports lazy chunk ${m[1]}`);

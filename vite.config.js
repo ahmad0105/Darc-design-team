@@ -44,6 +44,7 @@ export default defineConfig({
       resolveDependencies(filename, deps) {
         // Exclude genuinely lazy dynamic-import chunks from render-blocking initial modulepreload in <head>
         return deps.filter(dep => 
+          !dep.includes('core-events') &&
           !dep.includes('feature-settings') &&
           !dep.includes('feature-documents') &&
           !dep.includes('feature-doc-viewer') &&
@@ -67,9 +68,17 @@ export default defineConfig({
           if (id.includes('/features/documents/')) return 'feature-documents';
           if (id.includes('/features/settings/')) return 'feature-settings';
           if (id.includes('/core/dragdrop')) return undefined;
-          if (id.includes('/core/events')) return 'core-events';
-          if (id.includes('/features/auth/')) return 'feature-auth';
-          if (id.includes('/core/realtime')) return 'core-realtime';
+          if (id.includes('/core/events') || id.includes('/core/workspace-boot')) return 'core-events';
+          if (
+            id.includes('/core/state') ||
+            id.includes('/core/api') ||
+            id.includes('/core/utils') ||
+            id.includes('/core/telemetry') ||
+            id.includes('/core/offline') ||
+            id.includes('/shared/ui') ||
+            id.includes('/features/auth/')
+          ) return 'core-boot';
+          if (id.includes('/core/realtime')) return 'core-events';
           if (id.includes('/features/projects/project-exports')) return 'feature-project-exports';
           if (id.includes('/features/projects/project-modals')) return 'feature-project-modals';
           if (id.includes('/features/tasks/task-modal')) return 'feature-task-modal';
