@@ -50,21 +50,29 @@ export function getActiveTurnstileSiteKey() {
   return TURNSTILE_PROD_SITE_KEY;
 }
 
-const MAX_TURNSTILE_AUTO_RETRIES = 2;
-const TURNSTILE_SCRIPT_TIMEOUT_MS = 10000;
-const TURNSTILE_TOKEN_TIMEOUT_MS = 12000;
-const TURNSTILE_MANUAL_RETRY_TIMEOUT_MS = 8000;
+const TURNSTILE_CONFIG = Object.freeze({
+  MAX_AUTO_RETRIES: 2,
+  SCRIPT_TIMEOUT_MS: 10000,
+  TOKEN_TIMEOUT_MS: 12000,
+  MANUAL_RETRY_TIMEOUT_MS: 8000,
+  SILENT_RENEWAL_MS: 240 * 1000,
+  NON_RETRYABLE_CODES: Object.freeze(['110100', '110110', '110200'])
+});
 
-let _turnstileWidgetId = null;
-let _turnstileLoadPromise = null;
-let _turnstileInitPromise = null;
-let _cachedTurnstileToken = null;
+// Single cohesive Turnstile lifecycle state (prevents cross-callback drift across login/logout cycles)
+const _ts = {
+  widgetId: null,
+  loadPromise: null,
+  renderGen: 0,
+  token: null,
+  autoRetryTimer: null,
+  manualRetryTimer: null,
+  errorRetries: 0,
+  lastErrorCode: null,
+  isManualRetry: false
+};
 let _turnstileSilentRenewalTimer = null;
-let _turnstileAutoRetryTimer = null;
-let _turnstileManualRetryTimer = null;
-let _turnstileErrorRetries = 0;
-let _lastTurnstileErrorCode = null;
-let _isManualTurnstileRetry = false;
+let _turnstileResolverQueue = [];
 let _rateLimitTimer = null;
 let _loginAbortController = null;
 let _isLoginSubmitting = false;
@@ -87,16 +95,16 @@ export function clearPendingAuthTokens() {
 }
 
 function clearTurnstileAutoRetryTimer() {
-  if (_turnstileAutoRetryTimer) {
-    clearTimeout(_turnstileAutoRetryTimer);
-    _turnstileAutoRetryTimer = null;
+  if (_ts.autoRetryTimer) {
+    clearTimeout(_ts.autoRetryTimer);
+    _ts.autoRetryTimer = null;
   }
 }
 
 function clearTurnstileManualRetryTimer() {
-  if (_turnstileManualRetryTimer) {
-    clearTimeout(_turnstileManualRetryTimer);
-    _turnstileManualRetryTimer = null;
+  if (_ts.manualRetryTimer) {
+    clearTimeout(_ts.manualRetryTimer);
+    _ts.manualRetryTimer = null;
   }
 }
 
@@ -160,9 +168,9 @@ function clearActiveTurnstileNotice() {
 export function loadTurnstileScript() {
   if (typeof window === 'undefined') return Promise.resolve();
   if (window.turnstile) return Promise.resolve();
-  if (_turnstileLoadPromise) return _turnstileLoadPromise;
+  if (_ts.loadPromise) return _ts.loadPromise;
 
-  _turnstileLoadPromise = new Promise((resolve) => {
+  _ts.loadPromise = new Promise((resolve) => {
     let settled = false;
     let loadTimeout = null;
     const finish = (failed = false, targetScript = null) => {
@@ -170,7 +178,7 @@ export function loadTurnstileScript() {
       settled = true;
       clearTimeout(loadTimeout);
       if (failed) {
-        _turnstileLoadPromise = null;
+        _ts.loadPromise = null;
         if (targetScript && typeof targetScript.remove === 'function') {
           try { targetScript.remove(); } catch (e) {}
         }
@@ -201,7 +209,7 @@ export function loadTurnstileScript() {
           console.warn('[Turnstile] Existing script timed out, resetting loader');
           finish(true, existing);
         }
-      }, TURNSTILE_SCRIPT_TIMEOUT_MS);
+      }, TURNSTILE_CONFIG.SCRIPT_TIMEOUT_MS);
       return;
     }
 
@@ -209,7 +217,6 @@ export function loadTurnstileScript() {
       const pre = document.createElement('link');
       pre.rel = 'preconnect';
       pre.href = 'https://challenges.cloudflare.com';
-      pre.crossOrigin = 'anonymous';
       document.head.appendChild(pre);
     }
 
@@ -230,21 +237,36 @@ export function loadTurnstileScript() {
         console.warn('[Turnstile] Script load timed out, retry unlocked');
         finish(true, script);
       }
-    }, TURNSTILE_SCRIPT_TIMEOUT_MS);
+    }, TURNSTILE_CONFIG.SCRIPT_TIMEOUT_MS);
     document.body.appendChild(script);
   });
 
-  return _turnstileLoadPromise;
+  return _ts.loadPromise;
 }
 
 export function cleanupTurnstile({ keepManualRetry = false } = {}) {
   if (typeof window === 'undefined') return;
-  _cachedTurnstileToken = null;
-  _turnstileErrorRetries = 0;
+  const container = typeof document !== 'undefined' ? document.getElementById('turnstile-container') : null;
+  const hasActiveState =
+    _ts.widgetId !== null ||
+    _ts.token !== null ||
+    _ts.autoRetryTimer !== null ||
+    (!keepManualRetry && _ts.manualRetryTimer !== null) ||
+    _turnstileSilentRenewalTimer !== null ||
+    _turnstileResolverQueue.length > 0 ||
+    Boolean(container);
+
+  if (!hasActiveState && window.turnstile) {
+    return;
+  }
+
+  _ts.renderGen += 1;
+  _ts.token = null;
+  _ts.errorRetries = 0;
   clearTurnstileAutoRetryTimer();
   if (!keepManualRetry) {
-    _lastTurnstileErrorCode = null;
-    _isManualTurnstileRetry = false;
+    _ts.lastErrorCode = null;
+    _ts.isManualRetry = false;
     clearTurnstileManualRetryTimer();
   }
   if (_turnstileSilentRenewalTimer) {
@@ -252,151 +274,158 @@ export function cleanupTurnstile({ keepManualRetry = false } = {}) {
     _turnstileSilentRenewalTimer = null;
   }
   notifyTurnstileTokenResolved('');
-  if (window.turnstile && _turnstileWidgetId !== null) {
+  if (window.turnstile && _ts.widgetId !== null) {
     try {
-      window.turnstile.remove(_turnstileWidgetId);
+      window.turnstile.remove(_ts.widgetId);
     } catch (e) {}
-    _turnstileWidgetId = null;
+    _ts.widgetId = null;
   }
   try {
-    const container = document.getElementById('turnstile-container');
     if (container) container.innerHTML = '';
-    document.querySelectorAll('iframe[src*="challenges.cloudflare.com"]').forEach(el => {
-      try { el.remove(); } catch (e) {}
-    });
     if (!window.turnstile) {
       const scriptEl = document.getElementById('cf-turnstile-script');
       if (scriptEl) scriptEl.remove();
-      _turnstileLoadPromise = null;
+      _ts.loadPromise = null;
     }
   } catch (e) {}
 }
 
 export async function initTurnstile() {
   if (typeof window === 'undefined') return;
-  const container = document.getElementById('turnstile-container');
-  if (!container) return;
+  const initialContainer = document.getElementById('turnstile-container');
+  if (!initialContainer || !initialContainer.isConnected) return;
 
-  if (_turnstileInitPromise) return _turnstileInitPromise;
+  const myGen = ++_ts.renderGen;
 
-  _turnstileInitPromise = (async () => {
-    try {
-      if (!window.turnstile) {
-        await loadTurnstileScript();
-      }
-      if (!window.turnstile) {
-        return;
-      }
+  try {
+    if (!window.turnstile) {
+      await loadTurnstileScript();
+    }
+    if (!window.turnstile || myGen !== _ts.renderGen) {
+      return;
+    }
 
-      const freshContainer = document.getElementById('turnstile-container');
-      if (!freshContainer) {
-        return;
-      }
+    const freshContainer = document.getElementById('turnstile-container');
+    if (!freshContainer || !freshContainer.isConnected) {
+      return;
+    }
 
-      if (_turnstileWidgetId !== null) {
-        try {
-          window.turnstile.remove(_turnstileWidgetId);
-        } catch (e) {}
-        _turnstileWidgetId = null;
-      }
+    if (_ts.widgetId !== null) {
+      try {
+        window.turnstile.remove(_ts.widgetId);
+      } catch (e) {}
+      _ts.widgetId = null;
+    }
 
-      _cachedTurnstileToken = null;
+    freshContainer.innerHTML = '';
+    _ts.token = null;
+    clearTurnstileAutoRetryTimer();
+
+    const failTurnstile = (code) => {
       clearTurnstileAutoRetryTimer();
+      clearTurnstileManualRetryTimer();
+      _ts.isManualRetry = false;
+      notifyTurnstileTokenResolved('');
+      if (typeof document !== 'undefined') {
+        const errBox = document.getElementById('login-error-container');
+        if (errBox && (!errBox.innerHTML.trim() || errBox.querySelector('[data-turnstile-notice="true"]'))) {
+          errBox.innerHTML = renderTurnstileNoticeHtml(
+            formatTurnstileFailureMessage(code),
+            { showRetry: true }
+          );
+        }
+      }
+    };
 
-      _turnstileWidgetId = window.turnstile.render(freshContainer, {
-        sitekey: getActiveTurnstileSiteKey(),
-        action: 'login',
-        theme: state.theme === 'dark' ? 'dark' : 'light',
-        language: state.lang === 'ar' ? 'ar' : 'en',
-        appearance: 'always',
-        callback: (token) => {
-          _turnstileErrorRetries = 0;
-          _lastTurnstileErrorCode = null;
-          _isManualTurnstileRetry = false;
+    const widgetId = window.turnstile.render(freshContainer, {
+      sitekey: getActiveTurnstileSiteKey(),
+      action: 'login',
+      theme: state.theme === 'dark' ? 'dark' : 'light',
+      language: state.lang === 'ar' ? 'ar' : 'en',
+      appearance: 'always',
+      retry: 'never',
+      callback: (token) => {
+        if (myGen !== _ts.renderGen) return;
+        _ts.errorRetries = 0;
+        _ts.lastErrorCode = null;
+        _ts.isManualRetry = false;
+        clearTurnstileAutoRetryTimer();
+        clearTurnstileManualRetryTimer();
+        notifyTurnstileTokenResolved(token);
+        // Schedule proactive silent renewal at 4 minutes (240s) before Cloudflare 300s expiration
+        if (_turnstileSilentRenewalTimer) clearTimeout(_turnstileSilentRenewalTimer);
+        _turnstileSilentRenewalTimer = setTimeout(() => {
+          if (myGen === _ts.renderGen && window.turnstile && _ts.widgetId !== null && !_isLoginSubmitting) {
+            try {
+              _ts.token = null;
+              window.turnstile.reset(_ts.widgetId);
+            } catch (e) {}
+          }
+        }, TURNSTILE_CONFIG.SILENT_RENEWAL_MS);
+      },
+      'error-callback': (err) => {
+        if (myGen !== _ts.renderGen) return;
+        console.warn('[Turnstile] Handshake notice:', err);
+        _ts.token = null;
+        const errCode = String(err || 'handshake_error');
+        _ts.lastErrorCode = errCode;
+        const isNonRetryable = TURNSTILE_CONFIG.NON_RETRYABLE_CODES.includes(errCode);
+        const maxRetriesForCode = errCode === '600010' ? (_ts.isManualRetry ? 0 : 1) : TURNSTILE_CONFIG.MAX_AUTO_RETRIES;
+        if (!isNonRetryable && _ts.errorRetries < maxRetriesForCode && window.turnstile && _ts.widgetId !== null) {
+          _ts.errorRetries += 1;
+          const retryDelayMs = 600 * _ts.errorRetries;
           clearTurnstileAutoRetryTimer();
-          clearTurnstileManualRetryTimer();
-          notifyTurnstileTokenResolved(token);
-          // Schedule proactive silent renewal at 4 minutes (240s) before Cloudflare 300s expiration
-          if (_turnstileSilentRenewalTimer) clearTimeout(_turnstileSilentRenewalTimer);
-          _turnstileSilentRenewalTimer = setTimeout(() => {
-            if (window.turnstile && _turnstileWidgetId !== null && !_isLoginSubmitting) {
+          _ts.autoRetryTimer = setTimeout(() => {
+            _ts.autoRetryTimer = null;
+            if (myGen !== _ts.renderGen) return;
+            if (window.turnstile && _ts.widgetId !== null) {
               try {
-                _cachedTurnstileToken = null;
-                window.turnstile.reset(_turnstileWidgetId);
-              } catch (e) {}
-            }
-          }, 240 * 1000);
-        },
-        'error-callback': (err) => {
-          console.warn('[Turnstile] Handshake notice:', err);
-          _cachedTurnstileToken = null;
-          const errCode = String(err || 'handshake_error');
-          _lastTurnstileErrorCode = errCode;
-          const isNonRetryable = ['110100', '110110', '110200'].includes(errCode);
-          const failTurnstile = (code) => {
-            clearTurnstileAutoRetryTimer();
-            clearTurnstileManualRetryTimer();
-            _isManualTurnstileRetry = false;
-            notifyTurnstileTokenResolved('');
-            if (typeof document !== 'undefined') {
-              const errBox = document.getElementById('login-error-container');
-              if (errBox && (!errBox.innerHTML.trim() || errBox.querySelector('[data-turnstile-notice="true"]'))) {
-                errBox.innerHTML = renderTurnstileNoticeHtml(
-                  formatTurnstileFailureMessage(code),
-                  { showRetry: true }
-                );
-              }
-            }
-          };
-          const maxRetriesForCode = errCode === '600010' ? (_isManualTurnstileRetry ? 0 : 1) : MAX_TURNSTILE_AUTO_RETRIES;
-          if (!isNonRetryable && _turnstileErrorRetries < maxRetriesForCode && window.turnstile && _turnstileWidgetId !== null) {
-            _turnstileErrorRetries += 1;
-            const retryDelayMs = 600 * _turnstileErrorRetries;
-            clearTurnstileAutoRetryTimer();
-            _turnstileAutoRetryTimer = setTimeout(() => {
-              _turnstileAutoRetryTimer = null;
-              if (window.turnstile && _turnstileWidgetId !== null) {
-                try {
-                  _cachedTurnstileToken = null;
-                  window.turnstile.reset(_turnstileWidgetId);
-                } catch (e) {
-                  failTurnstile(errCode);
-                }
-              } else {
+                _ts.token = null;
+                window.turnstile.reset(_ts.widgetId);
+              } catch (e) {
                 failTurnstile(errCode);
               }
-            }, retryDelayMs);
-            return;
-          }
-          failTurnstile(errCode);
-        },
-        'expired-callback': () => {
-          _cachedTurnstileToken = null;
-          clearTurnstileAutoRetryTimer();
-          if (window.turnstile && _turnstileWidgetId !== null) {
-            try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
-          }
+            } else {
+              failTurnstile(errCode);
+            }
+          }, retryDelayMs);
+          return;
         }
-      });
-    } catch (err) {
-      console.warn('[Turnstile] Init notice:', err);
-      _cachedTurnstileToken = null;
-    } finally {
-      _turnstileInitPromise = null;
-    }
-  })();
+        failTurnstile(errCode);
+      },
+      'expired-callback': () => {
+        if (myGen !== _ts.renderGen) return;
+        _ts.token = null;
+        clearTurnstileAutoRetryTimer();
+        if (window.turnstile && _ts.widgetId !== null) {
+          try { window.turnstile.reset(_ts.widgetId); } catch (e) {}
+        }
+      },
+      'timeout-callback': () => {
+        if (myGen !== _ts.renderGen) return;
+        _ts.token = null;
+        _ts.lastErrorCode = 'timeout';
+        failTurnstile('timeout');
+      }
+    });
 
-  return _turnstileInitPromise;
+    if (myGen !== _ts.renderGen || !freshContainer.isConnected) {
+      try { window.turnstile.remove(widgetId); } catch (e) {}
+      return;
+    }
+    _ts.widgetId = widgetId;
+  } catch (err) {
+    console.warn('[Turnstile] Init notice:', err);
+    _ts.token = null;
+  }
 }
 
-let _turnstileResolverQueue = [];
-
 function notifyTurnstileTokenResolved(token) {
-  _cachedTurnstileToken = token || null;
+  _ts.token = token || null;
   if (token) {
-    _turnstileErrorRetries = 0;
-    _lastTurnstileErrorCode = null;
-    _isManualTurnstileRetry = false;
+    _ts.errorRetries = 0;
+    _ts.lastErrorCode = null;
+    _ts.isManualRetry = false;
     clearTurnstileAutoRetryTimer();
     clearTurnstileManualRetryTimer();
     clearActiveTurnstileNotice();
@@ -410,20 +439,20 @@ function notifyTurnstileTokenResolved(token) {
 
 async function retryTurnstileChallenge() {
   if (typeof window === 'undefined') return;
-  _turnstileErrorRetries = 0;
-  _lastTurnstileErrorCode = null;
-  _cachedTurnstileToken = null;
-  _isManualTurnstileRetry = true;
+  _ts.errorRetries = 0;
+  _ts.lastErrorCode = null;
+  _ts.token = null;
+  _ts.isManualRetry = true;
   clearTurnstileAutoRetryTimer();
   clearTurnstileManualRetryTimer();
 
   const showRetryFailed = (customMsg) => {
     clearTurnstileManualRetryTimer();
-    _isManualTurnstileRetry = false;
+    _ts.isManualRetry = false;
     const box = document.getElementById('login-error-container');
     if (!box) return;
     box.innerHTML = renderTurnstileNoticeHtml(
-      customMsg || formatTurnstileFailureMessage(_lastTurnstileErrorCode || 'timeout'),
+      customMsg || formatTurnstileFailureMessage(_ts.lastErrorCode || 'timeout'),
       { showRetry: true }
     );
   };
@@ -436,15 +465,15 @@ async function retryTurnstileChallenge() {
     );
   }
 
-  _turnstileManualRetryTimer = setTimeout(() => {
-    if (!_cachedTurnstileToken && !readTurnstileDomToken()) {
+  _ts.manualRetryTimer = setTimeout(() => {
+    if (!_ts.token && !readTurnstileDomToken()) {
       showRetryFailed();
     } else {
       clearTurnstileManualRetryTimer();
-      _isManualTurnstileRetry = false;
+      _ts.isManualRetry = false;
       clearActiveTurnstileNotice();
     }
-  }, TURNSTILE_MANUAL_RETRY_TIMEOUT_MS);
+  }, TURNSTILE_CONFIG.MANUAL_RETRY_TIMEOUT_MS);
 
   try {
     // Full clean teardown + fresh widget render (fixes silent turnstile.reset() hangs on Safari)
@@ -471,7 +500,7 @@ async function getTurnstileToken(onWaiting) {
   if (typeof window === 'undefined') return '';
 
   // If Turnstile hasn't been initialized yet, trigger it now
-  if (!window.turnstile || _turnstileWidgetId === null) {
+  if (!window.turnstile || _ts.widgetId === null) {
     try {
       await initTurnstile();
     } catch (e) {}
@@ -483,15 +512,15 @@ async function getTurnstileToken(onWaiting) {
   }
 
   // 1. Instant check: token pre-resolved during render (0ms latency)
-  if (_cachedTurnstileToken) {
-    return _cachedTurnstileToken;
+  if (_ts.token) {
+    return _ts.token;
   }
 
-  if (_turnstileWidgetId !== null && window.turnstile) {
+  if (_ts.widgetId !== null && window.turnstile) {
     try {
-      const existing = window.turnstile.getResponse(_turnstileWidgetId);
+      const existing = window.turnstile.getResponse(_ts.widgetId);
       if (existing) {
-        _cachedTurnstileToken = existing;
+        _ts.token = existing;
         return existing;
       }
     } catch (e) {}
@@ -499,7 +528,7 @@ async function getTurnstileToken(onWaiting) {
 
   const domExisting = readTurnstileDomToken();
   if (domExisting) {
-    _cachedTurnstileToken = domExisting;
+    _ts.token = domExisting;
     return domExisting;
   }
 
@@ -520,9 +549,12 @@ async function getTurnstileToken(onWaiting) {
         if (idx >= 0) _turnstileResolverQueue.splice(idx, 1);
         const cleanTok = typeof tok === 'string' ? tok.trim() : '';
         if (cleanTok) {
-          _cachedTurnstileToken = cleanTok;
-          _turnstileErrorRetries = 0;
+          _ts.token = cleanTok;
+          _ts.errorRetries = 0;
+          _ts.lastErrorCode = null;
+          _ts.isManualRetry = false;
           clearTurnstileAutoRetryTimer();
+          clearTurnstileManualRetryTimer();
           clearActiveTurnstileNotice();
         }
         resolve(cleanTok);
@@ -534,8 +566,8 @@ async function getTurnstileToken(onWaiting) {
 
     // Timeout boundary at 12000ms to accommodate mobile/VPN/cold Turnstile handshakes
     timer = setTimeout(() => {
-      onDone(_cachedTurnstileToken || readTurnstileDomToken() || '');
-    }, TURNSTILE_TOKEN_TIMEOUT_MS);
+      onDone(_ts.token || readTurnstileDomToken() || '');
+    }, TURNSTILE_CONFIG.TOKEN_TIMEOUT_MS);
 
     // Lightweight 50ms verification checking both Turnstile SDK response and hidden DOM input
     checkInterval = setInterval(() => {
@@ -543,9 +575,9 @@ async function getTurnstileToken(onWaiting) {
         clearInterval(checkInterval);
         return;
       }
-      if (_turnstileWidgetId !== null && window.turnstile) {
+      if (_ts.widgetId !== null && window.turnstile) {
         try {
-          const resp = window.turnstile.getResponse(_turnstileWidgetId);
+          const resp = window.turnstile.getResponse(_ts.widgetId);
           if (resp) {
             onDone(resp);
             return;
@@ -698,16 +730,7 @@ function startRateLimitCountdown(buttonEl, seconds = 60) {
 
 export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false) {
   clearRateLimitCountdown();
-  clearTurnstileAutoRetryTimer();
-  clearTurnstileManualRetryTimer();
-  if (_turnstileSilentRenewalTimer) {
-    clearTimeout(_turnstileSilentRenewalTimer);
-    _turnstileSilentRenewalTimer = null;
-  }
-  _turnstileErrorRetries = 0;
-  _lastTurnstileErrorCode = null;
-  _isManualTurnstileRetry = false;
-  notifyTurnstileTokenResolved('');
+  cleanupTurnstile();
   state.view = 'login';
   hideSplashScreen();
 
@@ -766,8 +789,8 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
             <span>${choose('تذكر بريدي الإلكتروني على هذا الجهاز', 'Remember my email on this device')}</span>
           </label>
         </div>
-        <div id="login-error-container">${messageHtml}</div>
-        <div id="turnstile-container" style="margin-bottom:12px;min-height:0;display:flex;justify-content:center;"></div>
+        <div id="login-error-container" role="status" aria-live="polite">${messageHtml}</div>
+        <div id="turnstile-container" style="margin-bottom:12px;min-height:65px;display:flex;justify-content:center;align-items:center;"></div>
         <button class="btn btn-primary btn-block" type="submit">${icon(state.lang === 'ar' ? 'arrowLeft' : 'arrowRight', 16)} ${t('login')}</button>
         ${isPasskeySupported() ? `
         <button type="button" id="passkey-login-btn" class="btn btn-soft btn-block" style="margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);">
@@ -1009,15 +1032,15 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         Boolean(error.message && (error.message.includes('متكررة') || error.message.includes('TURNSTILE_CHALLENGE_REQUIRED') || error.message.includes('أوقف مانع الإعلانات')));
 
       if (isTurnstileChallengeMissing) {
-        const freshAfterFail = _cachedTurnstileToken || readTurnstileDomToken();
-        if (!freshAfterFail && !_turnstileAutoRetryTimer && typeof window !== 'undefined' && window.turnstile && _turnstileWidgetId !== null) {
-          _cachedTurnstileToken = null;
-          try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
+        const freshAfterFail = _ts.token || readTurnstileDomToken();
+        if (!freshAfterFail && !_ts.autoRetryTimer && typeof window !== 'undefined' && window.turnstile && _ts.widgetId !== null) {
+          _ts.token = null;
+          try { window.turnstile.reset(_ts.widgetId); } catch (e) {}
         }
       } else {
-        _cachedTurnstileToken = null;
-        if (typeof window !== 'undefined' && window.turnstile && _turnstileWidgetId !== null) {
-          try { window.turnstile.reset(_turnstileWidgetId); } catch (e) {}
+        _ts.token = null;
+        if (typeof window !== 'undefined' && window.turnstile && _ts.widgetId !== null) {
+          try { window.turnstile.reset(_ts.widgetId); } catch (e) {}
         }
       }
 
@@ -1032,7 +1055,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
         );
       } else if (isTurnstileChallengeMissing) {
         const scriptBlocked = typeof window !== 'undefined' && !window.turnstile;
-        const freshNow = _cachedTurnstileToken || readTurnstileDomToken();
+        const freshNow = _ts.token || readTurnstileDomToken();
         friendlyMessage = scriptBlocked
           ? choose(
               'تعذر تحميل أداة التحقق الأمني (قد يكون بسبب مانع الإعلانات أو ضعف الشبكة). أوقفه ثم اضغط إعادة التحميل.',
@@ -1043,7 +1066,7 @@ export function renderLogin(errorMessage = '', mode = 'login', isSuccess = false
                 'اكتمل التحقق الأمني الآن، يمكنك الضغط على تسجيل الدخول للمتابعة.',
                 'Security check completed — click Sign In to continue.'
               )
-            : formatTurnstileFailureMessage(_lastTurnstileErrorCode || '');
+            : formatTurnstileFailureMessage(_ts.lastErrorCode || '');
         errorOptions = { isTurnstileNotice: true, showTurnstileRetry: !freshNow, isInfo: Boolean(freshNow) };
         const realRetrySec = Number(error.retryAfter);
         const newBtn = document.querySelector('#login-form button[type="submit"]');

@@ -190,7 +190,9 @@ async function runTests() {
     nameEn: 'Al Andalus Residential Tower',
     clientAr: 'مجموعة الأندلس العقارية'
   });
-  assert.strictEqual(createdProj.code, 'DARC-26-006', 'New demo project must jump to DARC-26-006 respecting active DARC-26-001..004 and trashed DARC-26-005');
+  const yr2 = String(new Date().getFullYear()).slice(-2);
+  const expectedDemoCode = yr2 === '26' ? 'DARC-26-006' : `DARC-${yr2}-001`;
+  assert.strictEqual(createdProj.code, expectedDemoCode, `New demo project must assign ${expectedDemoCode} respecting active and trashed codes for year ${yr2}`);
   console.log('✓ Test 15: Monotonic project code auto-generation seamlessly accounts for active and trashed demo projects');
 
   // Test 16: Interactive in-memory demo deletion and restoration

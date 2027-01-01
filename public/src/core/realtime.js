@@ -1635,14 +1635,18 @@ export function initRealtimeConnection() {
     channel.onmessage = async (event) => {
       // Cross-tab AUTH_LOGOUT always applies immediately regardless of demo/production mode
       if (event.data?.type === 'AUTH_LOGOUT') {
+        const shouldRenderLogin = Boolean(state.data?.user || state.view !== 'login');
         if (typeof window.clearAllClientSessionData === 'function') {
           await window.clearAllClientSessionData({ broadcast: false, reason: 'cross_tab_logout' });
         }
         if (window.location.hash !== '#login') {
           if (window.history?.replaceState) window.history.replaceState(null, '', '#login');
-          else window.location.hash = '#login';
+          else {
+            window._isInternalNav = true;
+            window.location.hash = '#login';
+          }
         }
-        if (typeof window.renderLogin === 'function') window.renderLogin();
+        if (shouldRenderLogin && typeof window.renderLogin === 'function') window.renderLogin();
         return;
       }
       const isDemoMsg = Boolean(event.data?.isDemo);

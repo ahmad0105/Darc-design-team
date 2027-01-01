@@ -147,26 +147,37 @@ test('Turnstile Resilience & Selective Account Challenge Escalation Suite', asyn
     assert.ok(!authCode.includes('Number(error.retryAfter) || 30'), 'auth.js must not impose a fake 30s countdown when backend sends no retryAfter');
 
     // Wait window covers real mobile/VPN Turnstile solve latency (12s) and checks DOM hidden input
-    assert.ok(authCode.includes('TURNSTILE_TOKEN_TIMEOUT_MS = 12000'), 'getTurnstileToken timeout must be 12000ms');
+    assert.ok(authCode.includes('TOKEN_TIMEOUT_MS: 12000'), 'getTurnstileToken timeout must be 12000ms');
     assert.ok(authCode.includes('[name="cf-turnstile-response"]'), 'auth.js must fall back to reading the DOM hidden Turnstile input');
 
-    // Loader resets _turnstileLoadPromise on failure/timeout instead of sticking permanently
-    assert.ok(authCode.includes('TURNSTILE_SCRIPT_TIMEOUT_MS = 10000'), 'loadTurnstileScript must enforce a load timeout');
-    const loaderMatch = authCode.match(/export function loadTurnstileScript\(\) \{[\s\S]*?return _turnstileLoadPromise;\s*\}/);
-    assert.ok(loaderMatch && loaderMatch[0].includes('_turnstileLoadPromise = null;'), 'loadTurnstileScript must clear cached promise on error/timeout');
+    // Loader resets _ts.loadPromise on failure/timeout instead of sticking permanently
+    assert.ok(authCode.includes('SCRIPT_TIMEOUT_MS: 10000'), 'loadTurnstileScript must enforce a load timeout');
+    const loaderMatch = authCode.match(/export function loadTurnstileScript\(\) \{[\s\S]*?return _ts\.loadPromise;\s*\}/);
+    assert.ok(loaderMatch && loaderMatch[0].includes('_ts.loadPromise = null;'), 'loadTurnstileScript must clear cached promise on error/timeout');
     assert.ok(loaderMatch && loaderMatch[0].includes('targetScript.remove()'), 'loadTurnstileScript must remove failed/timed-out script tag so retry can reload');
 
-    // Auto-retry transient Turnstile errors (e.g. 110600) and surface inline retry button
-    assert.ok(authCode.includes('MAX_TURNSTILE_AUTO_RETRIES = 2'), 'error-callback must auto-retry transient Turnstile failures');
+    // Single-owner retry control (retry: 'never' avoids double-reset race with Turnstile SDK) + full callback coverage
+    assert.ok(authCode.includes("retry: 'never'"), "auth.js must use retry: 'never' so our controller never races Turnstile's internal retry");
+    assert.ok(authCode.includes("'timeout-callback'"), "auth.js must handle Cloudflare's timeout-callback");
+    assert.ok(authCode.includes('MAX_AUTO_RETRIES: 2'), 'error-callback must auto-retry transient Turnstile failures');
     assert.ok(authCode.includes('data-action="retry-turnstile"'), 'auth.js must render an inline retry-turnstile recovery button');
     assert.ok(authCode.includes('clearRateLimitCountdown()'), 'auth.js must track and clear single active countdown timer');
 
     // Render teardown clears renewal + auto-retry + manual-retry timers and flushes waiting token promises
     assert.ok(authCode.includes('clearTurnstileAutoRetryTimer()'), 'renderLogin/cleanupTurnstile must clear auto-retry timers');
-    assert.ok(authCode.includes('TURNSTILE_MANUAL_RETRY_TIMEOUT_MS = 8000'), 'retryTurnstileChallenge must enforce an 8s timeout so reloading never hangs forever');
+    assert.ok(authCode.includes('MANUAL_RETRY_TIMEOUT_MS: 8000'), 'retryTurnstileChallenge must enforce an 8s timeout so reloading never hangs forever');
     assert.ok(authCode.includes('clearTurnstileManualRetryTimer()'), 'auth.js must clear manual retry timer on completion/teardown');
     assert.ok(authCode.includes('cleanupTurnstile({ keepManualRetry: true })'), 'manual retry must cleanly remove and re-render the widget instead of silent reset()');
-    assert.ok(authCode.includes("errCode === '600010' ? (_isManualTurnstileRetry ? 0 : 1)"), '600010 must fail fast on manual retry and surface diagnostic code');
+    assert.ok(authCode.includes("errCode === '600010' ? (_ts.isManualRetry ? 0 : 1)"), '600010 must fail fast on manual retry and surface diagnostic code');
+    assert.ok(authCode.includes('_ts.renderGen'), 'initTurnstile must use generation guard so back-to-back renderLogin() calls on logout never mount into a detached container');
+    assert.ok(!authCode.includes('if (_turnstileInitPromise) return _turnstileInitPromise;'), 'initTurnstile must not return a stale init promise bound to a replaced #turnstile-container');
+    assert.ok(!authCode.includes('iframe[src*="challenges.cloudflare.com"]'), 'cleanupTurnstile must not globally delete Cloudflare iframes outside #turnstile-container');
+    assert.ok(authCode.includes('aria-live="polite"'), 'login error container must announce dynamic Turnstile notices to assistive technology');
+
+    const eventsCode = fs.readFileSync(path.resolve('public/src/core/events.js'), 'utf8');
+    assert.ok(eventsCode.includes('_darcLogoutInProgress'), 'logout handler must guard against duplicate cookieStore renderLogin() race');
+    const apiCode = fs.readFileSync(path.resolve('public/src/core/api.js'), 'utf8');
+    assert.ok(apiCode.includes('_darcLogoutInProgress'), 'api.js 401/cookie guards must respect _darcLogoutInProgress to prevent duplicate renderLogin()');
 
     // Missing Turnstile token must not burn IP brute-force lockout quota before password check
     const missingTsBlock = backendCode.match(/if \(!hasGenuineTurnstile\) \{[\s\S]*?\}/);

@@ -220,9 +220,13 @@ export async function api(path, options = {}) {
   // Zero-Trust Session Guard: If cookies were deleted and route is not a public auth route, reject immediately
   if (!isAuth && !hasSession) {
     await clearAllClientSessionData({ broadcast: true, reason: 'cookie_deleted' });
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && !window._darcLogoutInProgress) {
       if (window.location.hash !== '#login') {
-        window.location.hash = '#login';
+        if (window.history?.replaceState) window.history.replaceState(null, '', '#login');
+        else {
+          window._isInternalNav = true;
+          window.location.hash = '#login';
+        }
       }
       if (typeof window.renderLogin === 'function') {
         window.renderLogin();
@@ -306,9 +310,13 @@ export async function api(path, options = {}) {
         path === '/api/auth/activate';
       if (!isPublicAuthPath) {
         await clearAllClientSessionData({ broadcast: true, reason: 'unauthorized_401' });
-        if (typeof window !== 'undefined') {
+        if (typeof window !== 'undefined' && !window._darcLogoutInProgress) {
           if (window.location.hash !== '#login') {
-            window.location.hash = '#login';
+            if (window.history?.replaceState) window.history.replaceState(null, '', '#login');
+            else {
+              window._isInternalNav = true;
+              window.location.hash = '#login';
+            }
           }
           if (typeof window.renderLogin === 'function') {
             window.renderLogin();

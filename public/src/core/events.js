@@ -1077,29 +1077,35 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'logout') {
-    if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
-      window.disconnectSupabaseRealtime('logout');
-    }
-    let logoutSynced = false;
+    if (typeof window !== 'undefined') window._darcLogoutInProgress = true;
     try {
-      await api('/api/auth/logout', { method: 'POST' });
-      logoutSynced = true;
-    } catch (_) {}
-    if (logoutSynced) clearPendingLogout();
-    else {
-      markPendingLogout('logout');
-      showToast(choose('أنت دون اتصال: سيتم إنهاء الجلسة على الخادم تلقائياً عند عودة الإنترنت.', 'Offline: server session revocation queued and will run on reconnect.'), false);
+      if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
+        window.disconnectSupabaseRealtime('logout');
+      }
+      let logoutSynced = false;
+      try {
+        await api('/api/auth/logout', { method: 'POST' });
+        logoutSynced = true;
+      } catch (_) {}
+      if (logoutSynced) clearPendingLogout();
+      else {
+        markPendingLogout('logout');
+        showToast(choose('أنت دون اتصال: سيتم إنهاء الجلسة على الخادم تلقائياً عند عودة الإنترنت.', 'Offline: server session revocation queued and will run on reconnect.'), false);
+      }
+      await clearAllClientSessionData({ broadcast: true, reason: 'logout' });
+      resetPrefetchSchedule();
+      resetSessionWorkspaceFilters();
+      clearPendingAuthTokens();
+      if (typeof history !== 'undefined' && history.replaceState) {
+        history.replaceState(null, '', '#login');
+      } else if (typeof window !== 'undefined') {
+        window._isInternalNav = true;
+        window.location.hash = '#login';
+      }
+      renderLogin();
+    } finally {
+      if (typeof window !== 'undefined') window._darcLogoutInProgress = false;
     }
-    await clearAllClientSessionData({ broadcast: true, reason: 'logout' });
-    resetPrefetchSchedule();
-    resetSessionWorkspaceFilters();
-    clearPendingAuthTokens();
-    if (typeof history !== 'undefined' && history.replaceState) {
-      history.replaceState(null, '', '#login');
-    } else if (typeof window !== 'undefined') {
-      window.location.hash = '#login';
-    }
-    renderLogin();
     return;
   }
   if (action === 'register-admin-passkey') {
@@ -1153,29 +1159,35 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'logout-all') {
-    if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
-      window.disconnectSupabaseRealtime('logout_all');
-    }
-    let logoutAllSynced = false;
+    if (typeof window !== 'undefined') window._darcLogoutInProgress = true;
     try {
-      await api('/api/auth/logout-all', { method: 'POST' });
-      logoutAllSynced = true;
-    } catch (_) {}
-    if (logoutAllSynced) clearPendingLogout();
-    else {
-      markPendingLogout('logout-all');
-      showToast(choose('أنت دون اتصال: سيتم إنهاء جلسات كافة الأجهزة تلقائياً عند عودة الإنترنت.', 'Offline: sign-out-all queued and will revoke all devices on reconnect.'), false);
+      if (typeof window !== 'undefined' && typeof window.disconnectSupabaseRealtime === 'function') {
+        window.disconnectSupabaseRealtime('logout_all');
+      }
+      let logoutAllSynced = false;
+      try {
+        await api('/api/auth/logout-all', { method: 'POST' });
+        logoutAllSynced = true;
+      } catch (_) {}
+      if (logoutAllSynced) clearPendingLogout();
+      else {
+        markPendingLogout('logout-all');
+        showToast(choose('أنت دون اتصال: سيتم إنهاء جلسات كافة الأجهزة تلقائياً عند عودة الإنترنت.', 'Offline: sign-out-all queued and will revoke all devices on reconnect.'), false);
+      }
+      await clearAllClientSessionData({ broadcast: true, reason: 'logout_all' });
+      resetPrefetchSchedule();
+      resetSessionWorkspaceFilters();
+      clearPendingAuthTokens();
+      if (typeof history !== 'undefined' && history.replaceState) {
+        history.replaceState(null, '', '#login');
+      } else if (typeof window !== 'undefined') {
+        window._isInternalNav = true;
+        window.location.hash = '#login';
+      }
+      renderLogin();
+    } finally {
+      if (typeof window !== 'undefined') window._darcLogoutInProgress = false;
     }
-    await clearAllClientSessionData({ broadcast: true, reason: 'logout_all' });
-    resetPrefetchSchedule();
-    resetSessionWorkspaceFilters();
-    clearPendingAuthTokens();
-    if (typeof history !== 'undefined' && history.replaceState) {
-      history.replaceState(null, '', '#login');
-    } else if (typeof window !== 'undefined') {
-      window.location.hash = '#login';
-    }
-    renderLogin();
     return;
   }
   if (action === 'open-omnisearch') { openOmnisearch(); return; }
@@ -4938,11 +4950,16 @@ export function startLiveSync() {
       return;
     }
     if (!hasSessionIndicator()) {
-      if (state.data?.user) {
+      if (state.data?.user && !window._darcLogoutInProgress) {
         await clearAllClientSessionData({ broadcast: true, reason: 'cookie_deleted_poll' });
         resetPrefetchSchedule();
         resetSessionWorkspaceFilters();
-        window.location.hash = '#login';
+        if (typeof history !== 'undefined' && history.replaceState) {
+          history.replaceState(null, '', '#login');
+        } else {
+          window._isInternalNav = true;
+          window.location.hash = '#login';
+        }
         renderLogin();
         return;
       }
@@ -4991,6 +5008,7 @@ export function startLiveSync() {
     window._darcCookieListenerBound = true;
     try {
       window.cookieStore.addEventListener('change', async (event) => {
+        if (window._darcLogoutInProgress) return;
         const deleted = event.deleted || [];
         const isSessionCleared = deleted.some(c => c.name === 'darc_logged_in' || c.name === 'darc_session' || c.name === '__Host-darc_session');
         if (isSessionCleared || !hasSessionIndicator()) {
@@ -4998,7 +5016,12 @@ export function startLiveSync() {
             await clearAllClientSessionData({ broadcast: true, reason: 'cookie_deleted_event' });
             resetPrefetchSchedule();
             resetSessionWorkspaceFilters();
-            window.location.hash = '#login';
+            if (typeof history !== 'undefined' && history.replaceState) {
+              history.replaceState(null, '', '#login');
+            } else {
+              window._isInternalNav = true;
+              window.location.hash = '#login';
+            }
             renderLogin();
           }
         }
