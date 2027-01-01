@@ -993,10 +993,14 @@ app.use('/api/*', async (c, next) => {
             else if (reqPath.startsWith('/api/templates')) table = 'templates';
             else if (reqPath.startsWith('/api/notifications')) table = 'notifications';
             else if (reqPath.startsWith('/api/company')) table = 'company';
+            else if (reqPath.startsWith('/api/restore') || reqPath.startsWith('/api/trash')) table = 'tasks';
           }
           const action = routeDelta?.action || (method === 'POST' ? 'INSERT' : (method === 'DELETE' ? 'DELETE' : 'UPDATE'));
-          const projectId = routeDelta?.record?.projectId || routeDelta?.record?.project_id || null;
-          const resolvedEntityId = entityId || routeDelta?.record?.id || null;
+          const projectId = routeDelta?.projectId || routeDelta?.record?.projectId || routeDelta?.record?.project_id || null;
+          const projectIds = Array.isArray(routeDelta?.projectIds) && routeDelta.projectIds.length > 0
+            ? Array.from(new Set(routeDelta.projectIds.filter(Boolean)))
+            : (projectId ? [projectId] : []);
+          const resolvedEntityId = routeDelta?.entityId || routeDelta?.record?.id || entityId || null;
 
           const baseUrl = String(c.env.SUPABASE_URL || '').replace(/\/+$/, '');
           const cleanServiceKey = String(c.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']|["']$/g, '');
@@ -1014,8 +1018,13 @@ app.use('/api/*', async (c, next) => {
 
           const messages = [];
           if (usePrivateChannels) {
-            if (projectId) {
+            if (projectIds.length === 1 && projectId) {
               messages.push({ topic: `project:${projectId}`, event: 'STATE_MUTATION', private: true, payload: mutationPayload });
+              messages.push({ topic: 'admin_all', event: 'STATE_MUTATION', private: true, payload: mutationPayload });
+            } else if (projectIds.length > 0) {
+              for (const pid of projectIds) {
+                messages.push({ topic: `project:${pid}`, event: 'STATE_MUTATION', private: true, payload: { ...mutationPayload, projectId: pid } });
+              }
               messages.push({ topic: 'admin_all', event: 'STATE_MUTATION', private: true, payload: mutationPayload });
             } else if (table === 'notifications' && targetUserId) {
               messages.push({ topic: `user:${targetUserId}`, event: 'STATE_MUTATION', private: true, payload: mutationPayload });

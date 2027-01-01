@@ -228,6 +228,11 @@ app.post('/:type/:id', async (c) => {
     if (dErr) throw dErr;
 
     invalidateBootstrapCache();
+    c.set('mutationDelta', {
+      table: 'documents',
+      action: 'INSERT',
+      record: { id, projectId: doc.project_id, taskId: doc.task_id }
+    });
     return c.json({
       ok: true,
       demotedFromApproved: doc.status === 'approved' && restoredStatus !== 'approved',
@@ -291,6 +296,11 @@ app.post('/:type/:id', async (c) => {
     }
 
     invalidateBootstrapCache();
+    c.set('mutationDelta', {
+      table: 'projects',
+      action: 'INSERT',
+      record: { id, projectId: id }
+    });
     return c.json({ ok: true, message: 'تم استعادة المشروع ومهامه ومستنداته بنجاح.' });
 
   } else if (type === 'task') {
@@ -358,6 +368,11 @@ app.post('/:type/:id', async (c) => {
     }
 
     invalidateBootstrapCache();
+    c.set('mutationDelta', {
+      table: 'tasks',
+      action: 'INSERT',
+      record: { id, projectId: task.project_id }
+    });
     return c.json({ ok: true, message: 'تم استعادة المهمة ومستنداتها بنجاح.' });
 
   } else {

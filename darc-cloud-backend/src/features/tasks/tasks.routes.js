@@ -905,12 +905,18 @@ app.patch('/reorder', async (c) => {
     runInBackground(c, cleanupPendingRemindersForTasks(supabase, terminalTaskIds));
   }
 
+  if (appliedItems.length === 0) {
+    return c.json({ ok: true, items: [] });
+  }
+
   invalidateBootstrapCache();
 
+  const affectedProjectIds = Array.from(new Set(appliedItems.map(i => i.projectId).filter(Boolean)));
   c.set('mutationDelta', {
     table: 'tasks',
     action: 'BATCH_REORDER',
-    record: { items: appliedItems }
+    projectIds: affectedProjectIds,
+    record: { items: appliedItems, ...(affectedProjectIds.length === 1 ? { projectId: affectedProjectIds[0] } : {}) }
   });
 
   return c.json({ ok: true, items: appliedItems });
@@ -1517,7 +1523,7 @@ app.post('/:id/comments', async (c) => {
   c.set('mutationDelta', {
     table: 'comments',
     action: 'INSERT',
-    record: toCamelCase(comment)
+    record: { ...toCamelCase(comment), projectId: task.project_id }
   });
 
   return c.json({ comment: toCamelCase(comment) }, 201);
@@ -1586,7 +1592,7 @@ app.patch('/:id/comments/:commentId', async (c) => {
   c.set('mutationDelta', {
     table: 'comments',
     action: 'UPDATE',
-    record: toCamelCase(updatedComment)
+    record: { ...toCamelCase(updatedComment), projectId: task.project_id }
   });
 
   return c.json({ comment: toCamelCase(updatedComment) });
@@ -1647,7 +1653,7 @@ app.delete('/:id/comments/:commentId', async (c) => {
   c.set('mutationDelta', {
     table: 'comments',
     action: 'DELETE',
-    record: { id: commentId, taskId }
+    record: { id: commentId, taskId, projectId: task.project_id }
   });
 
   return c.json({ ok: true });

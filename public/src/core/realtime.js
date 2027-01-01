@@ -3,9 +3,9 @@
 
 import { state } from './state.js';
 import { loadData, renderView, renderApp } from './router.js';
-import { syncPendingMutations, getPendingMutations } from './offline.js';
+import { syncPendingMutations, getPendingMutations, saveOfflineBootstrap } from './offline.js';
 import { API_BASE, invalidateBootstrapEtag, flushPendingLogout, PENDING_LOGOUT_KEY } from './api.js';
-import { choose, esc, isNotificationRead, hasSessionIndicator, getTaskSortOrder, matchesTaskFilters, isDemoSession } from './utils.js';
+import { choose, esc, icon, avatar, isNotificationRead, hasSessionIndicator, getTaskSortOrder, matchesTaskFilters, isDemoSession } from './utils.js';
 export { isDemoSession };
 import { showToast, closeModal } from '../shared/ui.js';
 import { showNotifications } from '../features/notifications/notifications.js';
@@ -46,6 +46,17 @@ let _lastActivityTimestamp = Date.now();
 let _lastActivityThrottle = 0;
 let _renderRaf = null;
 let _lastHeartbeatSentAt = 0;
+let _offlineSaveTimer = null;
+function scheduleOfflineBootstrapPersist() {
+  if (isDemoSession() || !state.data?.user) return;
+  if (_offlineSaveTimer) clearTimeout(_offlineSaveTimer);
+  _offlineSaveTimer = setTimeout(() => {
+    _offlineSaveTimer = null;
+    if (state.data?.user && !isDemoSession()) {
+      saveOfflineBootstrap(state.data);
+    }
+  }, 600);
+}
 let _lastPongLatencyMs = null;
 let _carrierDropsCount = 0;
 let _messagesReceivedCount = 0;
@@ -245,7 +256,37 @@ export function getColumnKeyForStatus(status) {
   if (['review', 'approval', 'blocked'].includes(status)) return 'review';
   if (['done', 'completed'].includes(status)) return 'done';
   if (status === 'in_progress') return 'in_progress';
+  if (status === 'canceled' || status === 'cancelled') return 'canceled';
   return 'not_started';
+}
+
+function sortColumnCardsInDom(col) {
+  if (!col || getActiveTaskSortMode() !== 'custom' || !state.data?.tasks) return;
+  const cardsContainer = col.querySelector('.board-cards');
+  if (!cardsContainer) return;
+  const emptyEl = cardsContainer.querySelector('.empty');
+  const cardEls = Array.from(cardsContainer.querySelectorAll('.task-card'));
+  if (cardEls.length <= 1) return;
+
+  const taskMap = new Map(state.data.tasks.map(t => [t.id, t]));
+  const prioRank = { urgent: 4, high: 3, medium: 2, low: 1 };
+  cardEls.sort((a, b) => {
+    const tA = taskMap.get(a.dataset.taskId);
+    const tB = taskMap.get(b.dataset.taskId);
+    const diff = getTaskSortOrder(tA) - getTaskSortOrder(tB);
+    if (diff !== 0) return diff;
+    const pDiff = (prioRank[tB?.priority] || 2) - (prioRank[tA?.priority] || 2);
+    if (pDiff !== 0) return pDiff;
+    return String(tA?.id || '').localeCompare(String(tB?.id || ''));
+  });
+
+  cardEls.forEach(el => {
+    if (emptyEl && emptyEl.parentNode === cardsContainer) {
+      cardsContainer.insertBefore(el, emptyEl);
+    } else {
+      cardsContainer.appendChild(el);
+    }
+  });
 }
 
 if (typeof window !== 'undefined') {
@@ -400,12 +441,16 @@ function patchTaskDomSurgically(taskId, record, actionType) {
       } else {
         cardEl.replaceWith(newCard);
       }
+    } else if (newColKey === 'canceled') {
+      // Canceled column is rendered dynamically; fall back to full board re-render so it appears
+      return false;
     } else {
       cardEl.replaceWith(newCard);
     }
   } else {
-    // Column didn't change: surgical in-place DOM replacement
+    // Column didn't change: surgical in-place DOM replacement + custom sort order sync
     cardEl.replaceWith(newCard);
+    if (currentCol) sortColumnCardsInDom(currentCol);
   }
 
   // Self-healing: verify board symmetry after moving card across columns
@@ -451,35 +496,7 @@ function patchBatchReorderSurgically(items) {
   }
 
   // Only re-sort DOM nodes by sortOrder when custom sort is active (do not scramble deadline/priority/alpha views)
-  if (getActiveTaskSortMode() === 'custom' && state.data?.tasks && affectedColumns.size > 0) {
-    const taskMap = new Map(state.data.tasks.map(t => [t.id, t]));
-    affectedColumns.forEach(col => {
-      const cardsContainer = col.querySelector('.board-cards');
-      if (!cardsContainer) return;
-      const emptyEl = cardsContainer.querySelector('.empty');
-      const cardEls = Array.from(cardsContainer.querySelectorAll('.task-card'));
-      if (cardEls.length <= 1) return;
-
-      cardEls.sort((a, b) => {
-        const tA = taskMap.get(a.dataset.taskId);
-        const tB = taskMap.get(b.dataset.taskId);
-        const diff = getTaskSortOrder(tA) - getTaskSortOrder(tB);
-        if (diff !== 0) return diff;
-        const prioRank = { urgent: 4, high: 3, medium: 2, low: 1 };
-        const pDiff = (prioRank[tB?.priority] || 2) - (prioRank[tA?.priority] || 2);
-        if (pDiff !== 0) return pDiff;
-        return String(tA?.id || '').localeCompare(String(tB?.id || ''));
-      });
-
-      cardEls.forEach(el => {
-        if (emptyEl && emptyEl.parentNode === cardsContainer) {
-          cardsContainer.insertBefore(el, emptyEl);
-        } else {
-          cardsContainer.appendChild(el);
-        }
-      });
-    });
-  }
+  affectedColumns.forEach(col => sortColumnCardsInDom(col));
 
   // Auto-correct any column width skew
   if (typeof window !== 'undefined' && typeof window.verifyBoardSymmetry === 'function') {
@@ -654,6 +671,7 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
   const collection = state.data[tableName];
 
   let stateMutated = false;
+  let deletedItemTaskId = null;
   const isSoftDeleted = Boolean(record?.deletedAt || record?.deleted_at);
 
   if (isNotificationBatchAction) {
@@ -697,9 +715,24 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
             continue;
           }
         }
+        // OCC guard: ignore strictly older batch reorder items arriving out-of-order
+        const existingItemTs = targetItem.updatedAt || targetItem.updated_at ? new Date(targetItem.updatedAt || targetItem.updated_at).getTime() : NaN;
+        const incomingItemTs = item.updatedAt || item.updated_at ? new Date(item.updatedAt || item.updated_at).getTime() : NaN;
+        if (!isNaN(existingItemTs) && !isNaN(incomingItemTs) && incomingItemTs < existingItemTs) {
+          continue;
+        }
+        const prevStatus = targetItem.status;
         if (item.status && targetItem.status !== item.status) {
           targetItem.status = item.status;
           stateMutated = true;
+          if (typeof item.progress !== 'number') {
+            const autoP = { not_started: 0, in_progress: 50, review: 80, approval: 80, done: 100 }[item.status];
+            if (autoP !== undefined && targetItem.progress !== autoP) {
+              targetItem.progress = autoP;
+            } else if (item.status === 'blocked' && (prevStatus === 'done' || (Number(targetItem.progress) || 0) >= 100)) {
+              targetItem.progress = 80;
+            }
+          }
         }
         const sortVal = (typeof item.sortOrder === 'number' && Number.isFinite(item.sortOrder))
           ? item.sortOrder
@@ -731,6 +764,9 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
     if (tableName === 'tasks') {
       const targetItem = collection.find((item) => item.id === targetId);
       deletedItemProjectId = targetItem?.projectId || oldRecord?.projectId || record?.projectId;
+    } else if (tableName === 'comments' || tableName === 'documents') {
+      const targetItem = collection.find((item) => item.id === targetId);
+      deletedItemTaskId = targetItem?.taskId || targetItem?.task_id || oldRecord?.taskId || record?.taskId || null;
     }
 
     state.data[tableName] = collection.filter((item) => item.id !== targetId);
@@ -771,6 +807,9 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
         if (!DANGEROUS_KEYS.has(key)) {
           collection[idx][key] = val;
         }
+      }
+      if (tableName === 'tasks' && Object.prototype.hasOwnProperty.call(record, 'assigneeId') && !Object.prototype.hasOwnProperty.call(record, 'assignee')) {
+        delete collection[idx].assignee;
       }
       if (tableName === 'notifications' && record.isRead !== undefined && record.read === undefined) {
         collection[idx].read = Boolean(record.isRead);
@@ -866,7 +905,7 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
     // 2. Fine-grained Modal DOM patching if task modal is currently open
     const openTaskId = tableName === 'tasks'
       ? (record?.id || oldRecord?.id || targetId)
-      : (record?.taskId || oldRecord?.taskId);
+      : (record?.taskId || oldRecord?.taskId || deletedItemTaskId);
     if (openTaskId && typeof document !== 'undefined') {
       const openTaskForm = document.getElementById('task-form');
       if (tableName === 'tasks' && openTaskForm && openTaskForm.dataset.taskId === openTaskId) {
@@ -896,15 +935,43 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
               const badgeEl = openTaskForm.querySelector('#task-auto-progress-badge');
               if (titleArEl && latestTask.titleAr !== undefined) titleArEl.value = latestTask.titleAr || '';
               if (titleEnEl && latestTask.titleEn !== undefined) titleEnEl.value = latestTask.titleEn || '';
-              if (statusEl && latestTask.status) statusEl.value = latestTask.status;
-              if (priorityEl && latestTask.priority) priorityEl.value = latestTask.priority;
-              if (assigneeEl) assigneeEl.value = latestTask.assigneeId || '';
+              if (statusEl && latestTask.status) {
+                statusEl.value = latestTask.status;
+                openTaskForm.querySelectorAll('.task-seg-pill[data-action="task-set-status"]').forEach((pill) => {
+                  pill.classList.toggle('is-active', pill.dataset.status === latestTask.status);
+                });
+              }
+              if (priorityEl && latestTask.priority) {
+                priorityEl.value = latestTask.priority;
+                openTaskForm.querySelectorAll('.task-seg-pill[data-action="task-set-priority"]').forEach((pill) => {
+                  pill.classList.toggle('is-active', pill.dataset.priority === latestTask.priority);
+                });
+              }
+              if (assigneeEl) {
+                assigneeEl.value = latestTask.assigneeId || '';
+                const assigneeUser = latestTask.assigneeId ? (state.data?.users || []).find((u) => u.id === latestTask.assigneeId) : null;
+                const searchEl = openTaskForm.querySelector('#primary-assignee-search');
+                const avatarWrap = openTaskForm.querySelector('#primary-assignee-avatar');
+                if (searchEl) searchEl.value = assigneeUser ? choose(assigneeUser.name, assigneeUser.nameEn || assigneeUser.name) : '';
+                if (avatarWrap) {
+                  avatarWrap.innerHTML = assigneeUser
+                    ? avatar(assigneeUser, 'mini-avatar')
+                    : `<span style="width:24px;height:24px;border-radius:50%;background:var(--surface-soft);border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;color:var(--muted);">${icon('user', 13)}</span>`;
+                }
+              }
               if (startEl) startEl.value = (latestTask.startDate || '').split('T')[0];
               if (dueEl) dueEl.value = (latestTask.dueDate || '').split('T')[0];
               if (descEl && latestTask.descriptionAr !== undefined) descEl.value = latestTask.descriptionAr || '';
               if (badgeEl && latestTask.progress !== undefined) {
-                badgeEl.textContent = `(${latestTask.progress}%)`;
-                badgeEl.dataset.initialProgress = String(latestTask.progress);
+                const pct = Math.max(0, Math.min(100, Number(latestTask.progress) || 0));
+                badgeEl.textContent = `(${pct}%)`;
+                badgeEl.dataset.initialProgress = String(pct);
+                openTaskForm.dataset.initialProgress = String(pct);
+                const fillEl = document.getElementById('task-header-progress-fill');
+                if (fillEl) fillEl.style.width = `${pct}%`;
+              }
+              if (latestTask.updatedAt) {
+                openTaskForm.dataset.expectedUpdatedAt = latestTask.updatedAt;
               }
               showToast(choose('تمت مزامنة تحديثات المهمة تلقائياً.', 'Task updates synced automatically.'));
             }
@@ -925,6 +992,11 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
               commentListEl.innerHTML = window.renderTaskComments(parentTask);
               commentListEl.scrollTop = wasAtBottom ? commentListEl.scrollHeight : prevScrollTop;
             }
+            const cCount = (state.data?.comments || []).filter((c) => (c.taskId === openTaskId || c.task_id === openTaskId) && !c.deletedAt && !c.deleted_at).length;
+            const cTabCount = document.getElementById('task-tab-comments-count');
+            const cSideCount = document.querySelector('.task-comments-section .task-side-count');
+            if (cTabCount) cTabCount.textContent = `(${cCount})`;
+            if (cSideCount) cSideCount.textContent = `(${cCount})`;
           }
         }
         // Document list live update
@@ -935,6 +1007,11 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
             if (docListEl && typeof window.renderTaskDocuments === 'function') {
               docListEl.innerHTML = window.renderTaskDocuments(parentTask);
             }
+            const dCount = (state.data?.documents || []).filter((d) => (d.taskId === openTaskId || d.task_id === openTaskId) && !d.deletedAt && !d.deleted_at).length;
+            const dTabCount = document.getElementById('task-tab-files-count');
+            const dSideCount = document.querySelector('.task-documents-section .task-side-count');
+            if (dTabCount) dTabCount.textContent = `(${dCount})`;
+            if (dSideCount) dSideCount.textContent = `(${dCount})`;
           }
         }
       }
@@ -945,6 +1022,7 @@ export function applyGranularDelta(tableName, actionType, rawRecord, rawOldRecor
     if (!didPatchSurgically) {
       scheduleBatchedViewUpdate();
     }
+    scheduleOfflineBootstrapPersist();
     return true;
   }
 
@@ -1057,10 +1135,16 @@ async function syncDeltaSinceCursor(fallbackToBootstrap = true) {
     // Apply projects first so new project dependencies exist before tasks/documents/comments
     for (const table of ['projects', 'tasks', 'documents', 'comments', 'notifications']) {
       const rows = Array.isArray(deltas[table]) ? deltas[table] : [];
+      const existingIds = new Set((Array.isArray(state.data?.[table]) ? state.data[table] : []).map((x) => x?.id).filter(Boolean));
       for (const row of rows) {
         const isDeleted = Boolean(row?.deletedAt || row?.deleted_at);
-        const applied = applyGranularDelta(table, isDeleted ? 'DELETE' : 'UPDATE', row, isDeleted ? row : null);
-        if (applied) anyApplied = true;
+        const isNew = Boolean(row?.id && !existingIds.has(row.id));
+        const actionType = isDeleted ? 'DELETE' : (isNew ? 'INSERT' : 'UPDATE');
+        const applied = applyGranularDelta(table, actionType, row, isDeleted ? row : null);
+        if (applied) {
+          anyApplied = true;
+          if (!isDeleted && row?.id) existingIds.add(row.id);
+        }
       }
     }
 
@@ -1742,6 +1826,10 @@ export function initRealtimeConnection() {
     _lastSyncCursorMs = 0;
     _hasPendingRemoteChange = false;
     _subscribedTopics.clear();
+    if (_offlineSaveTimer) {
+      clearTimeout(_offlineSaveTimer);
+      _offlineSaveTimer = null;
+    }
     if (_wsTokenRefreshTimer) {
       clearTimeout(_wsTokenRefreshTimer);
       _wsTokenRefreshTimer = null;

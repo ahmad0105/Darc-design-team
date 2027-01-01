@@ -791,8 +791,11 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null, options = 
 
     syncItems.push({
       id: targetTask.id,
+      projectId: targetTask.projectId,
       status: targetTask.status,
-      sortOrder: order
+      progress: targetTask.progress,
+      sortOrder: order,
+      updatedAt: nowIso
     });
   };
 
@@ -808,6 +811,11 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null, options = 
     });
   } else {
     applyTaskOrderAndQueueItem(task, newSortOrder);
+  }
+
+  // Keep project weighted progress synchronized immediately on drop
+  if (task.projectId && typeof window !== 'undefined' && typeof window.recalculateProjectProgressInMemory === 'function') {
+    window.recalculateProjectProgressInMemory(task.projectId);
   }
 
   // Cleanup old entries (> 45s) from recently moved cache
@@ -940,6 +948,10 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null, options = 
         const serverItems = Array.isArray(res?.items) ? res.items : res?.appliedItems;
         if (Array.isArray(serverItems)) {
           serverItems.forEach(applied => {
+            const moved = window._recentlyMovedTasks?.get(applied.id);
+            if (moved && moved.timestamp > flushMoveTs) {
+              return; // Do not let a stale reorder response overwrite a newer drag gesture
+            }
             const t = (state.data?.tasks || []).find(x => x.id === applied.id);
             if (t) {
               if (applied.updatedAt) t.updatedAt = applied.updatedAt;
@@ -965,12 +977,15 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null, options = 
         });
       } catch (e) {
         console.warn('Reorder sync error, performing local rollback:', e);
+        const rollbackItems = [];
+        const rollbackProjectIds = new Set();
         // Automatic Enterprise Rollback: preserve any items moved in subsequent user gestures
         snapshotsForFlush.forEach(snap => {
           const movedInfo = window._recentlyMovedTasks?.get(snap.id);
           if (movedInfo && movedInfo.timestamp > flushMoveTs) {
             return; // Do not overwrite a newer user move
           }
+          window._recentlyMovedTasks?.delete(snap.id);
           pendingRollbackSnapshots.delete(snap.id);
           const item = (state.data?.tasks || []).find(x => x.id === snap.id);
           if (item) {
@@ -985,8 +1000,27 @@ async function handleTaskDrop(column, clientY, explicitTaskId = null, options = 
             item.progress = snap.progress;
             if (snap.updatedAt) item.updatedAt = snap.updatedAt;
             item.customFields = snap.customFields;
+            if (item.projectId) rollbackProjectIds.add(item.projectId);
+            rollbackItems.push({
+              id: item.id,
+              projectId: item.projectId,
+              status: item.status,
+              progress: item.progress,
+              sortOrder: snap.sortOrder ?? 0,
+              updatedAt: item.updatedAt
+            });
           }
         });
+        if (typeof window !== 'undefined' && typeof window.recalculateProjectProgressInMemory === 'function') {
+          rollbackProjectIds.forEach(pid => window.recalculateProjectProgressInMemory(pid));
+        }
+        if (rollbackItems.length > 0 && typeof window !== 'undefined' && typeof window.notifyStateMutation === 'function') {
+          window.notifyStateMutation({
+            table: 'tasks',
+            action: 'BATCH_REORDER',
+            record: { items: rollbackItems }
+          });
+        }
         renderView(true);
         showToast(choose('فشل حفظ الترتيب الجديد في الخادم. تم التراجع عن التعديل تلقائياً.', 'Failed to save task order to server. Reverted automatically.'), true);
       }

@@ -211,7 +211,8 @@ app.post('/', async (c) => {
   c.set('mutationDelta', {
     table: 'projects',
     action: 'INSERT',
-    record: toCamelCase(project)
+    record: { ...toCamelCase(project), projectId: project.id },
+    affectedUserIds: members.map(m => m.user_id)
   });
 
   const maskedCreated = maskStealthProject({
@@ -523,7 +524,7 @@ app.delete('/:id', async (c) => {
   c.set('mutationDelta', {
     table: 'projects',
     action: 'DELETE',
-    record: { id: projectId }
+    record: { id: projectId, projectId }
   });
 
   return c.json({ ok: true });
@@ -671,7 +672,8 @@ app.post('/:id/clone', async (c) => {
   c.set('mutationDelta', {
     table: 'projects',
     action: 'INSERT',
-    record: toCamelCase(clonedProject)
+    record: { ...toCamelCase(clonedProject), projectId: newProjectId },
+    affectedUserIds: newMembers.map(m => m.user_id)
   });
 
   return c.json({ project: maskStealthProject(toCamelCase(clonedProject), isStealthUser(userId)) }, 201);

@@ -245,8 +245,10 @@ export async function handleSubmit(event) {
       const isEdit = !!taskId;
       if (isEdit) {
         const existing = (state.data?.tasks || []).find(t => t.id === taskId);
-        if (existing?.updatedAt) {
-          values.expectedUpdatedAt = existing.updatedAt;
+        // Prefer the timestamp snapshot captured when the modal opened so background deltas can't bypass 409 OCC
+        const expectedAt = form.dataset.expectedUpdatedAt || existing?.updatedAt;
+        if (expectedAt) {
+          values.expectedUpdatedAt = expectedAt;
         }
       }
 
@@ -256,6 +258,13 @@ export async function handleSubmit(event) {
       } catch (err) {
         if (err.status === 409 || err.code === 'CONCURRENT_MODIFICATION_CONFLICT' || (err.message && err.message.includes('تعارض'))) {
           await refreshView(true);
+          if (isEdit && !form.querySelector('.realtime-stale-banner')) {
+            const banner = document.createElement('div');
+            banner.className = 'realtime-stale-banner';
+            banner.style.cssText = 'grid-column:1/-1;padding:10px 12px;margin-bottom:10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);color:var(--ink);font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+            banner.innerHTML = `<span>${choose('قام عضو آخر بتحديث هذه المهمة أثناء تعديلك لها.', 'Another team member updated this task while you are editing.')}</span><button type="button" class="btn btn-soft btn-sm" data-action="open-task" data-task-id="${esc(taskId)}">${choose('تحديث النموذج', 'Reload')}</button>`;
+            form.prepend(banner);
+          }
           showToast(err.message || choose('تم تعديل هذه المهمة من قبل مستخدم آخر، يرجى إعادة المحاولة.', 'Task was modified concurrently. Please review and try again.'), true);
           return;
         }
@@ -335,15 +344,20 @@ export async function handleSubmit(event) {
       delete form.dataset.dirty;
       closeModal();
       if (result.task) {
-        if (typeof window.recordRecentLocalMutation === 'function') {
-          window.recordRecentLocalMutation(result.task.id);
+        if (result.task.projectId && typeof window !== 'undefined' && typeof window.recalculateProjectProgressInMemory === 'function') {
+          window.recalculateProjectProgressInMemory(result.task.projectId);
         }
-        if (typeof window.notifyStateMutation === 'function') {
-          window.notifyStateMutation({
-            table: 'tasks',
-            action: isEdit ? 'UPDATE' : 'INSERT',
-            record: result.task
-          });
+        if (result.offline) {
+          if (typeof window.recordRecentLocalMutation === 'function') {
+            window.recordRecentLocalMutation(result.task.id);
+          }
+          if (typeof window.notifyStateMutation === 'function') {
+            window.notifyStateMutation({
+              table: 'tasks',
+              action: isEdit ? 'UPDATE' : 'INSERT',
+              record: result.task
+            });
+          }
         }
       }
       renderView();
@@ -2063,6 +2077,9 @@ export async function handleClick(event) {
     const taskIdx = (state.data.tasks || []).findIndex(t => t.id === taskId);
     const removedTask = taskIdx !== -1 ? state.data.tasks[taskIdx] : null;
     state.data.tasks = (state.data.tasks || []).filter(t => t.id !== taskId);
+    if (removedTask?.projectId && typeof window !== 'undefined' && typeof window.recalculateProjectProgressInMemory === 'function') {
+      window.recalculateProjectProgressInMemory(removedTask.projectId);
+    }
     state._activeDeepLinkTaskId = null;
     const openForm = document.getElementById('task-form');
     if (openForm) delete openForm.dataset.dirty;
@@ -2080,6 +2097,9 @@ export async function handleClick(event) {
         if (!state.data.tasks.some(t => t.id === taskId)) {
           state.data.tasks.splice(Math.min(taskIdx, state.data.tasks.length), 0, removedTask);
         }
+      }
+      if (removedTask?.projectId && typeof window !== 'undefined' && typeof window.recalculateProjectProgressInMemory === 'function') {
+        window.recalculateProjectProgressInMemory(removedTask.projectId);
       }
       renderView();
       showToast(error.message, true);

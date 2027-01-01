@@ -8,7 +8,9 @@ export { canUserMoveTask, setSavedTaskSort } from '../../core/utils.js';
 export function renderTaskAssignees(task) {
   const users = state.data?.users || [];
   const userMap = state._userMap || new Map(users.map(u => [u.id, u]));
-  const primaryUser = task.assignee || userMap.get(task.assigneeId);
+  const primaryUser = task.assigneeId
+    ? (userMap.get(task.assigneeId) || (task.assignee?.id === task.assigneeId ? task.assignee : null))
+    : null;
   const rawAdditional = task.customFields?.additionalAssignees || task.customFields?.additional_assignees || [];
   const additionalIds = Array.isArray(rawAdditional) ? rawAdditional : [];
   const additionalUsers = additionalIds.map(id => userMap.get(id)).filter(Boolean);

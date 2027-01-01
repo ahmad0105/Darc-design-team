@@ -559,23 +559,38 @@ async function _loadDataImpl(silent = false) {
       } catch (e) {}
     }
 
-    // Optimistic Preservation Guard: Protect recently created/updated items against race conditions or stale caches
+    // Optimistic Preservation Guard: Only preserve genuinely unsynced offline creations & still-newer drag moves
+    // (Never resurrect tasks/projects deleted by this or another user!)
+    const pendingMutations = getPendingMutations();
+    const pendingTaskCreateIds = new Set(
+      pendingMutations.filter(m => m?.method === 'POST' && m?.path === '/api/tasks' && m?.body?.id).map(m => m.body.id)
+    );
+    const pendingProjCreateIds = new Set(
+      pendingMutations.filter(m => m?.method === 'POST' && m?.path === '/api/projects' && m?.body?.id).map(m => m.body.id)
+    );
+    const pendingTaskDeleteIds = new Set(
+      pendingMutations.filter(m => m?.method === 'DELETE' && typeof m?.path === 'string' && m.path.startsWith('/api/tasks/') && !m.path.includes('/comments/')).map(m => m.path.split('/')[3])
+    );
+
     if (state.data?.tasks && payload?.tasks) {
       const now = Date.now();
+      if (pendingTaskDeleteIds.size > 0) {
+        payload.tasks = payload.tasks.filter(t => !pendingTaskDeleteIds.has(t.id));
+      }
       const payloadTaskIds = new Set(payload.tasks.map(t => t.id));
       for (const localTask of state.data.tasks) {
         if (!payloadTaskIds.has(localTask.id)) {
-          const createdAtTime = localTask.createdAt ? new Date(localTask.createdAt).getTime() : now;
-          if (now - createdAtTime < 120000) {
+          if (localTask._isOfflinePending || pendingTaskCreateIds.has(localTask.id)) {
             payload.tasks.unshift(localTask);
             payloadTaskIds.add(localTask.id);
           }
         } else {
-          // If task was recently moved (within last 20s) by drag & drop, preserve optimistic status, progress, and sortOrder against stale polls
+          // Only preserve optimistic drag move if server record is NOT strictly newer than the local drag gesture
           const movedInfo = window._recentlyMovedTasks?.get(localTask.id);
           if (movedInfo && (now - movedInfo.timestamp < 20000)) {
             const targetInPayload = payload.tasks.find(t => t.id === localTask.id);
-            if (targetInPayload) {
+            const serverTs = targetInPayload?.updatedAt ? new Date(targetInPayload.updatedAt).getTime() : NaN;
+            if (targetInPayload && (isNaN(serverTs) || serverTs <= movedInfo.timestamp + 1500)) {
               targetInPayload.status = movedInfo.status;
               if (movedInfo.progress !== undefined) {
                 targetInPayload.progress = movedInfo.progress;
@@ -590,6 +605,8 @@ async function _loadDataImpl(silent = false) {
                 targetInPayload.custom_fields.sortOrder = movedInfo.sortOrder;
                 targetInPayload.custom_fields.sort_order = movedInfo.sortOrder;
               }
+            } else if (!isNaN(serverTs) && serverTs > movedInfo.timestamp + 1500) {
+              window._recentlyMovedTasks?.delete(localTask.id);
             }
           }
         }
@@ -597,12 +614,10 @@ async function _loadDataImpl(silent = false) {
     }
 
     if (state.data?.projects && payload?.projects) {
-      const now = Date.now();
       const payloadProjIds = new Set(payload.projects.map(p => p.id));
       for (const localProj of state.data.projects) {
         if (!payloadProjIds.has(localProj.id)) {
-          const createdAtTime = localProj.createdAt ? new Date(localProj.createdAt).getTime() : now;
-          if (now - createdAtTime < 120000) {
+          if (localProj._isOfflinePending || pendingProjCreateIds.has(localProj.id)) {
             payload.projects.unshift(localProj);
             payloadProjIds.add(localProj.id);
           }
@@ -610,7 +625,7 @@ async function _loadDataImpl(silent = false) {
       }
     }
     
-    // Deep entity check: Ensure reorders, status changes, and progress updates trigger re-render
+    // Deep entity check: Ensure reorders, status, metadata, comments, notifications & reminders trigger re-render
     let hasEntityChanged = false;
     if (state.data && payload) {
       if (state.data.updatedAt !== payload.updatedAt) {
@@ -622,7 +637,20 @@ async function _loadDataImpl(silent = false) {
         const newTasks = payload.tasks || [];
         for (let i = 0; i < newTasks.length; i++) {
           const nt = newTasks[i], ot = oldTasks[i];
-          if (!ot || ot.id !== nt.id || ot.status !== nt.status || (ot.sortOrder || ot.sort_order) !== (nt.sortOrder || nt.sort_order) || ot.progress !== nt.progress) {
+          if (
+            !ot ||
+            ot.id !== nt.id ||
+            ot.status !== nt.status ||
+            (ot.sortOrder ?? ot.sort_order) !== (nt.sortOrder ?? nt.sort_order) ||
+            ot.progress !== nt.progress ||
+            ot.titleAr !== nt.titleAr ||
+            ot.titleEn !== nt.titleEn ||
+            ot.descriptionAr !== nt.descriptionAr ||
+            ot.priority !== nt.priority ||
+            ot.assigneeId !== nt.assigneeId ||
+            ot.dueDate !== nt.dueDate ||
+            (ot.updatedAt || ot.updated_at) !== (nt.updatedAt || nt.updated_at)
+          ) {
             hasEntityChanged = true;
             break;
           }
@@ -632,7 +660,7 @@ async function _loadDataImpl(silent = false) {
           const newProjs = payload.projects || [];
           for (let i = 0; i < newProjs.length; i++) {
             const np = newProjs[i], op = oldProjs[i];
-            if (!op || op.id !== np.id || op.lifecycle !== np.lifecycle || op.health !== np.health || op.progress !== np.progress) {
+            if (!op || op.id !== np.id || op.lifecycle !== np.lifecycle || op.health !== np.health || op.progress !== np.progress || (op.updatedAt || op.updated_at) !== (np.updatedAt || np.updated_at)) {
               hasEntityChanged = true;
               break;
             }
@@ -661,6 +689,36 @@ async function _loadDataImpl(silent = false) {
             }
           }
         }
+        if (!hasEntityChanged) {
+          const oldComments = state.data.comments || [];
+          const newComments = payload.comments || [];
+          if (oldComments.length !== newComments.length) {
+            hasEntityChanged = true;
+          } else {
+            for (let i = 0; i < newComments.length; i++) {
+              const nc = newComments[i], oc = oldComments[i];
+              if (!oc || oc.id !== nc.id || oc.content !== nc.content || (oc.updatedAt || oc.updated_at) !== (nc.updatedAt || nc.updated_at)) {
+                hasEntityChanged = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!hasEntityChanged) {
+          const oldNotifs = state.data.notifications || [];
+          const newNotifs = payload.notifications || [];
+          if (oldNotifs.length !== newNotifs.length) {
+            hasEntityChanged = true;
+          } else {
+            for (let i = 0; i < newNotifs.length; i++) {
+              const nn = newNotifs[i], on = oldNotifs[i];
+              if (!on || on.id !== nn.id || Boolean(on.read || on.readAt) !== Boolean(nn.read || nn.readAt)) {
+                hasEntityChanged = true;
+                break;
+              }
+            }
+          }
+        }
       }
     }
 
@@ -669,7 +727,8 @@ async function _loadDataImpl(silent = false) {
       state.data.documents?.length !== payload.documents?.length ||
       state.data.users?.length !== payload.users?.length ||
       state.data.auditLogs?.length !== payload.auditLogs?.length ||
-      state.data.notifications?.length !== payload.notifications?.length;
+      state.data.notifications?.length !== payload.notifications?.length ||
+      state.data.reminders?.length !== payload.reminders?.length;
     
     if (isDataChanged || state.view === 'login') {
       if (payload && payload.user) {

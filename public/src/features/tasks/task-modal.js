@@ -84,7 +84,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
     ? `${template.code || 'STD'} — ${choose(template.nameAr, template.nameEn || template.nameAr)}`
     : choose('مهمة مخصصة (أو اختر من المكتبة القياسية)', 'Custom task (or pick from library)');
 
-  const taskForm = `<form id="task-form" data-task-id="${esc(task?.id || '')}" data-initial-progress="${esc(String(currentProgress))}" data-readonly="${canEditTask ? 'false' : 'true'}"${presetTemplateId ? ' data-template-selected="true"' : ''}>
+  const taskForm = `<form id="task-form" data-task-id="${esc(task?.id || '')}" data-initial-progress="${esc(String(currentProgress))}" data-expected-updated-at="${esc(task?.updatedAt || task?.updated_at || '')}" data-readonly="${canEditTask ? 'false' : 'true'}"${presetTemplateId ? ' data-template-selected="true"' : ''}>
     <input type="hidden" name="typeAr" id="task-type-ar" value="${esc(task?.typeAr || template?.typeAr || (template ? 'مخطط' : ''))}" />
     <input type="hidden" name="typeEn" id="task-type-en" value="${esc(task?.typeEn || template?.typeEn || (template ? 'Drawing' : ''))}" />
     <input type="hidden" name="additionalAssignees" id="task-additional-assignees-input" value="${esc(JSON.stringify(additionalAssigneeIds))}" />
@@ -574,11 +574,11 @@ export function initTaskModalWidgets(task) {
         const commentsListEl = document.getElementById('task-comments-list');
         if (commentsListEl && document.getElementById('task-comment-form')?.dataset?.taskId === task.id) {
           commentsListEl.innerHTML = renderTaskComments(task);
-          const mergedCount = (state.data?.comments || []).filter(c => (c.taskId || c.task_id) === task.id).length;
+          const mergedCount = (state.data?.comments || []).filter(c => (c.taskId || c.task_id) === task.id && !c.deletedAt && !c.deleted_at).length;
           const tabCountEl = document.getElementById('task-tab-comments-count');
-          if (tabCountEl) tabCountEl.textContent = String(mergedCount);
+          if (tabCountEl) tabCountEl.textContent = `(${mergedCount})`;
           const sideCountEl = document.querySelector('.task-comments-section .task-side-count');
-          if (sideCountEl) sideCountEl.textContent = String(mergedCount);
+          if (sideCountEl) sideCountEl.textContent = `(${mergedCount})`;
         }
       }
     }).catch(() => {});
