@@ -3,7 +3,7 @@ import { getDB } from '../../core/db.js';
 import { getDemoPayload } from '../demo/demo.service.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { getCachedUsers } from '../../core/cache.js';
-import { hasPermission } from '../../utils/permissions.js';
+import { hasPermission, isGlobalAdmin } from '../../utils/permissions.js';
 import { logAudit } from '../../core/audit.js';
 
 const auditApp = new Hono();
@@ -25,7 +25,7 @@ auditApp.get('/', async (c) => {
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const isAhmad = userId === 'usr_ahmad';
-  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || isAhmad;
+  const isAdmin = isGlobalAdmin(userId, roleId);
 
   const url = new URL(c.req.url);
   const rawLimit = parseInt(url.searchParams.get('limit') || '50', 10);
@@ -193,7 +193,7 @@ auditApp.get('/export', async (c) => {
   const userId = c.get('userId');
   const roleId = c.get('roleId');
   const isAhmad = userId === 'usr_ahmad';
-  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || isAhmad;
+  const isAdmin = isGlobalAdmin(userId, roleId);
   const url = new URL(c.req.url);
   const calendarPref = url.searchParams.get('calendar') || 'gregorian';
 

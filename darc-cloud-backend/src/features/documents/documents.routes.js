@@ -89,7 +89,7 @@ export function isDangerousFile(filename, mimeType = '') {
  * Checks if a user is authorized to upload documents / drawings
  */
 async function canUserUpload(supabase, userId, roleId, projectId = null) {
-  if (roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad') return true;
+  if (isGlobalAdmin(userId, roleId)) return true;
   if (projectId) {
     const visible = await isProjectVisible(supabase, userId, roleId, projectId);
     if (!visible) return false;
@@ -106,7 +106,7 @@ async function canUserUpload(supabase, userId, roleId, projectId = null) {
  * IMPORTANT: Never delegate to 'manage_tasks' alias because PERMISSION_ALIASES maps it to 'edit_tasks'.
  */
 export async function canUserApprove(supabase, userId, roleId, projectId = null) {
-  if (roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad') return true;
+  if (isGlobalAdmin(userId, roleId)) return true;
   if (!supabase) return APPROVER_ROLES.has(roleId);
 
   if (projectId) {
@@ -748,8 +748,8 @@ app.get('/', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
-  let canViewAll = isGlobalAdmin;
+  const callerIsGlobalAdmin = isGlobalAdmin(userId, roleId);
+  let canViewAll = callerIsGlobalAdmin;
   if (!canViewAll && roleId) {
     const roles = await getCachedRoles(supabase);
     const userRole = (roles || []).find(r => r.id === roleId);
@@ -817,8 +817,8 @@ app.post('/sync-drive', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
-  let canSync = isGlobalAdmin;
+  const callerIsGlobalAdmin = isGlobalAdmin(userId, roleId);
+  let canSync = callerIsGlobalAdmin;
   if (!canSync && roleId) {
     const roles = await getCachedRoles(supabase);
     const userRole = (roles || []).find(r => r.id === roleId);
@@ -875,7 +875,7 @@ app.get('/:id', async (c) => {
     if (!(await isProjectVisible(supabase, userId, roleId, doc.project_id))) {
       return c.json({ error: 'غير مصرح لك بعرض هذا المستند' }, 403);
     }
-  } else if (doc.uploader_id !== userId && roleId !== 'admin' && userId !== 'usr_ahmad') {
+  } else if (doc.uploader_id !== userId && !isGlobalAdmin(userId, roleId)) {
     return c.json({ error: 'غير مصرح لك بعرض هذا المستند' }, 403);
   }
 
@@ -1220,7 +1220,7 @@ app.post('/finalize', async (c) => {
     const visibleExisting = existingByDrive.project_id
       ? await isProjectVisible(supabase, userId, roleId, existingByDrive.project_id)
       : true;
-    const isOwnerOrAdmin = existingByDrive.uploader_id === userId || roleId === 'admin' || userId === 'usr_ahmad';
+    const isOwnerOrAdmin = existingByDrive.uploader_id === userId || isGlobalAdmin(userId, roleId);
     if (!visibleExisting || !isOwnerOrAdmin) {
       return c.json({ error: 'تعارض: هذا الملف مرتبط مسبقاً بمستند آخر ولا تملك صلاحية تعديله.' }, 409);
     }
@@ -1826,7 +1826,7 @@ app.patch('/:id', async (c) => {
 
   const isVisible = doc.project_id
     ? await isProjectVisible(supabase, userId, roleId, doc.project_id)
-    : (doc.uploader_id === userId || roleId === 'admin' || userId === 'usr_ahmad');
+    : (doc.uploader_id === userId || isGlobalAdmin(userId, roleId));
   if (!isVisible) {
     return c.json({ error: 'غير مصرح لك بتعديل هذا الملف' }, 403);
   }
@@ -1966,7 +1966,7 @@ app.delete('/:id', async (c) => {
 
   const isVisible = doc.project_id
     ? await isProjectVisible(supabase, userId, roleId, doc.project_id)
-    : (doc.uploader_id === userId || roleId === 'admin' || userId === 'usr_ahmad');
+    : (doc.uploader_id === userId || isGlobalAdmin(userId, roleId));
 
   let canDelete = false;
   if (isGlobalAdmin(userId, roleId)) {

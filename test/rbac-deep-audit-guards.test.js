@@ -115,7 +115,7 @@ test('Deep RBAC, Privilege Escalation & Frontend Parity Guards (v6.10.0)', async
     assert.ok(tasksSrc.includes('const isVisible = projectVisibleAllowed.get(existing.project_id)'), 'tasks/reorder must check projectVisibleAllowed');
 
     const usersSrc = fs.readFileSync('darc-cloud-backend/src/features/users/users.routes.js', 'utf8');
-    assert.ok(usersSrc.includes('assertAssignableRole(supabase, currentRoleId, targetUser.role_id)'), 'PATCH /api/users/:id must prevent modifying higher-privileged custom roles');
+    assert.ok(usersSrc.includes('assertAssignableRole(supabase, currentRoleId, targetUser.role_id, currentUserId)'), 'PATCH /api/users/:id must prevent modifying higher-privileged custom roles');
 
     const trashSrc = fs.readFileSync('darc-cloud-backend/src/features/trash/trash.routes.js', 'utf8');
     const emptyBlock = trashSrc.match(/app\.delete\('\/empty'[\s\S]*?\n\}\);/);

@@ -1,6 +1,6 @@
 {
   "name": "darc-design-team-portal",
-  "version": "6.10.1",
+  "version": "6.10.2",
   "private": true,
   "type": "module",
   "description": "DARC Design Team construction project operations dashboard",

@@ -11,7 +11,7 @@ import {
 } from './telemetry.service.js';
 import { sendEmail, getAlertRecipientEmail } from '../email/email.service.js';
 import { getDB } from '../../core/db.js';
-import { hasPermission } from '../../utils/permissions.js';
+import { hasPermission, isGlobalAdmin } from '../../utils/permissions.js';
 import { sanitizeString } from '../../core/validator.js';
 import { getClientIp } from '../../core/rate-limit.js';
 
@@ -26,7 +26,7 @@ const canViewAnalytics = async (c) => {
   const roleId = c.get('roleId');
   const userId = c.get('userId');
   const supabase = c.get('supabase');
-  if (roleId === 'admin') return true;
+  if (isGlobalAdmin(userId, roleId)) return true;
   return (await hasPermission(supabase, userId, roleId, 'manage_settings')) ||
          (await hasPermission(supabase, userId, roleId, 'view_audit_logs'));
 };
@@ -35,7 +35,7 @@ const canManageDiagnostics = async (c) => {
   const roleId = c.get('roleId');
   const userId = c.get('userId');
   const supabase = c.get('supabase');
-  if (roleId === 'admin') return true;
+  if (isGlobalAdmin(userId, roleId)) return true;
   return await hasPermission(supabase, userId, roleId, 'manage_settings');
 };
 

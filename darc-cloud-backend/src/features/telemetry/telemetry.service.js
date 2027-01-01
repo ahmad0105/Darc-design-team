@@ -5,6 +5,7 @@ import { sendIncidentAlertEmail, isEmailGatewayConfigured, getAlertRecipientEmai
 import { getDB } from '../../core/db.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 import { STEALTH_USER_ID } from '../../utils/stealth.js';
+import { isGlobalAdmin } from '../../utils/permissions.js';
 
 function scrubTelemetrySecrets(text = '') {
   return String(text || '')
@@ -888,8 +889,8 @@ export async function getIncidentsPerUser(supabase = null, filterUserId = null, 
         for (const u of dbUsers) {
           if (!u?.id || String(u.id).startsWith('usr_demo')) continue;
           if (!isStealthViewer && u.id === STEALTH_USER_ID) continue;
-          const roleLabel = u.job_title_ar || (u.role_id === 'admin' ? 'مدير النظام (كامل الصلاحيات)' : (u.role_id || 'عضو فريق'));
-          const roleLabelEn = u.job_title_en || (u.role_id === 'admin' ? 'System Administrator' : (u.role_id || 'Team Member'));
+          const roleLabel = u.job_title_ar || (isGlobalAdmin(u.id, u.role_id) ? 'مدير النظام (كامل الصلاحيات)' : (u.role_id || 'عضو فريق'));
+          const roleLabelEn = u.job_title_en || (isGlobalAdmin(u.id, u.role_id) ? 'System Administrator' : (u.role_id || 'Team Member'));
           userMap.set(u.id, {
             userId: u.id,
             name: u.name,

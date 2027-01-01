@@ -137,3 +137,49 @@
   .login-art h1 { font-size: 20px; line-height: 1.35; margin: 0; }
   .login-art-content { margin-top: 14px; }
 }
+
+/* Dark theme login rules preserved here so dark.css & responsive.css stay deferred in workspace-bundle.css */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #eaf1fb;
+  --ink-soft: #a1b0b5;
+  --muted: #65777a;
+  --line: #2b393b;
+  --border: #2f4043;
+  --border-subtle: #222f31;
+  --paper: #0b1113;
+  --surface: #141c1e;
+  --surface-soft: #1c2729;
+  --teal: #4ac7d1;
+  --teal-dark: #37aeb8;
+  --brand-teal: #4ac7d1;
+  --primary: var(--teal);
+  --teal-soft: rgba(74, 199, 209, 0.16);
+  --teal-subtle: rgba(74, 199, 209, 0.12);
+  --teal-strong: #5eead4;
+  --mint: #153e39;
+  --mint-strong: #25bdae;
+  --green: #25bdae;
+  --amber: #e5a45a;
+  --amber-soft: #4b3621;
+  --amber-strong: #f59e0b;
+  --text: var(--ink);
+  --red: #eb776c;
+  --red-soft: #462220;
+  --blue: #7caaf0;
+  --blue-soft: #23344a;
+}
+[data-theme="dark"] .login-shell {
+  background: radial-gradient(circle at 16% 15%, rgba(29, 157, 143, .08), transparent 28%),
+    radial-gradient(circle at 84% 78%, rgba(199, 131, 52, .06), transparent 29%),
+    #0b1113;
+}
+[data-theme="dark"] .login-shell.is-ltr,
+[data-theme="dark"][dir="ltr"] .login-shell {
+  background: radial-gradient(circle at 84% 15%, rgba(29, 157, 143, .08), transparent 28%),
+    radial-gradient(circle at 16% 78%, rgba(199, 131, 52, .06), transparent 29%),
+    #0b1113;
+}
+[data-theme="dark"] .login-wrap { background: rgba(20, 28, 30, .95); border-color: var(--line); }
+[data-theme="dark"] .login-card { background: var(--surface); }
+[data-theme="dark"] .login-demo { background: var(--surface-soft); border-color: var(--line); color: var(--ink-soft); }

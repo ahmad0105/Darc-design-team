@@ -267,8 +267,8 @@ app.get('/', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
-  let canViewAll = isGlobalAdmin;
+  const callerIsGlobalAdmin = isGlobalAdmin(userId, roleId);
+  let canViewAll = callerIsGlobalAdmin;
   if (!canViewAll && roleId) {
     const roles = await getCachedRoles(supabase);
     const userRole = (roles || []).find(r => r.id === roleId);
@@ -1562,7 +1562,7 @@ app.patch('/:id/comments/:commentId', async (c) => {
     return c.json({ error: 'التعليق غير موجود' }, 404);
   }
 
-  if (comment.user_id !== userId && roleId !== 'admin') {
+  if (comment.user_id !== userId && !isGlobalAdmin(userId, roleId)) {
     return c.json({ error: 'غير مصرح لك بتعديل هذا التعليق' }, 403);
   }
 
@@ -1628,7 +1628,7 @@ app.delete('/:id/comments/:commentId', async (c) => {
     return c.json({ error: 'التعليق غير موجود' }, 404);
   }
 
-  if (comment.user_id !== userId && roleId !== 'admin') {
+  if (comment.user_id !== userId && !isGlobalAdmin(userId, roleId)) {
     return c.json({ error: 'غير مصرح لك بحذف هذا التعليق' }, 403);
   }
 

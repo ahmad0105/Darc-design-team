@@ -23,6 +23,7 @@ import { computeClientFingerprint, computeDeviceFingerprint, isAllowedOrigin, ru
 import { recordAuthFailure, clearAuthFailure, getClientIp } from '../../core/rate-limit.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
 import { recordLoginDevice } from './devices.service.js';
+import { isGlobalAdmin } from '../../utils/permissions.js';
 import { logAudit } from '../../core/audit.js';
 
 const _usedChallengeCids = new Map();
@@ -89,7 +90,7 @@ export const PURPOSE_MFA_PREAUTH = 'darc:webauthn:mfa-preauth:v1';
 function isAdminUserRecord(user) {
   if (!user) return false;
   const roleId = user.role_id || user.roleId;
-  return roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || user.id === 'usr_ahmad';
+  return isGlobalAdmin(user.id, roleId);
 }
 
 function resolveWebAuthnContext(c) {

@@ -101,7 +101,7 @@ app.patch('/:id', requireManageRoles, async (c) => {
     return c.json({ error: 'معرف الدور غير صالح' }, 400);
   }
   const currentRoleId = c.get('roleId');
-  const isSuperAdmin = currentRoleId === 'admin' || currentRoleId === 'owner' || currentRoleId === 'superadmin' || c.get('userId') === 'usr_ahmad';
+  const isSuperAdmin = isGlobalAdmin(c.get('userId'), currentRoleId);
   if (PROTECTED_SUPER_ROLES.has(roleId) && !isSuperAdmin) {
     return c.json({ error: 'لا يمكن لغير مدير النظام تعديل دور المشرف العام.' }, 403);
   }

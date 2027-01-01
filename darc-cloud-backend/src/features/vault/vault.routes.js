@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { fetchVaultBackups, triggerDisasterRecovery, triggerDisasterBackup, getVaultWorkflowRuns } from './vault.service.js';
 import { getDB } from '../../core/db.js';
 import { logAudit } from '../../core/audit.js';
+import { isGlobalAdmin } from '../../utils/permissions.js';
 
 const vaultApp = new Hono();
 
@@ -10,8 +11,7 @@ vaultApp.use('*', async (c, next) => {
   const isDemo = c.get('isDemo');
   const userId = c.get('userId');
   const roleId = c.get('roleId');
-  const isAhmad = userId === 'usr_ahmad';
-  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || isAhmad || c.get('isAdmin');
+  const isAdmin = isGlobalAdmin(userId, roleId) || c.get('isAdmin');
 
   const traceId = c.req.header('x-darc-trace-id') || `darc_vault_${Date.now()}`;
   c.set('traceId', traceId);

@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
-import { hasPermission, isProjectVisible } from '../../utils/permissions.js';
+import { hasPermission, isProjectVisible, isGlobalAdmin } from '../../utils/permissions.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
@@ -259,7 +259,7 @@ app.patch('/:id', async (c) => {
   const isMembershipChange = incomingMemberIds !== null || hasManagerChange;
 
   if (isMembershipChange) {
-    const canManageMembers = (roleId === 'admin' || userId === 'usr_ahmad') ||
+    const canManageMembers = isGlobalAdmin(userId, roleId) ||
       (await hasPermission(supabase, userId, roleId, 'manage_project_members', projectId));
     if (!canManageMembers) {
       return c.json({ error: 'لا تملك صلاحية إدارة أعضاء أو مدير المشروع (manage_project_members)' }, 403);
@@ -488,7 +488,7 @@ app.delete('/:id', async (c) => {
   if (!project) return c.json({ error: 'المشروع غير موجود' }, 404);
 
   const isVisible = await isProjectVisible(supabase, userId, roleId, projectId);
-  const canDelete = (roleId === 'admin' || userId === 'usr_ahmad') ||
+  const canDelete = isGlobalAdmin(userId, roleId) ||
     (isVisible && (
       (await hasPermission(supabase, userId, roleId, 'delete_projects', projectId)) ||
       (await hasPermission(supabase, userId, roleId, 'delete_project', projectId))

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
 import { invalidateCompanyCache, invalidateBootstrapCache, getCachedCompany } from '../../core/cache.js';
 import { toCamelCase } from '../../utils/transformers.js';
-import { hasPermission } from '../../utils/permissions.js';
+import { hasPermission, isGlobalAdmin } from '../../utils/permissions.js';
 
 const app = new Hono();
 
@@ -23,7 +23,7 @@ app.patch('/', async (c) => {
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
 
-  const canManage = roleId === 'admin' || 
+  const canManage = isGlobalAdmin(userId, roleId) || 
     (await hasPermission(supabase, userId, roleId, 'manage_settings')) || 
     (await hasPermission(supabase, userId, roleId, 'manage_company'));
 

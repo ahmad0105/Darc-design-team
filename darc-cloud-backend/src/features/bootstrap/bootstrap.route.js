@@ -44,6 +44,7 @@ import { getDemoPayload, getDemoVersion } from '../demo/demo.service.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
 import { isEmailGatewayConfigured } from '../email/email.service.js';
 import { maskStealthTask, maskStealthDocument, maskStealthProject } from '../../utils/stealth.js';
+import { isGlobalAdmin } from '../../utils/permissions.js';
 
 const app = new Hono();
 
@@ -74,7 +75,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
   }
 
   return await fetchBootstrapWithCoalescing(cacheKey, async () => {
-    const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
+    const callerIsAdmin = isGlobalAdmin(userId, roleId);
 
     let roles, templates, activeUsers, company, projectsRes, tasksRes, docsRes, membersRes, commentsRes, auditRes, notifRes, remindersRes;
 
@@ -99,7 +100,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     };
 
     // Single-batch parallel execution (eliminates sequential round-trips & lean projections)
-    if (isGlobalAdmin) {
+    if (callerIsAdmin) {
       [roles, templates, activeUsers, company, projectsRes, tasksRes, docsRes, membersRes, commentsRes, auditRes, notifRes, remindersRes] = await Promise.all([
         getCachedRoles(supabase),
         getCachedTemplates(supabase),
@@ -331,7 +332,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     currentUser.custom_fields = sanitizeUserCustomFields(currentUser.custom_fields);
 
     // Activity Permission Guard: only users with view_user_activity, manage_users, or admin can see login/active times
-    const canViewActivity = isGlobalAdmin ||
+    const canViewActivity = callerIsAdmin ||
       userRole?.permissions?.includes('view_user_activity') ||
       userRole?.permissions?.includes('manage_users') ||
       userRole?.permissions?.includes('*');
@@ -387,7 +388,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     const activeDocuments = documents.filter(d => {
       if (d.deleted_at) return false;
       if (d.project_id && !activeProjectIdSet.has(d.project_id)) return false;
-      if (!d.project_id && !isGlobalAdmin && d.uploader_id !== userId) return false;
+      if (!d.project_id && !callerIsAdmin && d.uploader_id !== userId) return false;
       if (d.task_id && !activeTaskIdSet.has(d.task_id)) return false;
       // Strict Sandbox Guard: Real production accounts must NEVER see demo documents or demo projects
       if (d.id && String(d.id).startsWith('doc_demo_')) return false;
@@ -421,7 +422,7 @@ export async function generateBootstrapPayloadForUser(env, userId, roleId) {
     // Sensitive Information Disclosure Prevention (CWE-200 / CWE-319):
     // Always strip internal whatsapp_queue / whatsappQueue from exposed company payload,
     // and mask sensitive integration secrets (like WhatsApp API keys) for non-administrative roles.
-    const canManageSettings = isGlobalAdmin ||
+    const canManageSettings = callerIsAdmin ||
       userRole?.permissions?.includes('manage_settings') ||
       userRole?.permissions?.includes('manage_company') ||
       userRole?.permissions?.includes('*');

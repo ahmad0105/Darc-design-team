@@ -56,7 +56,7 @@ app.post('/', async (c) => {
 
   let task = null;
   let targetUserId = userId;
-  const isAdminUser = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
+  const isAdminUser = isGlobalAdmin(userId, roleId);
 
   if (body.taskId) {
     if (!/^[a-zA-Z0-9_-]{3,64}$/.test(body.taskId)) {
@@ -252,7 +252,7 @@ app.delete('/:id', async (c) => {
   if (!reminder) {
     return c.json({ error: 'التذكير غير موجود' }, 404);
   }
-  if (reminder.user_id !== userId && reminder.created_by !== userId && roleId !== 'admin' && userId !== 'usr_ahmad') {
+  if (reminder.user_id !== userId && reminder.created_by !== userId && !isGlobalAdmin(userId, roleId)) {
     return c.json({ error: 'غير مصرح بحذف هذا التذكير' }, 403);
   }
 

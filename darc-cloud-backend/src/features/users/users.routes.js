@@ -17,15 +17,15 @@ function escapeHtml(val) {
   return String(val ?? '').replace(/[&<>'"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch]));
 }
 
-async function assertAssignableRole(supabase, currentRoleId, targetRoleId) {
-  if (currentRoleId !== 'admin' && PRIVILEGED_ROLES.has(targetRoleId)) {
+async function assertAssignableRole(supabase, currentRoleId, targetRoleId, currentUserId = null) {
+  if (!isGlobalAdmin(currentUserId, currentRoleId) && PRIVILEGED_ROLES.has(targetRoleId)) {
     return { ok: false, status: 403, error: 'لا يمكن لغير مدير النظام تعيين رتبة مدير النظام.' };
   }
   const { data: targetRole } = await supabase.from('roles').select('id, permissions').eq('id', targetRoleId).is('deleted_at', null).maybeSingle();
   if (!targetRole) {
     return { ok: false, status: 400, error: 'الدور الوظيفي المحدد غير موجود.' };
   }
-  if (currentRoleId !== 'admin') {
+  if (!isGlobalAdmin(currentUserId, currentRoleId)) {
     const targetPerms = Array.isArray(targetRole.permissions) ? targetRole.permissions : [];
     if (targetPerms.includes('*')) {
       return { ok: false, status: 403, error: 'لا يمكن منح رتبة ذات صلاحية كاملة (*) إلا من قِبل مدير النظام.' };
@@ -258,7 +258,7 @@ app.post('/', requireManageUsers, async (c) => {
   const currentRoleId = c.get('roleId');
   const targetRoleId = typeof body.roleId === 'string' && body.roleId.trim() ? body.roleId.trim() : 'team_member';
 
-  const roleCheck = await assertAssignableRole(supabase, currentRoleId, targetRoleId);
+  const roleCheck = await assertAssignableRole(supabase, currentRoleId, targetRoleId, c.get('userId'));
   if (!roleCheck.ok) {
     return c.json({ error: roleCheck.error }, roleCheck.status);
   }
@@ -341,7 +341,7 @@ app.patch('/:id', async (c) => {
     return c.json({ error: 'محظور: لا يمكن تعديل أو تعطيل حساب مدير ومطور النظام.' }, 403);
   }
 
-  const hasManageUsers = (currentRoleId === 'admin') ||
+  const hasManageUsers = isGlobalAdmin(currentUserId, currentRoleId) ||
     (await hasPermission(supabase, currentUserId, currentRoleId, 'manage_users'));
   const hasPermOnly = !hasManageUsers &&
     (await hasPermission(supabase, currentUserId, currentRoleId, 'manage_existing_account_permissions'));
@@ -362,7 +362,7 @@ app.patch('/:id', async (c) => {
     if (PRIVILEGED_ROLES.has(targetUser.role_id)) {
       return c.json({ error: 'لا يمكن لغير مدير النظام تعديل حسابات مدراء النظام.' }, 403);
     }
-    const targetRoleCheck = await assertAssignableRole(supabase, currentRoleId, targetUser.role_id);
+    const targetRoleCheck = await assertAssignableRole(supabase, currentRoleId, targetUser.role_id, currentUserId);
     if (!targetRoleCheck.ok) {
       return c.json({ error: 'لا يمكنك تعديل حساب يمتلك صلاحيات أعلى من صلاحياتك.' }, 403);
     }
@@ -422,7 +422,7 @@ app.patch('/:id', async (c) => {
     }
     const nextRoleId = body.roleId.trim();
     if (nextRoleId !== targetUser.role_id) {
-      const roleCheck = await assertAssignableRole(supabase, currentRoleId, nextRoleId);
+      const roleCheck = await assertAssignableRole(supabase, currentRoleId, nextRoleId, currentUserId);
       if (!roleCheck.ok) {
         return c.json({ error: roleCheck.error }, roleCheck.status);
       }
@@ -515,10 +515,10 @@ app.post('/:id/deactivate', requireManageUsers, async (c) => {
   const supabase = c.get('supabase');
   const { data: user } = await supabase.from('users').select('role_id, custom_fields').eq('id', targetId).maybeSingle();
   if (!user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
-  if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
+  if (PRIVILEGED_ROLES.has(user.role_id) && !isGlobalAdmin(currentUserId, currentRoleId)) {
     return c.json({ error: 'لا يمكن لغير مدير النظام تعطيل حسابات مدراء النظام.' }, 403);
   }
-  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id);
+  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id, currentUserId);
   if (!roleScopeErr.ok) return c.json({ error: roleScopeErr.error }, roleScopeErr.status);
   const incRes = await incrementUserTokenVersion(supabase, targetId, user.custom_fields || {}, 1);
   const newFields = incRes.nextFields || { ...(user.custom_fields || {}), tokenVersion: incRes.nextVer };
@@ -543,10 +543,10 @@ app.delete('/:id', requireManageUsers, async (c) => {
   const supabase = c.get('supabase');
   const { data: user } = await supabase.from('users').select('role_id, custom_fields').eq('id', targetId).maybeSingle();
   if (!user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
-  if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
+  if (PRIVILEGED_ROLES.has(user.role_id) && !isGlobalAdmin(currentUserId, currentRoleId)) {
     return c.json({ error: 'لا يمكن لغير مدير النظام تعطيل أو حذف حسابات مدراء النظام.' }, 403);
   }
-  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id);
+  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id, currentUserId);
   if (!roleScopeErr.ok) return c.json({ error: roleScopeErr.error }, roleScopeErr.status);
   const incRes = await incrementUserTokenVersion(supabase, targetId, user.custom_fields || {}, 1);
   const newFields = incRes.nextFields || { ...(user.custom_fields || {}), tokenVersion: incRes.nextVer };
@@ -576,10 +576,10 @@ app.post('/:id/force-password', requireManageUsers, async (c) => {
 
   const { data: user } = await supabase.from('users').select('role_id, email, custom_fields').eq('id', targetId).maybeSingle();
   if (!user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
-  if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
+  if (PRIVILEGED_ROLES.has(user.role_id) && !isGlobalAdmin(currentUserId, currentRoleId)) {
     return c.json({ error: 'لا يمكن لغير مدير النظام تغيير كلمة مرور حسابات مدراء النظام.' }, 403);
   }
-  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id);
+  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id, currentUserId);
   if (!roleScopeErr.ok) return c.json({ error: roleScopeErr.error }, roleScopeErr.status);
   const incRes = await incrementUserTokenVersion(supabase, targetId, user.custom_fields || {}, 1);
   const newFields = { ...(incRes.nextFields || user.custom_fields || {}), tokenVersion: incRes.nextVer };
@@ -609,10 +609,10 @@ app.post('/:id/invite', requireManageUsers, async (c) => {
   const supabase = c.get('supabase');
   const { data: user, error } = await supabase.from('users').select('id, role_id, status, email, name, name_en').eq('id', targetId).maybeSingle();
   if (error || !user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
-  if (PRIVILEGED_ROLES.has(user.role_id) && currentRoleId !== 'admin') {
+  if (PRIVILEGED_ROLES.has(user.role_id) && !isGlobalAdmin(currentUserId, currentRoleId)) {
     return c.json({ error: 'لا يمكن لغير مدير النظام دعوة حسابات برتبة مدير النظام.' }, 403);
   }
-  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id);
+  const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id, currentUserId);
   if (!roleScopeErr.ok) return c.json({ error: roleScopeErr.error }, roleScopeErr.status);
   // B4: Invites are strictly restricted to pending (unactivated) accounts to prevent overwriting active accounts or bypassing 2FA
   if (user.status !== 'pending') {
