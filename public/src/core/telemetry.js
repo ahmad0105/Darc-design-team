@@ -32,6 +32,7 @@ export function inferServiceTag(pathOrView = '') {
   if (s.includes('/api/tasks') || s.includes('#tasks')) return 'tasks';
   if (s.includes('/api/projects') || s.includes('#project')) return 'projects';
   if (s.includes('/api/documents') || s.includes('/api/drive') || s.includes('#documents')) return 'documents';
+  if (s.includes('/api/suppliers') || s.includes('#suppliers')) return 'suppliers';
   if (s.includes('/api/reports') || s.includes('#reports')) return 'reports';
   if (s.includes('/api/notifications') || s.includes('/api/whatsapp') || s.includes('notification')) return 'notifications';
   if (s.includes('/api/templates') || s.includes('#templates')) return 'templates';

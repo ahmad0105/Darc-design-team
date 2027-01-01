@@ -77,7 +77,8 @@ export default [
         Response: 'readonly',
         Request: 'readonly',
         Headers: 'readonly',
-        fetch: 'readonly'
+        fetch: 'readonly',
+        HTMLRewriter: 'readonly'
       }
     },
     rules: strictBugRules

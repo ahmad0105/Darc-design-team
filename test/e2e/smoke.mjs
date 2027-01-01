@@ -29,7 +29,7 @@ const VIEWPORTS = [
 ];
 
 const PUBLIC_ROUTES = ['#login', '#forgot'];
-const CORE_ROUTES = ['#', '#projects', '#tasks', '#documents', '#team', '#reports', '#templates'];
+const CORE_ROUTES = ['#', '#projects', '#tasks', '#documents', '#suppliers', '#team', '#reports', '#templates'];
 const PROJECT_TABS = ['overview', 'tasks', 'drawings', 'documents', 'timeline', 'activity'].map(
   (t) => `#project-detail?id=prj_1&tab=${t}`
 );
@@ -38,8 +38,8 @@ const SETTINGS_SECTIONS = [
   'notifications', 'audit', 'trash', 'analytics', 'diagnostics', 'vault', 'preferences'
 ].map((s) => `#settings?section=${s}`);
 const ALL_AUTH_ROUTES = [...CORE_ROUTES, ...PROJECT_TABS, ...SETTINGS_SECTIONS];
-const MATRIX_ROUTES = ['#', '#tasks', '#reports', '#documents', '#settings?section=company'];
-const RBAC_ROUTES = ['#', '#projects', '#tasks', '#team', '#reports', '#settings?section=roles', '#settings?section=diagnostics'];
+const MATRIX_ROUTES = ['#', '#tasks', '#suppliers', '#reports', '#documents', '#settings?section=company'];
+const RBAC_ROUTES = ['#', '#projects', '#tasks', '#suppliers', '#team', '#reports', '#settings?section=roles', '#settings?section=diagnostics'];
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -97,7 +97,7 @@ function buildMockBootstrap({ asMember = false } = {}) {
   const nowIso = new Date().toISOString();
   const userId = asMember ? 'usr_member_e2e' : 'usr_demo';
   const roleId = asMember ? 'team_member' : 'admin';
-  const perms = asMember ? ['view_dashboard', 'view_projects', 'edit_tasks'] : ['*'];
+  const perms = asMember ? ['view_dashboard', 'view_projects', 'edit_tasks', 'view_suppliers', 'send_rfq'] : ['*'];
 
   return {
     serverTime: Date.now(),
@@ -270,7 +270,7 @@ function buildMockBootstrap({ asMember = false } = {}) {
     ],
     roles: [
       { id: 'admin', nameAr: 'مشرف', nameEn: 'Admin', permissions: ['*'] },
-      { id: 'team_member', nameAr: 'عضو فريق', nameEn: 'Member', permissions: ['view_dashboard', 'view_projects', 'edit_tasks'] }
+      { id: 'team_member', nameAr: 'عضو فريق', nameEn: 'Member', permissions: ['view_dashboard', 'view_projects', 'edit_tasks', 'view_suppliers', 'send_rfq'] }
     ],
     notifications: [
       {
@@ -319,6 +319,45 @@ function startStaticServer() {
         }
         if (reqPath.includes('/security') || reqPath.includes('/passkeys')) {
           res.end(JSON.stringify({ ok: true, devices: [], passkeys: [] }));
+          return;
+        }
+        if (reqPath === '/api/suppliers/items') {
+          res.end(JSON.stringify({
+            items: [{ id: 'sit_e2e_1', supplierId: 'sup_e2e_1', nameAr: 'حديد تسليح 16مم', unit: 'طن', unitPrice: 2800, vatIncluded: false, vatRate: 15, availability: 'in_stock' }]
+          }));
+          return;
+        }
+        if (reqPath === '/api/suppliers/rfqs') {
+          res.end(JSON.stringify({
+            rfqs: [{ id: 'rfq_e2e_1', title: 'تسعير حديد فيلا النخيل', status: 'open', deliveryCity: 'الرياض', deliveryScope: 'delivered_site', recipients: [] }]
+          }));
+          return;
+        }
+        if (reqPath === '/api/suppliers/discover/config') {
+          res.end(JSON.stringify({ placesConfigured: false, cities: [], trades: [], officialDirectories: [] }));
+          return;
+        }
+        if (reqPath.startsWith('/api/suppliers/tasks/')) {
+          res.end(JSON.stringify({ suppliers: [] }));
+          return;
+        }
+        if (reqPath === '/api/suppliers') {
+          res.end(JSON.stringify({
+            placesConfigured: false,
+            suppliers: [{
+              id: 'sup_e2e_1',
+              nameAr: 'شركة النخبة لمواد البناء',
+              nameEn: 'Al Nokhba Materials',
+              roleType: 'wholesaler',
+              city: 'الرياض',
+              phone: '+966551234567',
+              approvalStatus: 'preferred',
+              internalRating: 4.8,
+              ratingCount: 4,
+              csiDivisions: ['03'],
+              tags: ['حديد']
+            }]
+          }));
           return;
         }
         res.end(JSON.stringify({ ok: true }));

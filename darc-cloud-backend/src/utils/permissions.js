@@ -55,7 +55,10 @@ export const PERMISSION_ALIASES = {
   manage_existing_account_permissions: ['manage_existing_account_permissions', 'manage_users'],
   manage_trash: ['manage_trash'],
   view_audit_logs: ['view_audit_logs'],
-  view_user_activity: ['view_user_activity', 'manage_users']
+  view_user_activity: ['view_user_activity', 'manage_users'],
+  view_suppliers: ['view_suppliers', 'send_rfq', 'manage_suppliers'],
+  send_rfq: ['send_rfq', 'manage_suppliers'],
+  manage_suppliers: ['manage_suppliers']
 };
 
 export async function hasPermission(supabase, userId, baseRoleId, permission, projectId = null) {

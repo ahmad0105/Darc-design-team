@@ -1550,6 +1550,20 @@ async function connectSupabaseRealtime() {
           const mutTable = mutationPayload?.table;
           const mutAction = mutationPayload?.action;
           const mutEntityId = mutationPayload?.entityId;
+          const isSuppliersMutation = ['suppliers', 'supplier_items', 'supplier_rfqs', 'task_suppliers'].includes(mutTable);
+          if (isSuppliersMutation) {
+            import('../features/suppliers/suppliers.js').then((m) => {
+              if (typeof m.invalidateSuppliersCache === 'function') {
+                m.invalidateSuppliersCache();
+              }
+              const openTaskId = typeof document !== 'undefined' ? document.getElementById('task-form')?.dataset?.taskId : null;
+              const mutTaskId = mutationPayload?.taskId || mutationPayload?.task_id;
+              if (openTaskId && (!mutTaskId || mutTaskId === openTaskId) && typeof m.loadTaskSuppliers === 'function') {
+                m.loadTaskSuppliers(openTaskId);
+              }
+            }).catch(() => {});
+            return;
+          }
           const isTabVisible = typeof document === 'undefined' || (!document.hidden && document.visibilityState === 'visible');
           if (isTabVisible && mutAction === 'DELETE' && mutEntityId && ['tasks', 'projects', 'documents', 'comments'].includes(mutTable)) {
             const deletedLocally = applyGranularDelta(mutTable, 'DELETE', null, { id: mutEntityId });
@@ -1742,6 +1756,19 @@ export function initRealtimeConnection() {
         const { table, action, record, oldRecord } = event.data.delta;
         applyGranularDelta(table, action, record, oldRecord);
       } else if (event.data?.type === 'STATE_MUTATION') {
+        const mutTable = event.data?.table || event.data?.delta?.table;
+        if (['suppliers', 'supplier_items', 'supplier_rfqs', 'task_suppliers'].includes(mutTable) || state.view === 'suppliers') {
+          import('../features/suppliers/suppliers.js').then((m) => {
+            if (typeof m.invalidateSuppliersCache === 'function') {
+              m.invalidateSuppliersCache();
+            }
+            const openTaskId = typeof document !== 'undefined' ? document.getElementById('task-form')?.dataset?.taskId : null;
+            const mutTaskId = event.data?.taskId || event.data?.delta?.record?.taskId;
+            if (openTaskId && (!mutTaskId || mutTaskId === openTaskId) && typeof m.loadTaskSuppliers === 'function') {
+              m.loadTaskSuppliers(openTaskId);
+            }
+          }).catch(() => {});
+        }
         triggerImmediateSync('broadcast_channel', true);
       }
     };

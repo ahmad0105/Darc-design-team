@@ -14,6 +14,7 @@ export function canAccessView(view) {
   if (view === 'projects' || view === 'project-detail') return can('view_projects');
   if (view === 'tasks') return can('create_tasks') || can('edit_tasks') || can('delete_tasks') || can('assign_tasks') || can('review_tasks') || can('approve_tasks') || can('manage_reminders') || can('view_projects') || isAdmin();
   if (view === 'documents') return can('upload_documents') || can('delete_documents') || can('view_projects') || can('review_tasks') || can('approve_tasks') || can('edit_tasks') || isAdmin();
+  if (view === 'suppliers') return can('view_suppliers') || can('send_rfq') || can('manage_suppliers') || isAdmin();
   if (view === 'templates') return can('manage_templates') || isAdmin();
   if (view === 'team') return isAdmin() || can('manage_users');
   if (view === 'reports') return can('view_reports') || isAdmin();
@@ -22,7 +23,7 @@ export function canAccessView(view) {
 }
 
 export function getFirstAllowedView() {
-  const order = ['dashboard', 'projects', 'tasks', 'documents', 'team', 'reports', 'templates', 'settings'];
+  const order = ['dashboard', 'projects', 'tasks', 'documents', 'team', 'reports', 'templates', 'suppliers', 'settings'];
   for (const v of order) {
     if (canAccessView(v)) return v;
   }
@@ -219,6 +220,7 @@ const _viewLoaders = {
   settings: () => import('../features/settings/settings.js'),
   team: () => import('../features/settings/settings.js'),
   documents: () => import('../features/documents/documents.js'),
+  suppliers: () => import('../features/suppliers/suppliers.js'),
 };
 
 const _loadingPromises = new Map();
@@ -278,6 +280,7 @@ export function renderView(force = false) {
   if (state.view === 'projects' && typeof window.renderProjects === 'function') html = window.renderProjects();
   if (state.view === 'tasks' && typeof window.renderTasks === 'function') html = window.renderTasks();
   if (state.view === 'documents' && typeof window.renderDocuments === 'function') html = window.renderDocuments();
+  if (state.view === 'suppliers' && typeof window.renderSuppliers === 'function') html = window.renderSuppliers();
   if (state.view === 'templates' && typeof window.renderTemplates === 'function') html = window.renderTemplates();
   if (state.view === 'team' && typeof window.renderTeam === 'function') html = window.renderTeam();
   if (state.view === 'reports' && typeof window.renderReports === 'function') html = window.renderReports();
@@ -549,7 +552,8 @@ async function _loadDataImpl(silent = false) {
           state.trash = Array.isArray(trashData) ? trashData : (trashData.trash || [
             ...(trashData.projects || []).map(p => ({...p, type:'project'})),
             ...(trashData.tasks || []).map(t => ({...t, type:'task'})),
-            ...(trashData.documents || []).map(d => ({...d, type:'document'}))
+            ...(trashData.documents || []).map(d => ({...d, type:'document'})),
+            ...(trashData.suppliers || []).map(s => ({...s, type:'supplier'}))
           ]);
           state.trashLoaded = true;
           if (typeof sessionStorage !== 'undefined') {

@@ -33,6 +33,7 @@ export function renderSidebar() {
         ${canAccessView('projects') ? navItem('projects', t('projects'), 'building') : ''}
         ${canAccessView('tasks') ? navItem('tasks', t('myTasks'), 'checklist') : ''}
         ${canAccessView('documents') ? navItem('documents', t('documents'), 'document') : ''}
+        ${canAccessView('suppliers') ? navItem('suppliers', t('suppliers'), 'store') : ''}
         ${canAccessView('team') ? navItem('team', t('team'), 'users') : ''}
         ${canAccessView('reports') ? navItem('reports', t('reports'), 'chart') : ''}
       </nav>

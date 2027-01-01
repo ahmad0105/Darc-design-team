@@ -463,6 +463,8 @@ function renderAuditDetails(log) {
   if (entityType === 'task') entityLabel = choose('مهمة', 'Task');
   else if (entityType === 'project') entityLabel = choose('مشروع', 'Project');
   else if (entityType === 'document') entityLabel = choose('مستند', 'Document');
+  else if (entityType === 'supplier') entityLabel = choose('مورد', 'Supplier');
+  else if (entityType === 'supplier_rfq') entityLabel = choose('طلب تسعير', 'Supplier RFQ');
   else if (entityType === 'user') entityLabel = choose('مستخدم', 'User');
   else if (entityType === 'report') entityLabel = choose('تقرير', 'Report');
   else if (entityType === 'role') entityLabel = choose('دور وصلاحيات', 'Role');
@@ -1501,7 +1503,8 @@ export function renderSettings() {
         state.trash = Array.isArray(data) ? data : (data.trash || [
           ...(data.projects || []).map(p => ({ ...p, type: 'project' })),
           ...(data.tasks || []).map(t => ({ ...t, type: 'task' })),
-          ...(data.documents || []).map(d => ({ ...d, type: 'document' }))
+          ...(data.documents || []).map(d => ({ ...d, type: 'document' })),
+          ...(data.suppliers || []).map(s => ({ ...s, type: 'supplier' }))
         ]);
         state.trashLoaded = true;
         state._trashFetching = false;
@@ -1533,6 +1536,7 @@ export function renderSettings() {
     const projectCount = allTrashItems.filter(x => x.type === 'project').length;
     const taskCount = allTrashItems.filter(x => x.type === 'task').length;
     const docCount = allTrashItems.filter(x => x.type === 'document').length;
+    const supplierCount = allTrashItems.filter(x => x.type === 'supplier').length;
 
     const listHtml = allTrashItems.length ? `
       <div class="trash-notice-banner">
@@ -1565,6 +1569,11 @@ export function renderSettings() {
             <span>${choose('المستندات', 'Documents')}</span>
             <span class="badge ${currentFilter === 'document' ? 'badge-on-primary' : 'badge-neutral'}">${docCount}</span>
           </button>
+          <button type="button" class="btn btn-sm ${currentFilter === 'supplier' ? 'btn-primary' : 'btn-ghost'}" data-action="filter-trash" data-filter="supplier">
+            ${icon('store', 14)}
+            <span>${choose('الموردون', 'Suppliers')}</span>
+            <span class="badge ${currentFilter === 'supplier' ? 'badge-on-primary' : 'badge-neutral'}">${supplierCount}</span>
+          </button>
         </div>
         <div class="search-box search-sm trash-search-box">
           ${icon('search', 14)}
@@ -1590,9 +1599,10 @@ export function renderSettings() {
       const isProject = item.type === 'project';
       const isTask = item.type === 'task';
       const isDoc = item.type === 'document';
+      const isSupplier = item.type === 'supplier';
 
       const displayName = choose(item.nameAr || item.titleAr, item.nameEn || item.titleEn) || item.name || item.title || item.originalName || item.code || choose('عنصر محذوف', 'Deleted item');
-      const parentProject = !isProject && item.projectId ? (state.data?.projects || []).find(p => p.id === item.projectId) : null;
+      const parentProject = !isProject && !isSupplier && item.projectId ? (state.data?.projects || []).find(p => p.id === item.projectId) : null;
       const parentDisplayName = item.projectNameAr || item.projectNameEn || (parentProject ? choose(parentProject.nameAr, parentProject.nameEn || parentProject.nameAr) : null);
       const parentCode = item.projectCode || parentProject?.code;
 
@@ -1602,35 +1612,39 @@ export function renderSettings() {
           : Math.round(item.size / 1024) + ' KB'
       ) : '';
 
-      const canPurge = userIsAdmin || can('manage_trash') || item.uploaderId === currentUserId;
+      const canPurge = userIsAdmin || can('manage_trash') || (isSupplier && can('manage_suppliers')) || item.uploaderId === currentUserId;
 
       return `
                   <tr class="trash-row">
                     <td>
                       <div class="trash-item-cell">
-                        <div class="trash-item-icon ${isProject ? 'is-project' : (isTask ? 'is-task' : 'is-doc')}">
-                          ${icon(isProject ? 'building' : (isTask ? 'checklist' : 'document'), 14)}
+                        <div class="trash-item-icon ${isProject ? 'is-project' : (isTask ? 'is-task' : (isSupplier ? 'is-supplier' : 'is-doc'))}">
+                          ${icon(isProject ? 'building' : (isTask ? 'checklist' : (isSupplier ? 'store' : 'document')), 14)}
                         </div>
                         <div>
                           <strong class="trash-item-title">${esc(displayName)}</strong>
                           ${(item.code || isProject) ? `<span class="trash-item-code">${esc(item.code || item.id)}</span>` : ''}
+                          ${isSupplier && item.city ? `<span class="trash-item-code" style="color:var(--muted);">${esc(item.city)}</span>` : ''}
                           ${isDoc && sizeFormatted ? `<span class="trash-item-code" style="color:var(--muted);">${sizeFormatted}</span>` : ''}
                         </div>
                       </div>
                     </td>
                     <td>
-                      <span class="type-pill ${isProject ? 'type-project' : (isTask ? 'type-task' : 'type-doc')}">
-                        ${icon(isProject ? 'building' : (isTask ? 'checklist' : 'document'), 11)}
-                        ${isProject ? choose('مشروع', 'Project') : (isTask ? choose('مهمة', 'Task') : choose('مستند', 'Document'))}
+                      <span class="type-pill ${isProject ? 'type-project' : (isTask ? 'type-task' : (isSupplier ? 'type-supplier' : 'type-doc'))}">
+                        ${icon(isProject ? 'building' : (isTask ? 'checklist' : (isSupplier ? 'store' : 'document')), 11)}
+                        ${isProject ? choose('مشروع', 'Project') : (isTask ? choose('مهمة', 'Task') : (isSupplier ? choose('مورد', 'Supplier') : choose('مستند', 'Document')))}
                       </span>
                     </td>
                     <td>
                       <span class="trash-parent-badge">
                         ${isProject
           ? `<span class="mini-badge" style="background:var(--mint);color:var(--teal);">${choose('مشروع رئيسي', 'Primary Project')}</span>`
-          : (parentDisplayName
-            ? `${icon('building', 11)} <span>${esc(parentDisplayName)}${parentCode ? ` (${esc(parentCode)})` : ''}</span>${isDoc && (item.taskTitleAr || item.taskTitleEn) ? ` <span style="font-size:11px;color:var(--muted)">· ${esc(choose(item.taskTitleAr, item.taskTitleEn || item.taskTitleAr))}</span>` : ''}`
-            : `<span style="color:var(--muted)">—</span>`
+          : (isSupplier
+            ? `<span class="mini-badge" style="background:var(--surface-soft);color:var(--ink-soft);">${esc(item.city || choose('دليل الموردين', 'Suppliers Directory'))}</span>`
+            : (parentDisplayName
+              ? `${icon('building', 11)} <span>${esc(parentDisplayName)}${parentCode ? ` (${esc(parentCode)})` : ''}</span>${isDoc && (item.taskTitleAr || item.taskTitleEn) ? ` <span style="font-size:11px;color:var(--muted)">· ${esc(choose(item.taskTitleAr, item.taskTitleEn || item.taskTitleAr))}</span>` : ''}`
+              : `<span style="color:var(--muted)">—</span>`
+            )
           )
         }
                       </span>
@@ -1761,6 +1775,8 @@ export function renderSettings() {
       ['project', choose('المشاريع', 'Projects')],
       ['task', choose('المهام', 'Tasks')],
       ['document', choose('المستندات', 'Documents')],
+      ['supplier', choose('الموردون', 'Suppliers')],
+      ['supplier_rfq', choose('طلبات التسعير', 'Supplier RFQs')],
       ['user', choose('المستخدمين', 'Users')],
       ['role', choose('الأدوار والصلاحيات', 'Roles')],
       ['company', choose('إعدادات الشركة', 'Company Settings')],
@@ -2076,6 +2092,11 @@ export const FULL_PERMISSIONS_CATALOG = [
   { id: 'view_dashboard', category: 'reports', categoryAr: 'المؤشرات والتقارير', categoryEn: 'Analytics & Reports', nameAr: 'عرض لوحة التحكم والمؤشرات', nameEn: 'View Dashboard' },
   { id: 'view_reports', category: 'reports', categoryAr: 'المؤشرات والتقارير', categoryEn: 'Analytics & Reports', nameAr: 'عرض صفحة التقارير والمؤشرات', nameEn: 'View Reports' },
   { id: 'export_reports', category: 'reports', categoryAr: 'المؤشرات والتقارير', categoryEn: 'Analytics & Reports', nameAr: 'تصدير التقارير (Excel)', nameEn: 'Export Reports (Excel)' },
+
+  // الموردون والمشتريات (Suppliers & Procurement)
+  { id: 'view_suppliers', category: 'suppliers', categoryAr: 'الموردون والمشتريات', categoryEn: 'Suppliers & Procurement', nameAr: 'عرض دليل الموردين وكتالوج الأسعار', nameEn: 'View Suppliers Directory & Catalog' },
+  { id: 'send_rfq', category: 'suppliers', categoryAr: 'الموردون والمشتريات', categoryEn: 'Suppliers & Procurement', nameAr: 'إنشاء وإرسال طلبات التسعير وربط المهام', nameEn: 'Create & Send RFQs & Link Task Suppliers' },
+  { id: 'manage_suppliers', category: 'suppliers', categoryAr: 'الموردون والمشتريات', categoryEn: 'Suppliers & Procurement', nameAr: 'إدارة الموردين والكتالوج والترسية', nameEn: 'Manage Suppliers, Catalog & Awards' },
 
   // النظام والأمان (Administration & Governance)
   { id: 'manage_users', category: 'admin', categoryAr: 'النظام والأمان', categoryEn: 'Administration & Governance', nameAr: 'إدارة ودعوة وتفعيل حسابات المستخدمين', nameEn: 'Manage Users' },

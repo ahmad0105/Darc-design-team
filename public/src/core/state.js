@@ -59,7 +59,7 @@ function resolveInitialRoute() {
     const rawHash = window.location.hash.replace(/^#/, '');
     const [viewPart, queryPart] = rawHash.split('?');
     if (rawHash && !['login', 'forgot', 'activate', 'reset', 'reset-password'].includes(viewPart)) {
-      const validViews = ['dashboard', 'projects', 'tasks', 'documents', 'templates', 'team', 'reports', 'settings', 'project-detail'];
+      const validViews = ['dashboard', 'projects', 'tasks', 'documents', 'suppliers', 'templates', 'team', 'reports', 'settings', 'project-detail'];
       if (validViews.includes(viewPart)) {
         let activeProjectId = null;
         let projectTab = 'overview';
@@ -102,7 +102,11 @@ export const state = {
   projectTab: initialRoute.projectTab,
   settingsSection: initialRoute.settingsSection || 'profile',
   templateCategory: 'all',
-  searches: { projects: '', tasks: '', templates: '', documents: '' },
+  searches: { projects: '', tasks: '', templates: '', documents: '', suppliers: '' },
+  suppliersTab: 'directory',
+  suppliersVatIncl: true,
+  suppliersCache: null,
+  taskSuppliersCache: {},
   taskFilter: 'all',
   taskProjectFilter: 'all',
   taskPriorityFilter: 'all',

@@ -114,6 +114,8 @@ export async function clearAllClientSessionData({ broadcast = true, reason = 'lo
   state.trash = null;
   state.trashLoaded = false;
   state._trashFetching = false;
+  state.suppliersCache = null;
+  state.taskSuppliersCache = {};
   state.data = null;
   state.view = 'login';
 
@@ -185,6 +187,19 @@ export async function api(path, options = {}) {
     path.startsWith('/api/documents/chunk') ||
     path.startsWith('/api/documents/finalize')
   );
+  const isSuppliersOnlineOnlyEndpoint = typeof path === 'string' && (
+    path.startsWith('/api/suppliers/discover/') ||
+    path.startsWith('/api/suppliers/rfq') ||
+    path.startsWith('/api/suppliers/parse-quote') ||
+    path.startsWith('/api/suppliers/import-csv') ||
+    (path.startsWith('/api/suppliers/') && (
+      path.includes('/import-csv') ||
+      path.includes('/dispatch-direct') ||
+      path.includes('/pause-queue') ||
+      path.includes('/attachment') ||
+      path.includes('/enrich-website')
+    ))
+  );
 
   // Check if browser is actively offline before hitting network for mutations
   if (typeof navigator !== 'undefined' && !navigator.onLine && isMutation && !isAuth) {
@@ -198,6 +213,14 @@ export async function api(path, options = {}) {
       );
       showToast(uploadError, true);
       throw new Error(uploadError);
+    }
+    if (isSuppliersOnlineOnlyEndpoint) {
+      const suppliersOfflineError = choose(
+        'هذه العملية تتطلب اتصالاً مباشراً بالإنترنت ولا يمكن جدولتها في وضع عدم الاتصال.',
+        'This suppliers operation requires a live internet connection and cannot be queued offline.'
+      );
+      showToast(suppliersOfflineError, true);
+      throw new Error(suppliersOfflineError);
     }
     const item = enqueueOfflineMutation({
       path,
@@ -276,6 +299,14 @@ export async function api(path, options = {}) {
         );
         showToast(uploadError, true);
         throw new Error(uploadError);
+      }
+      if (isSuppliersOnlineOnlyEndpoint) {
+        const suppliersNetError = choose(
+          'تعذر الاتصال بالخادم لإتمام عملية الموردين. يرجى التحقق من الإنترنت والمحاولة مجدداً.',
+          'Unable to reach server for this suppliers operation. Please check your connection and retry.'
+        );
+        showToast(suppliersNetError, true);
+        throw new Error(suppliersNetError);
       }
       const item = enqueueOfflineMutation({
         path,

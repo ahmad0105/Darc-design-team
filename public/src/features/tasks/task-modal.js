@@ -77,6 +77,9 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
   const initialRemindersHtml = buildRemindersListHtml(taskReminders, canEditTask);
   const docsCount = task ? (state.data?.documents || []).filter(d => (d.taskId === task.id || d.task_id === task.id) && !d.deletedAt && !d.deleted_at).length : 0;
   const commentsCount = task ? (state.data?.comments || []).filter(c => (c.taskId === task.id || c.task_id === task.id) && !c.deletedAt && !c.deleted_at).length : 0;
+  const canViewSuppliers = Boolean(task && (can('view_suppliers') || can('send_rfq') || can('manage_suppliers') || isAdmin()));
+  const cachedTaskSuppliers = task && Array.isArray(state.taskSuppliersCache?.[task.id]) ? state.taskSuppliersCache[task.id] : [];
+  const suppliersCount = cachedTaskSuppliers.length;
   const extraCount = (task?.reviewerId ? 1 : 0) + (task?.approverId ? 1 : 0) + taskReminders.length;
   const suggestedApproverId = task?.approverId || activeProject?.managerId || '';
 
@@ -339,6 +342,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
           <button type="button" role="tab" aria-selected="true" class="task-modal-tab is-active" data-action="switch-task-modal-tab" data-tab="details">${choose('التفاصيل', 'Details')}</button>
           <button type="button" role="tab" aria-selected="false" class="task-modal-tab" data-action="switch-task-modal-tab" data-tab="files">${choose('الملفات', 'Files')} <span id="task-tab-files-count">(${docsCount})</span></button>
           <button type="button" role="tab" aria-selected="false" class="task-modal-tab" data-action="switch-task-modal-tab" data-tab="comments">${choose('التعليقات', 'Comments')} <span id="task-tab-comments-count">(${commentsCount})</span></button>
+          ${canViewSuppliers ? `<button type="button" role="tab" aria-selected="false" class="task-modal-tab" data-action="switch-task-modal-tab" data-tab="suppliers">${choose('الموردون', 'Suppliers')} <span id="task-tab-suppliers-count">(${suppliersCount})</span></button>` : ''}
         </nav>
       ` : ''}
     </header>
@@ -410,6 +414,15 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
                 `}
                 <div id="task-documents-list" class="task-documents-list">${renderTaskDocuments(task)}</div>
               </div>
+
+              ${canViewSuppliers ? `
+              <div class="task-suppliers-section task-side-card" data-task-panel="suppliers" data-task-id="${esc(task.id)}" data-project-id="${esc(projectId)}">
+                <div class="task-side-card-head" style="min-height:32px;">
+                  <h3 style="display:inline-flex;align-items:center;gap:6px;">${icon('store', 14)} <span>${choose('الموردون', 'Suppliers')}</span> <span class="task-side-count">(${suppliersCount})</span></h3>
+                  <span style="font-size:11px;color:var(--muted);">${choose('جاري التحميل...', 'Loading...')}</span>
+                </div>
+              </div>
+              ` : ''}
 
               <div class="task-comments-section task-side-card" data-task-panel="comments">
                 <div class="task-side-card-head">
@@ -561,6 +574,19 @@ export function initTaskModalWidgets(task) {
   }
 
   // 6. Intelligent Background Lazy Loading: Fetch full thread for this specific task on demand
+  if (task && task.id && (can('view_suppliers') || can('send_rfq') || can('manage_suppliers') || isAdmin())) {
+    import('../suppliers/suppliers.js').then((mod) => {
+      const panel = document.querySelector('[data-task-panel="suppliers"]');
+      if (!panel || document.getElementById('task-form')?.dataset?.taskId !== task.id) return;
+      if (typeof mod.renderTaskSuppliersCard === 'function') {
+        panel.innerHTML = mod.renderTaskSuppliersCard(task.id, task.projectId || '');
+      }
+      if (typeof mod.loadTaskSuppliers === 'function') {
+        mod.loadTaskSuppliers(task.id);
+      }
+    }).catch(() => {});
+  }
+
   if (task && task.id && !task.id.startsWith('demo_')) {
     api(`/api/tasks/${encodeURIComponent(task.id)}/comments`, { silent: true }).then((res) => {
       if (res && Array.isArray(res.comments)) {

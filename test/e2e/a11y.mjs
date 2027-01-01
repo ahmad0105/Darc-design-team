@@ -20,6 +20,7 @@ const ROUTES = [
   { hash: '#tasks', auth: true },
   { hash: '#projects', auth: true },
   { hash: '#documents', auth: true },
+  { hash: '#suppliers', auth: true },
   { hash: '#reports', auth: true },
   { hash: '#settings?section=company', auth: true }
 ];
@@ -79,6 +80,21 @@ function startServer() {
             notifications: [],
             reminders: [],
             stats: { activeProjects: 1, projectCount: 1, activeTasks: 1 }
+          }));
+          return;
+        }
+        if (reqPath === '/api/suppliers/items') {
+          res.end(JSON.stringify({ items: [{ id: 'sit_a11y_1', supplierId: 'sup_a11y_1', nameAr: 'حديد 16مم', unit: 'طن', unitPrice: 2800, vatIncluded: false, vatRate: 15, availability: 'in_stock' }] }));
+          return;
+        }
+        if (reqPath === '/api/suppliers/rfqs') {
+          res.end(JSON.stringify({ rfqs: [{ id: 'rfq_a11y_1', title: 'تسعير حديد', status: 'open', deliveryCity: 'الرياض', deliveryScope: 'delivered_site', recipients: [] }] }));
+          return;
+        }
+        if (reqPath === '/api/suppliers') {
+          res.end(JSON.stringify({
+            placesConfigured: false,
+            suppliers: [{ id: 'sup_a11y_1', nameAr: 'شركة النخبة لمواد البناء', nameEn: 'Al Nokhba', roleType: 'wholesaler', city: 'الرياض', phone: '+966551234567', approvalStatus: 'preferred', internalRating: 4.8, csiDivisions: ['03'], tags: ['حديد'] }]
           }));
           return;
         }

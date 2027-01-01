@@ -27,6 +27,11 @@ const DEFAULT_PERMISSIONS_CATALOG = [
   { id: 'view_reports', category: 'reports', categoryAr: 'المؤشرات والتقارير', categoryEn: 'Analytics & Reports', nameAr: 'عرض صفحة التقارير والمؤشرات', nameEn: 'View Reports & Analytics' },
   { id: 'export_reports', category: 'reports', categoryAr: 'المؤشرات والتقارير', categoryEn: 'Analytics & Reports', nameAr: 'تصدير التقارير (Excel)', nameEn: 'Export Reports (Excel)' },
 
+  // الموردون والمشتريات (Suppliers & Procurement)
+  { id: 'view_suppliers', category: 'suppliers', categoryAr: 'الموردون والمشتريات', categoryEn: 'Suppliers & Procurement', nameAr: 'عرض دليل الموردين والأسعار', nameEn: 'View Suppliers & Catalog' },
+  { id: 'send_rfq', category: 'suppliers', categoryAr: 'الموردون والمشتريات', categoryEn: 'Suppliers & Procurement', nameAr: 'إرسال طلبات التسعير وربط المهام', nameEn: 'Send RFQs & Link Task Suppliers' },
+  { id: 'manage_suppliers', category: 'suppliers', categoryAr: 'الموردون والمشتريات', categoryEn: 'Suppliers & Procurement', nameAr: 'إدارة الموردين والكتالوج والترسية', nameEn: 'Manage Suppliers, Catalog & Awards' },
+
   // 🛡️ النظام والأمان (Administration & Governance)
   { id: 'manage_users', category: 'admin', categoryAr: 'النظام والأمان', categoryEn: 'Administration & Governance', nameAr: 'إدارة حسابات المستخدمين', nameEn: 'Manage Users' },
   { id: 'manage_existing_account_permissions', category: 'admin', categoryAr: 'النظام والأمان', categoryEn: 'Administration & Governance', nameAr: 'تعديل صلاحيات الحسابات الموجودة', nameEn: 'Manage Existing Account Permissions' },

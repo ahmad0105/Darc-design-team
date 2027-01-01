@@ -1,4 +1,4 @@
-import { createDemoDataset } from './demo.data.js';
+import { createDemoDataset, createInitialDemoSuppliersStore } from './demo.data.js';
 import { sanitizeString } from '../../core/validator.js';
 import { generateSecureId } from '../../core/security.js';
 
@@ -156,6 +156,7 @@ function sanitizeDemoCustomFields(cf) {
 }
 
 let _demoStore = createDemoDataset();
+let _demoSuppliersStore = createInitialDemoSuppliersStore();
 
 function getNextDemoProjectSortOrder(projectId) {
   const sameProjectTasks = (_demoStore.tasks || []).filter(t => t.projectId === projectId);
@@ -187,11 +188,17 @@ export function checkAndAutoReset() {
   const now = Date.now();
   if (now - _lastResetTime >= DEMO_RESET_INTERVAL_MS) {
     _demoStore = createDemoDataset();
+    _demoSuppliersStore = createInitialDemoSuppliersStore();
     _lastResetTime = now;
     _demoVersion = 1;
     return true;
   }
   return false;
+}
+
+export function getDemoSuppliersStore() {
+  checkAndAutoReset();
+  return _demoSuppliersStore;
 }
 
 export function getDemoPayload() {
@@ -204,6 +211,7 @@ export function getDemoPayload() {
 
 export function resetDemoPayload() {
   _demoStore = createDemoDataset();
+  _demoSuppliersStore = createInitialDemoSuppliersStore();
   _lastResetTime = Date.now();
   _demoVersion = 1;
   const payload = JSON.parse(JSON.stringify(_demoStore));
@@ -982,18 +990,63 @@ export function deleteDemoProject(projectId) {
 export function getDemoTrash() {
   checkAndAutoReset();
   if (!_demoStore.trash) _demoStore.trash = [];
-  const list = _demoStore.trash;
+  const baseList = _demoStore.trash;
+  const seenIds = new Set(baseList.map(x => x.id));
+  const trashedSuppliers = (_demoSuppliersStore.suppliers || [])
+    .filter(s => Boolean(s.deletedAt) && !seenIds.has(s.id))
+    .map(s => ({
+      id: s.id,
+      name: s.nameAr || s.nameEn || 'مورد محذوف',
+      nameAr: s.nameAr,
+      nameEn: s.nameEn,
+      city: s.city,
+      roleType: s.roleType,
+      phone: s.phone,
+      approvalStatus: s.approvalStatus,
+      deletedAt: s.deletedAt,
+      createdAt: s.createdAt,
+      type: 'supplier'
+    }));
+  const list = [...baseList, ...trashedSuppliers].sort((a, b) => new Date(b.deletedAt || 0) - new Date(a.deletedAt || 0));
   return {
     trash: list,
     projects: list.filter(x => x.type === 'project'),
     tasks: list.filter(x => x.type === 'task'),
-    documents: list.filter(x => x.type === 'document')
+    documents: list.filter(x => x.type === 'document'),
+    suppliers: list.filter(x => x.type === 'supplier')
   };
 }
 
 export function restoreDemoItem(type, id) {
   checkAndAutoReset();
   if (!_demoStore.trash) _demoStore.trash = [];
+
+  if (type === 'supplier') {
+    const sup = (_demoSuppliersStore.suppliers || []).find(s => s.id === id && Boolean(s.deletedAt));
+    const trashIdx = _demoStore.trash.findIndex(item => item.id === id && item.type === 'supplier');
+    if (!sup && trashIdx === -1) return false;
+    const now = new Date().toISOString();
+    if (sup) {
+      const deletedMs = sup.deletedAt ? new Date(sup.deletedAt).getTime() : 0;
+      sup.deletedAt = null;
+      sup.updatedAt = now;
+      for (const it of (_demoSuppliersStore.items || [])) {
+        if (it.supplierId === id && it.deletedAt) {
+          const itMs = new Date(it.deletedAt).getTime();
+          if (!deletedMs || itMs >= deletedMs - 5000) {
+            it.deletedAt = null;
+            it.updatedAt = now;
+          }
+        }
+      }
+    }
+    if (trashIdx !== -1) {
+      _demoStore.trash.splice(trashIdx, 1);
+    }
+    bumpDemoVersion();
+    return true;
+  }
+
   const idx = _demoStore.trash.findIndex(item => item.id === id);
   if (idx === -1) return false;
 
@@ -1093,9 +1146,21 @@ export function restoreDemoItem(type, id) {
 export function purgeDemoTrashItem(type, id) {
   checkAndAutoReset();
   if (!_demoStore.trash) _demoStore.trash = [];
+  let removed = false;
+  if (type === 'supplier') {
+    const supIdx = (_demoSuppliersStore.suppliers || []).findIndex(s => s.id === id && Boolean(s.deletedAt));
+    if (supIdx !== -1) {
+      _demoSuppliersStore.suppliers.splice(supIdx, 1);
+      _demoSuppliersStore.items = (_demoSuppliersStore.items || []).filter(it => it.supplierId !== id);
+      removed = true;
+    }
+  }
   const idx = _demoStore.trash.findIndex(item => item.id === id);
   if (idx !== -1) {
     _demoStore.trash.splice(idx, 1);
+    removed = true;
+  }
+  if (removed) {
     bumpDemoVersion();
     return true;
   }
@@ -1105,6 +1170,13 @@ export function purgeDemoTrashItem(type, id) {
 export function emptyDemoTrash() {
   checkAndAutoReset();
   _demoStore.trash = [];
+  const purgedIds = new Set(
+    (_demoSuppliersStore.suppliers || []).filter(s => Boolean(s.deletedAt)).map(s => s.id)
+  );
+  if (purgedIds.size > 0) {
+    _demoSuppliersStore.suppliers = (_demoSuppliersStore.suppliers || []).filter(s => !purgedIds.has(s.id));
+    _demoSuppliersStore.items = (_demoSuppliersStore.items || []).filter(it => !purgedIds.has(it.supplierId));
+  }
   bumpDemoVersion();
   return true;
 }

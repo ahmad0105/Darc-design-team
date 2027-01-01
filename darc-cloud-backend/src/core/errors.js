@@ -36,6 +36,7 @@ export function inferServiceFromPath(pathname = '') {
   if (p.startsWith('/api/vault')) return 'vault';
   if (p.startsWith('/api/bootstrap')) return 'bootstrap';
   if (p.startsWith('/api/audit')) return 'audit';
+  if (p.startsWith('/api/suppliers')) return 'suppliers';
   return 'api';
 }
 

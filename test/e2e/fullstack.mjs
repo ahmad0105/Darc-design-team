@@ -229,7 +229,7 @@ async function main() {
     else if (sessionCookie.sameSite !== 'Strict') failures.push(`Session cookie SameSite expected Strict, got ${sessionCookie.sameSite}`);
 
     // 4. Navigate real authenticated routes powered by backend Worker
-    for (const hash of ['#tasks', '#projects', '#documents', '#reports', '#settings?section=company']) {
+    for (const hash of ['#tasks', '#projects', '#documents', '#suppliers', '#reports', '#settings?section=company']) {
       await page.goto(`${url}/${hash}`, { waitUntil: 'domcontentloaded' });
       await page.waitForTimeout(350);
       const len = await page.evaluate(() => (document.getElementById('app')?.textContent || '').trim().length);
@@ -285,7 +285,7 @@ async function main() {
     console.error(`[FULLSTACK] FAILURES (${failures.length}) after ${elapsed}s:\n  - ${failures.join('\n  - ')}`);
     process.exit(1);
   }
-  console.log(`[FULLSTACK] PASS in ${elapsed}s: real login -> HttpOnly/Strict cookie -> bootstrap -> 5 routes -> F5 reload -> logout -> 401 verified (${apiLog.length} real API calls).`);
+  console.log(`[FULLSTACK] PASS in ${elapsed}s: real login -> HttpOnly/Strict cookie -> bootstrap -> 6 routes -> F5 reload -> logout -> 401 verified (${apiLog.length} real API calls).`);
 }
 
 main().catch((err) => {

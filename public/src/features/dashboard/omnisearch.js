@@ -167,8 +167,17 @@ function executeResult(item) {
       if (!can('create_projects') && !isAdmin()) return;
       openLazyModal('project-modal', getProjectModals, ({ openProjectModal }) => openProjectModal());
     }
+    else if (item.id === 'go-suppliers') {
+      if (canAccessView('suppliers')) switchView('suppliers');
+    }
     else if (item.id === 'cheatsheet') openShortcutsCheatsheet();
     else if (item.id === 'show-notifications') showNotifications();
+  } else if (item.type === 'supplier') {
+    if (canAccessView('suppliers')) {
+      state.suppliersTab = 'directory';
+      if (state.searches) state.searches.suppliers = item.title || '';
+      switchView('suppliers');
+    }
   } else if (item.type === 'project') {
     state.projectTab = 'tasks';
     state.lastActiveProjectId = item.id;
@@ -218,6 +227,16 @@ export function renderOmnisearchResults(rawQuery) {
       sub: choose('إجراء سريع', 'Quick action'), 
       icon: 'building', 
       keywords: 'new project مشروع إنشاء جديد' 
+    });
+  }
+  if (canAccessView('suppliers')) {
+    actions.push({
+      type: 'action',
+      id: 'go-suppliers',
+      title: choose('الموردين', 'Suppliers'),
+      sub: choose('الانتقال إلى دليل الموردين وطلبات التسعير', 'Open Suppliers directory & RFQs'),
+      icon: 'store',
+      keywords: 'suppliers procurement rfq catalog موردين موردون مشتريات تسعير كتالوج'
     });
   }
   actions.push({ 
@@ -285,7 +304,28 @@ export function renderOmnisearchResults(rawQuery) {
     }
   }
 
-  // 4. Team Members (Only if permitted)
+  // 4. Cached Suppliers (Only if permitted & already loaded)
+  if (results.length < 20 && canAccessView('suppliers') && Array.isArray(state.suppliersCache?.suppliers)) {
+    for (const s of state.suppliersCache.suppliers) {
+      if (results.length >= 20) break;
+      const tagsStr = Array.isArray(s.tags) ? s.tags.join(' ') : '';
+      const target = normalizeArabic(`${s.nameAr || ''} ${s.nameEn || ''} ${s.city || ''} ${s.district || ''} ${s.phone || ''} ${tagsStr}`);
+      const match = !q || target.includes(q);
+      if (match) {
+        results.push({
+          type: 'supplier',
+          id: s.id,
+          title: choose(s.nameAr || s.nameEn || '', s.nameEn || s.nameAr || ''),
+          sub: [s.city, s.district, s.phone].filter(Boolean).join(' · '),
+          badge: s.city || choose('مورد', 'Supplier'),
+          icon: 'store'
+        });
+        if (!q && results.length >= 13) break;
+      }
+    }
+  }
+
+  // 5. Team Members (Only if permitted)
   if (results.length < 20 && (isAdmin() || can('manage_users') || can('manage_existing_account_permissions'))) {
     const users = state.data?.users || [];
     for (const u of users) {
@@ -325,6 +365,7 @@ export function renderOmnisearchResults(rawQuery) {
     const catTitle = item.type === 'action' ? choose('إجراءات سريعة', 'Quick Actions')
       : item.type === 'project' ? choose('المشاريع', 'Projects')
       : item.type === 'task' ? choose('المهام والمخرجات', 'Tasks & Deliverables')
+      : item.type === 'supplier' ? choose('الموردون', 'Suppliers')
       : choose('فريق العمل', 'Team');
 
     if (catTitle !== currentCategory) {

@@ -71,6 +71,7 @@ export default defineConfig({
           !dep.includes('feature-settings') &&
           !dep.includes('feature-documents') &&
           !dep.includes('feature-doc-viewer') &&
+          !dep.includes('feature-suppliers') &&
           !dep.includes('feature-reports') &&
           !dep.includes('feature-project-exports') &&
           !dep.includes('feature-project-modals') &&
@@ -89,6 +90,7 @@ export default defineConfig({
           if (id.includes('/features/documents/doc-helpers')) return 'feature-workspace';
           if (id.includes('/features/documents/doc-viewer')) return 'feature-doc-viewer';
           if (id.includes('/features/documents/')) return 'feature-documents';
+          if (id.includes('/features/suppliers/')) return 'feature-suppliers';
           if (id.includes('/features/settings/')) return 'feature-settings';
           if (id.includes('/core/dragdrop')) return undefined;
           if (id.includes('/core/events') || id.includes('/core/workspace-boot')) return 'core-events';

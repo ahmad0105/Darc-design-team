@@ -24,6 +24,8 @@ import telemetryApp     from './features/telemetry/telemetry.routes.js';
 import whatsappApp      from './features/whatsapp/whatsapp.routes.js';
 import vaultApp         from './features/vault/vault.routes.js';
 import syncApp          from './features/sync/sync.routes.js';
+import suppliersApp     from './features/suppliers/suppliers.routes.js';
+import { processScheduledRfqQueue } from './features/suppliers/rfq-dispatch.service.js';
 import { processWhatsAppQueue } from './features/whatsapp/whatsapp.service.js';
 import { processDueReminders } from './features/reminders/reminders.service.js';
 import { recordLoginDevice, updateDeviceSessionOnRefresh, maskClientIp } from './features/auth/devices.service.js';
@@ -689,8 +691,8 @@ app.use('/api/*', async (c, next) => {
   const path = c.req.path;
   const method = c.req.method;
 
-  // 1. Allow routes specifically wired for demo: /api/bootstrap, /api/demo/reset, /api/tasks, /api/telemetry, /api/audit, /api/notifications, /api/auth/devices, /api/vault, and document uploads
-  if (path.startsWith('/api/bootstrap') || path.startsWith('/api/demo') || path.startsWith('/api/tasks') || path.startsWith('/api/notifications') || path.startsWith('/api/auth/devices') || (path.startsWith('/api/documents') && method !== 'GET') || path.startsWith('/api/telemetry') || path.startsWith('/api/audit') || path.startsWith('/api/vault')) {
+  // 1. Allow routes specifically wired for demo: /api/bootstrap, /api/demo/reset, /api/tasks, /api/telemetry, /api/audit, /api/notifications, /api/auth/devices, /api/vault, /api/suppliers, and document uploads
+  if (path.startsWith('/api/bootstrap') || path.startsWith('/api/demo') || path.startsWith('/api/tasks') || path.startsWith('/api/notifications') || path.startsWith('/api/auth/devices') || (path.startsWith('/api/documents') && method !== 'GET') || path.startsWith('/api/telemetry') || path.startsWith('/api/audit') || path.startsWith('/api/vault') || path.startsWith('/api/suppliers')) {
     return next();
   }
 
@@ -958,9 +960,14 @@ app.use('/api/*', async (c, next) => {
   if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method) && status >= 200 && status < 400) {
     // Demo mutations must NEVER invalidate production bootstrap cache or broadcast to production Realtime
     if (!c.get('isDemo') && !c.req.path.startsWith('/api/auth/login') && !c.req.path.startsWith('/api/auth/logout')) {
-      // Prevent cache wipe during chunk uploads (308 Resume Incomplete)
-      if (status !== 308) {
-        const reqPath = c.req.path || '';
+      // Prevent cache wipe during chunk uploads (308 Resume Incomplete) and non-mutating supplier parser/enrichment POSTs
+      const reqPathCheck = c.req.path || '';
+      const isNonMutatingSupplierPost = method === 'POST' && (
+        reqPathCheck.startsWith('/api/suppliers/parse-quote') ||
+        reqPathCheck.endsWith('/enrich-website')
+      );
+      if (status !== 308 && !isNonMutatingSupplierPost) {
+        const reqPath = reqPathCheck;
         const isUserPrivateMutation =
           reqPath.startsWith('/api/notifications') ||
           reqPath.startsWith('/api/reminders') ||
@@ -976,7 +983,6 @@ app.use('/api/*', async (c, next) => {
         // NEVER include full record payloads, titles, emails, Drive links, or notifications!
         if (c.env.SUPABASE_URL && c.env.SUPABASE_SERVICE_ROLE_KEY) {
           const clientMutationId = c.req.header('x-mutation-id') || null;
-          const reqPath = c.req.path;
           const pathParts = reqPath.split('/').filter(Boolean); // e.g. ['api', 'tasks', 'tsk_01']
           const entityId = (pathParts.length >= 3 && pathParts[2] && !pathParts[2].includes('?') && pathParts[2] !== 'reorder') ? pathParts[2] : null;
 
@@ -994,6 +1000,7 @@ app.use('/api/*', async (c, next) => {
             else if (reqPath.startsWith('/api/notifications')) table = 'notifications';
             else if (reqPath.startsWith('/api/company')) table = 'company';
             else if (reqPath.startsWith('/api/restore') || reqPath.startsWith('/api/trash')) table = 'tasks';
+            else if (reqPath.startsWith('/api/suppliers')) table = 'suppliers';
           }
           const action = routeDelta?.action || (method === 'POST' ? 'INSERT' : (method === 'DELETE' ? 'DELETE' : 'UPDATE'));
           const projectId = routeDelta?.projectId || routeDelta?.record?.projectId || routeDelta?.record?.project_id || null;
@@ -1108,6 +1115,7 @@ app.route('/api/bootstrap',     bootstrapApp);
 app.route('/api/telemetry',     telemetryApp);
 app.route('/api/whatsapp',      whatsappApp);
 app.route('/api/vault',         vaultApp);
+app.route('/api/suppliers',     suppliersApp);
 
 export default {
   fetch: app.fetch,
@@ -1122,6 +1130,9 @@ export default {
 
       // 2. Dispatch due reminders
       tasks.push(processDueReminders(supabase));
+
+      // 2b. Process scheduled direct RFQ dispatch queue (Saudi working hours + hourly/daily caps)
+      tasks.push(processScheduledRfqQueue(supabase, env));
 
       // 3. Hourly Google Drive <-> Supabase orphan reconciliation (detects external Drive deletions/trashes)
       const nowUtcHours = new Date().getUTCHours();

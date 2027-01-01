@@ -221,6 +221,8 @@ export function correlationIdMiddleware() {
 export function payloadLimitMiddleware(maxBytes = 2.5 * 1024 * 1024) {
   const DIRECT_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
   const CHUNK_UPLOAD_MAX_BYTES = 32 * 1024 * 1024;
+  const QUOTE_ATTACHMENT_MAX_BYTES = 11 * 1024 * 1024;
+  const QUOTE_ATTACHMENT_PATH_RE = /^\/api\/suppliers\/rfqs\/[^/]+\/recipients\/[^/]+\/attachment$/;
   return async (c, next) => {
     const method = c.req.method;
     if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
@@ -230,15 +232,20 @@ export function payloadLimitMiddleware(maxBytes = 2.5 * 1024 * 1024) {
     const contentRange = c.req.header('content-range');
     const isDirectDocumentPost = method === 'POST' && (path === '/api/documents' || path === '/api/documents/');
     const isChunkUpload = (method === 'PUT' && path === '/api/documents/chunk') || Boolean(contentRange);
+    const isQuoteAttachmentUpload = method === 'POST' && QUOTE_ATTACHMENT_PATH_RE.test(path);
 
     const effectiveMaxBytes = isChunkUpload
       ? Math.max(maxBytes, CHUNK_UPLOAD_MAX_BYTES)
-      : (isDirectDocumentPost ? Math.max(maxBytes, DIRECT_UPLOAD_MAX_BYTES) : maxBytes);
+      : (isDirectDocumentPost
+        ? Math.max(maxBytes, DIRECT_UPLOAD_MAX_BYTES)
+        : (isQuoteAttachmentUpload ? Math.max(maxBytes, QUOTE_ATTACHMENT_MAX_BYTES) : maxBytes));
 
     const len = c.req.header('content-length');
     const parsedLen = len ? parseInt(len, 10) : 0;
     if (Number.isFinite(parsedLen) && parsedLen > effectiveMaxBytes) {
-      const limitLabel = isChunkUpload ? '32MB' : (isDirectDocumentPost ? '25MB' : '2.5MB');
+      const limitLabel = isChunkUpload
+        ? '32MB'
+        : (isDirectDocumentPost ? '25MB' : (isQuoteAttachmentUpload ? '10MB' : '2.5MB'));
       return c.json({
         error: `حجم البيانات المرسلة كبير جداً ويتجاوز الحد الأقصى المسموح به (${limitLabel}).`,
         code: 'PAYLOAD_TOO_LARGE'

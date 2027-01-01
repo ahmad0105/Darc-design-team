@@ -25,6 +25,7 @@ const getDocuments = () => import('../features/documents/documents.js');
 const getProjectExports = () => import('../features/projects/project-exports.js');
 const getProjectModals = () => import('../features/projects/project-modals.js');
 const getTaskModal = () => import('../features/tasks/task-modal.js');
+const getSuppliers = () => import('../features/suppliers/suppliers.js');
 
 const _lazyModalLoads = new Set();
 async function loadAndInvokeLazyModal(key, loader, invoke) {
@@ -54,7 +55,10 @@ function resetSessionWorkspaceFilters() {
   state.docDisciplineFilter = 'all';
   state.docStatusFilter = 'all';
   state.docSortOrder = 'newest';
-  state.searches = { projects: '', tasks: '', templates: '', documents: '' };
+  state.searches = { projects: '', tasks: '', templates: '', documents: '', suppliers: '' };
+  state.suppliersTab = 'directory';
+  state.suppliersCache = null;
+  state.taskSuppliersCache = {};
   state.calendarDate = null;
   state._activeDeepLinkTaskId = null;
   if (typeof localStorage !== 'undefined') {
@@ -92,6 +96,13 @@ async function openDeepLinkedTask(taskId) {
 
 export async function handleSubmit(event) {
   const form = event.target;
+  if (form?.dataset?.form?.startsWith('sup-')) {
+    event.preventDefault();
+    getSuppliers()
+      .then((m) => m.handleSuppliersSubmit?.(form, event))
+      .catch((err) => showToast(err?.message || choose('تعذر تنفيذ العملية.', 'Operation failed.'), true));
+    return;
+  }
   if (!['project-form', 'task-form', 'user-form', 'role-form', 'activation-form', 'task-comment-form', 'template-form', 'force-password-form'].includes(form.id) && !form.dataset.action) return;
   event.preventDefault();
   if (form.dataset.submitting === 'true') return;
@@ -925,6 +936,13 @@ export async function handleClick(event) {
   const target = event.target.closest('[data-action], [data-view]');
   if (!target) return;
   const action = target.dataset.action;
+
+  if (action && action.startsWith('sup-')) {
+    getSuppliers()
+      .then((m) => m.handleSuppliersAction?.(action, target, event))
+      .catch((err) => showToast(err?.message || choose('تعذر تنفيذ العملية.', 'Operation failed.'), true));
+    return;
+  }
 
   if (action === 'test-whatsapp') {
     const btn = target.closest('[data-action="test-whatsapp"]');
@@ -2616,7 +2634,8 @@ export async function handleClick(event) {
         state.trash = Array.isArray(data) ? data : (data.trash || [
           ...(data.projects || []).map(p => ({...p, type:'project'})),
           ...(data.tasks || []).map(t => ({...t, type:'task'})),
-          ...(data.documents || []).map(d => ({...d, type:'document'}))
+          ...(data.documents || []).map(d => ({...d, type:'document'})),
+          ...(data.suppliers || []).map(s => ({...s, type:'supplier'}))
         ]);
         state.trashLoaded = true;
         try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('darc_trash_cache', JSON.stringify(state.trash)); } catch (e) {}
@@ -2793,8 +2812,12 @@ export async function handleClick(event) {
       state.trash = Array.isArray(data) ? data : (data.trash || [
         ...(data.projects || []).map(p => ({...p, type:'project'})),
         ...(data.tasks || []).map(t => ({...t, type:'task'})),
-        ...(data.documents || []).map(d => ({...d, type:'document'}))
+        ...(data.documents || []).map(d => ({...d, type:'document'})),
+        ...(data.suppliers || []).map(s => ({...s, type:'supplier'}))
       ]);
+      if (itemType === 'supplier') {
+        getSuppliers().then((m) => m.invalidateSuppliersCache?.()).catch(() => {});
+      }
       try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('darc_trash_cache', JSON.stringify(state.trash)); } catch (e) {}
       await refreshView();
       showToast(choose('تمت الاستعادة بنجاح.', 'Restored successfully.'));
@@ -2831,7 +2854,8 @@ export async function handleClick(event) {
       state.trash = Array.isArray(data) ? data : (data.trash || [
         ...(data.projects || []).map(p => ({...p, type:'project'})),
         ...(data.tasks || []).map(t => ({...t, type:'task'})),
-        ...(data.documents || []).map(d => ({...d, type:'document'}))
+        ...(data.documents || []).map(d => ({...d, type:'document'})),
+        ...(data.suppliers || []).map(s => ({...s, type:'supplier'}))
       ]);
       try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('darc_trash_cache', JSON.stringify(state.trash)); } catch (e) {}
       renderView();
@@ -3011,6 +3035,12 @@ let _searchDebounceTimer = null;
 
 export function handleInput(event) {
   const targetEl = event.target;
+  if (targetEl?.hasAttribute?.('data-sup-filter') || targetEl?.hasAttribute?.('data-sup-search')) {
+    getSuppliers()
+      .then((m) => m.handleSuppliersInput?.(targetEl, event))
+      .catch(() => {});
+    return;
+  }
   const dirtyTaskForm = targetEl.closest?.('#task-form');
   if (dirtyTaskForm && !TASK_HELPER_INPUT_IDS.has(targetEl.id)) {
     markTaskFormDirty(dirtyTaskForm);
@@ -3307,6 +3337,12 @@ export function handleInput(event) {
 }
 
 export async function handleChange(event) {
+  if (event.target?.hasAttribute?.('data-sup-filter') || event.target?.hasAttribute?.('data-sup-search')) {
+    getSuppliers()
+      .then((m) => m.handleSuppliersInput?.(event.target, event))
+      .catch(() => {});
+    return;
+  }
   if (event.target.dataset.action === 'toggle-browser-notifications') {
     const wantsEnable = Boolean(event.target.checked);
     const { setBrowserNotificationsPref } = await getSettings();
@@ -4843,7 +4879,7 @@ export async function init() {
   try {
     if (rawHash) {
       const [viewPart, queryPart] = rawHash.split('?');
-      const validViews = ['dashboard', 'projects', 'tasks', 'documents', 'templates', 'team', 'reports', 'settings', 'project-detail'];
+      const validViews = ['dashboard', 'projects', 'tasks', 'documents', 'suppliers', 'templates', 'team', 'reports', 'settings', 'project-detail'];
       if (validViews.includes(viewPart)) {
         state.view = viewPart;
         if (queryPart) {
@@ -5122,7 +5158,7 @@ export function bindWorkspaceDomListeners() {
       return;
     }
     const [viewPart, queryPart] = rawHash.split('?');
-    const validViews = ['dashboard', 'projects', 'tasks', 'documents', 'templates', 'team', 'reports', 'settings', 'project-detail'];
+    const validViews = ['dashboard', 'projects', 'tasks', 'documents', 'suppliers', 'templates', 'team', 'reports', 'settings', 'project-detail'];
     if (validViews.includes(viewPart)) {
       if (!hasSessionIndicator() || !state.data?.user) {
         if (typeof history !== 'undefined' && history.replaceState) {

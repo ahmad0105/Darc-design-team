@@ -100,13 +100,15 @@ app.get('/', async (c) => {
 
   const isGlobalAdminUser = isGlobalAdmin(userId, roleId);
   let hasManageTrash = isGlobalAdminUser;
-  if (!hasManageTrash && roleId) {
+  let hasManageSuppliers = isGlobalAdminUser;
+  if (!isGlobalAdminUser && roleId) {
     const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).is('deleted_at', null).maybeSingle();
-    hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
+    hasManageTrash = Boolean(userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*'));
+    hasManageSuppliers = Boolean(hasManageTrash || userRole?.permissions?.includes('manage_suppliers'));
   }
 
   // 1. Fetch soft-deleted records in parallel
-  const [projRes, taskRes, docRes] = await Promise.all([
+  const [projRes, taskRes, docRes, supRes] = await Promise.all([
     supabase.from('projects')
       .select('id, name_ar, name_en, code, lifecycle, client_ar, client_en, manager_id, deleted_at, created_at')
       .not('deleted_at', 'is', null)
@@ -118,7 +120,13 @@ app.get('/', async (c) => {
     supabase.from('documents')
       .select('id, original_name, mime_type, size, project_id, task_id, uploader_id, disk_filename, status, deleted_at, created_at')
       .not('deleted_at', 'is', null)
-      .order('deleted_at', { ascending: false })
+      .order('deleted_at', { ascending: false }),
+    hasManageSuppliers
+      ? supabase.from('suppliers')
+        .select('id, name_ar, name_en, city, role_type, phone, approval_status, deleted_at, created_at')
+        .not('deleted_at', 'is', null)
+        .order('deleted_at', { ascending: false })
+      : Promise.resolve({ data: [] })
   ]);
 
   // 2. Fetch project metadata for display
@@ -255,13 +263,32 @@ app.get('/', async (c) => {
     };
   });
 
-  const combinedTrash = [...pList, ...tList, ...dList].sort((a, b) => new Date(b.deleted_at || 0) - new Date(a.deleted_at || 0));
+  // 7. Filter Suppliers in Trash (exclude demo rows)
+  const rawSuppliers = hasManageSuppliers
+    ? (supRes?.data || []).filter(s => !String(s.id || '').startsWith('sup_demo_'))
+    : [];
+  const sList = rawSuppliers.map(s => ({
+    id: s.id,
+    name: s.name_ar || s.name_en || 'مورد محذوف',
+    name_ar: s.name_ar,
+    name_en: s.name_en,
+    city: s.city,
+    role_type: s.role_type,
+    phone: s.phone,
+    approval_status: s.approval_status,
+    deleted_at: s.deleted_at,
+    created_at: s.created_at,
+    type: 'supplier'
+  }));
+
+  const combinedTrash = [...pList, ...tList, ...dList, ...sList].sort((a, b) => new Date(b.deleted_at || 0) - new Date(a.deleted_at || 0));
 
   return c.json({
     trash: toCamelCase(combinedTrash),
     projects: toCamelCase(pList),
     tasks: toCamelCase(tList),
-    documents: toCamelCase(dList)
+    documents: toCamelCase(dList),
+    suppliers: toCamelCase(sList)
   });
 });
 
@@ -336,6 +363,16 @@ app.delete('/empty', async (c) => {
       }
     }
 
+    // 4. Purge all soft-deleted suppliers (cascade deletes supplier_items & price_history)
+    let actualDeletedSuppliersCount = 0;
+    const { data: delSuppliers } = await supabase.from('suppliers').select('id').not('deleted_at', 'is', null);
+    const supplierIds = (delSuppliers || []).map(s => s.id);
+    if (supplierIds.length > 0) {
+      const { error: sDelErr } = await supabase.from('suppliers').delete().in('id', supplierIds);
+      if (sDelErr) throw sDelErr;
+      actualDeletedSuppliersCount = supplierIds.length;
+    }
+
     invalidateBootstrapCache();
 
     const totalFailedDriveCount = docPurgeRes.failedCount + taskDocFailedCount + projDocFailedCount;
@@ -345,7 +382,8 @@ app.delete('/empty', async (c) => {
         failedDriveCount: totalFailedDriveCount,
         deletedDocsCount: docPurgeRes.deletedCount,
         deletedTasksCount: actualDeletedTasksCount,
-        deletedProjectsCount: actualDeletedProjectsCount
+        deletedProjectsCount: actualDeletedProjectsCount,
+        deletedSuppliersCount: actualDeletedSuppliersCount
       }, 502);
     }
 
@@ -354,6 +392,7 @@ app.delete('/empty', async (c) => {
       deletedDocsCount: docPurgeRes.deletedCount,
       deletedTasksCount: actualDeletedTasksCount,
       deletedProjectsCount: actualDeletedProjectsCount,
+      deletedSuppliersCount: actualDeletedSuppliersCount,
       message: 'تم إفراغ سلة المهملات بالكامل بنجاح.'
     });
   } catch (err) {
@@ -367,9 +406,9 @@ app.delete('/:type/:id', async (c) => {
   const type = c.req.param('type');
   const id = c.req.param('id');
 
-  const validTypes = new Set(['project', 'task', 'document']);
+  const validTypes = new Set(['project', 'task', 'document', 'supplier']);
   if (!validTypes.has(type)) {
-    return c.json({ error: 'نوع غير صالح. يجب أن يكون project أو task أو document.' }, 400);
+    return c.json({ error: 'نوع غير صالح. يجب أن يكون project أو task أو document أو supplier.' }, 400);
   }
   if (!/^[a-zA-Z0-9_-]{3,64}$/.test(id)) {
     return c.json({ error: 'معرف غير صالح' }, 400);
@@ -388,12 +427,18 @@ app.delete('/:type/:id', async (c) => {
 
   const isGlobalAdminUser = isGlobalAdmin(userId, roleId);
   let hasManageTrash = isGlobalAdminUser;
-  if (!hasManageTrash && roleId) {
+  let hasManageSuppliers = isGlobalAdminUser;
+  if (!isGlobalAdminUser && roleId) {
     const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).is('deleted_at', null).maybeSingle();
-    hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
+    hasManageTrash = Boolean(userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*'));
+    hasManageSuppliers = Boolean(hasManageTrash || userRole?.permissions?.includes('manage_suppliers'));
   }
 
-  if (!hasManageTrash) {
+  if (type === 'supplier') {
+    if (!hasManageSuppliers) {
+      return c.json({ error: 'غير مصرح لك بالحذف النهائي للموردين، تتطلب هذه العملية صلاحية إدارة الموردين أو سلة المهملات' }, 403);
+    }
+  } else if (!hasManageTrash) {
     return c.json({ error: 'غير مصرح لك بالحذف النهائي، تتطلب هذه العملية صلاحية إدارة سلة المهملات' }, 403);
   }
 
@@ -490,8 +535,17 @@ app.delete('/:type/:id', async (c) => {
       const { error } = await supabase.from('projects').delete().eq('id', id);
       if (error) throw error;
 
+    } else if (type === 'supplier') {
+      const { data: sup } = await supabase.from('suppliers').select('id, deleted_at').eq('id', id).maybeSingle();
+      if (!sup) return c.json({ error: 'المورد غير موجود' }, 404);
+      if (!sup.deleted_at) {
+        return c.json({ error: 'المورد ليس في سلة المحذوفات' }, 400);
+      }
+      const { error } = await supabase.from('suppliers').delete().eq('id', id);
+      if (error) throw error;
+
     } else {
-      return c.json({ error: 'نوع غير صالح. يجب أن يكون project أو task أو document.' }, 400);
+      return c.json({ error: 'نوع غير صالح. يجب أن يكون project أو task أو document أو supplier.' }, 400);
     }
 
     invalidateBootstrapCache();
@@ -508,6 +562,7 @@ export async function purgeExpiredTrash(supabase, env, daysThreshold = 30) {
   let deletedDocsCount = 0;
   let deletedTasksCount = 0;
   let deletedProjectsCount = 0;
+  let deletedSuppliersCount = 0;
 
   try {
     // 1. Clean up expired documents + any documents attached to expired tasks/projects
@@ -562,8 +617,17 @@ export async function purgeExpiredTrash(supabase, env, daysThreshold = 30) {
       deletedProjectsCount = delProjects.data?.length || 0;
     }
 
+    // 3. Clean up expired soft-deleted suppliers
+    const delSuppliersRes = await supabase
+      .from('suppliers')
+      .delete()
+      .not('deleted_at', 'is', null)
+      .lt('deleted_at', cutoffDate)
+      .select('id');
+    deletedSuppliersCount = delSuppliersRes?.data?.length || 0;
+
     invalidateBootstrapCache();
-    return { ok: true, deletedDocsCount, deletedTasksCount, deletedProjectsCount };
+    return { ok: true, deletedDocsCount, deletedTasksCount, deletedProjectsCount, deletedSuppliersCount };
   } catch (err) {
     console.warn('[Trash Auto-Purge]', err.message);
     return { ok: false, error: err.message };
@@ -573,7 +637,7 @@ export async function purgeExpiredTrash(supabase, env, daysThreshold = 30) {
 // POST /api/trash/cleanup — Permanently deletes soft-deleted items older than TTL threshold (default 30 days)
 app.post('/cleanup', async (c) => {
   if (c.get('isDemo')) {
-    return c.json({ ok: true, isDemo: true, deletedDocsCount: 0, deletedTasksCount: 0, deletedProjectsCount: 0 });
+    return c.json({ ok: true, isDemo: true, deletedDocsCount: 0, deletedTasksCount: 0, deletedProjectsCount: 0, deletedSuppliersCount: 0 });
   }
   const userId = c.get('userId');
   const roleId = c.get('roleId');
@@ -598,6 +662,7 @@ app.post('/cleanup', async (c) => {
     deletedDocsCount: res.deletedDocsCount,
     deletedTasksCount: res.deletedTasksCount,
     deletedProjectsCount: res.deletedProjectsCount,
+    deletedSuppliersCount: res.deletedSuppliersCount || 0,
     message: `تم تنظيف العناصر المحذوفة منذ أكثر من ${daysThreshold} يوماً بنجاح.`
   });
 });

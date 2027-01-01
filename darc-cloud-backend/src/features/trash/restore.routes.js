@@ -100,12 +100,12 @@ function buildRestoredTaskFields(task, now) {
 app.post('/:type/:id', async (c) => {
   const userId = c.get('userId');
   const roleId = c.get('roleId');
-  const type = c.req.param('type'); // 'project', 'task', or 'document'
+  const type = c.req.param('type'); // 'project', 'task', 'document', or 'supplier'
   const id = c.req.param('id');
 
-  const validTypes = new Set(['project', 'task', 'document']);
+  const validTypes = new Set(['project', 'task', 'document', 'supplier']);
   if (!validTypes.has(type)) {
-    return c.json({ error: 'نوع غير صالح. يجب أن يكون project أو task أو document.' }, 400);
+    return c.json({ error: 'نوع غير صالح. يجب أن يكون project أو task أو document أو supplier.' }, 400);
   }
   if (!/^[a-zA-Z0-9_-]{3,64}$/.test(id)) {
     return c.json({ error: 'معرف غير صالح' }, 400);
@@ -123,9 +123,11 @@ app.post('/:type/:id', async (c) => {
 
   const isGlobalAdminUser = isGlobalAdmin(userId, roleId);
   let hasManageTrash = isGlobalAdminUser;
-  if (!hasManageTrash && roleId) {
+  let hasManageSuppliers = isGlobalAdminUser;
+  if (!isGlobalAdminUser && roleId) {
     const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).is('deleted_at', null).maybeSingle();
-    hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
+    hasManageTrash = Boolean(userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*'));
+    hasManageSuppliers = Boolean(hasManageTrash || userRole?.permissions?.includes('manage_suppliers'));
   }
 
   if (type === 'document') {
@@ -375,8 +377,55 @@ app.post('/:type/:id', async (c) => {
     });
     return c.json({ ok: true, message: 'تم استعادة المهمة ومستنداتها بنجاح.' });
 
+  } else if (type === 'supplier') {
+    if (!isGlobalAdminUser && !hasManageTrash && !hasManageSuppliers) {
+      return c.json({ error: 'غير مصرح لك باستعادة هذا المورد' }, 403);
+    }
+
+    const { data: sup } = await supabase
+      .from('suppliers')
+      .select('id, google_place_id, deleted_at')
+      .eq('id', id)
+      .maybeSingle();
+    if (!sup) return c.json({ error: 'المورد غير موجود' }, 404);
+    if (!sup.deleted_at) {
+      return c.json({ error: 'المورد غير محذوف بالفعل' }, 400);
+    }
+
+    const { error: sErr } = await supabase
+      .from('suppliers')
+      .update({ deleted_at: null, updated_at: now })
+      .eq('id', id);
+    if (sErr) {
+      const msg = String(sErr.message || '');
+      if (sErr.code === '23505' || msg.includes('idx_suppliers_google_place_id_active') || msg.includes('google_place_id')) {
+        return c.json({
+          error: 'تعذر استعادة المورد لوجود مورد نشط آخر بنفس معرف Google Places. يرجى حذف أو دمج السجل المكرر أولاً.',
+          code: 'SUPPLIER_GOOGLE_PLACE_CONFLICT'
+        }, 409);
+      }
+      throw sErr;
+    }
+
+    // Restore supplier_items that were soft-deleted with this supplier
+    const supCascadeCutoff = new Date(new Date(sup.deleted_at).getTime() - 5000).toISOString();
+    const { error: itemsErr } = await supabase
+      .from('supplier_items')
+      .update({ deleted_at: null, updated_at: now })
+      .eq('supplier_id', id)
+      .gte('deleted_at', supCascadeCutoff);
+    if (itemsErr) throw itemsErr;
+
+    invalidateBootstrapCache();
+    c.set('mutationDelta', {
+      table: 'suppliers',
+      action: 'INSERT',
+      record: { id }
+    });
+    return c.json({ ok: true, message: 'تم استعادة المورد وأصنافه بنجاح.' });
+
   } else {
-    return c.json({ error: 'نوع غير صالح. يجب أن يكون project أو task أو document.' }, 400);
+    return c.json({ error: 'نوع غير صالح. يجب أن يكون project أو task أو document أو supplier.' }, 400);
   }
 });
 
