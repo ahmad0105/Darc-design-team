@@ -4,7 +4,8 @@ import { setSessionCookie, clearSessionCookie } from '../../core/cookie.js';
 import { sign } from 'hono/jwt';
 import crypto from 'node:crypto';
 import { toCamelCase } from '../../utils/transformers.js';
-import { setUserStatus, invalidateUsersCache } from '../../core/cache.js';
+import { setUserStatus, invalidateUsersCache, getCachedRoles } from '../../core/cache.js';
+import { isGlobalAdmin } from '../../utils/permissions.js';
 import { computeClientFingerprint, computeDeviceFingerprint, runInBackground } from '../../core/security.js';
 import { recordAuthFailure, clearAuthFailure, getClientIp, isForgotPasswordEmailRateLimited } from '../../core/rate-limit.js';
 import { setPasskey2faPreauthCookie } from './passkeys.routes.js';
@@ -584,7 +585,7 @@ app.get('/realtime-token', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);
 
-  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
+  const isAdmin = isGlobalAdmin(userId, roleId);
   const projectIdSet = new Set();
 
   if (isAdmin) {
@@ -592,7 +593,8 @@ app.get('/realtime-token', async (c) => {
   } else {
     let canViewAll = roleId === 'portfolio_manager' || roleId === 'account_permissions_manager';
     if (!canViewAll && roleId) {
-      const { data: roleRow } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
+      const roles = await getCachedRoles(supabase);
+      const roleRow = (roles || []).find(r => r.id === roleId);
       const rPerms = Array.isArray(roleRow?.permissions) ? roleRow.permissions : [];
       canViewAll = rPerms.includes('*') || rPerms.includes('view_all_projects') || rPerms.includes('manage_projects');
     }

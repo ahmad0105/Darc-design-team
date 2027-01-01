@@ -220,17 +220,23 @@ if (typeof window !== 'undefined') {
     const authRoute = resolveAuthHashRoute(window.location.hash, window.location.search);
     renderLogin('', authRoute?.mode === 'forgot' ? 'forgot' : 'login');
 
-    // Warm workspace chunk & deferred CSS quietly while idle so Sign In has zero waterfall
+    // Warm workspace chunk & deferred CSS on first user intent so cold #login LCP has zero competing downloads
+    let _warmed = false;
     const warmWorkspace = () => {
+      if (_warmed) return;
+      _warmed = true;
       if (!window.__darcWorkspaceBooted && !_workspaceBootPromise) {
         import('./src/core/workspace-boot.js').catch(() => {});
         import('./src/styles/workspace-bundle.css').catch(() => {});
       }
     };
-    if (typeof window.requestIdleCallback === 'function') {
-      window.requestIdleCallback(warmWorkspace, { timeout: 4000 });
-    } else {
-      setTimeout(warmWorkspace, 3000);
+    const intentEvents = ['pointerdown', 'focusin', 'keydown'];
+    const onIntent = () => {
+      for (const evt of intentEvents) document.removeEventListener(evt, onIntent);
+      warmWorkspace();
+    };
+    for (const evt of intentEvents) {
+      document.addEventListener(evt, onIntent, { once: true, passive: true });
     }
   } else {
     bootWorkspace({ runInit: true }).catch((err) => {

@@ -33,6 +33,7 @@ jobs:
           --config p/nodejs
           --config p/security-audit
           --config p/owasp-top-ten
+          --config .semgrep/darc-rbac.yml
           --exclude dist
           --exclude node_modules
           --exclude public/src/styles-backup-baseline
@@ -54,6 +55,7 @@ jobs:
           --config p/nodejs
           --config p/security-audit
           --config p/owasp-top-ten
+          --config .semgrep/darc-rbac.yml
           --exclude dist
           --exclude node_modules
           --exclude public/src/styles-backup-baseline

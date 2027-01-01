@@ -434,8 +434,24 @@ app.post('/', async (c) => {
 
   const assigneeId = cleanFk(body.assigneeId || body.assignee_id);
   const reviewerId = cleanFk(body.reviewerId || body.reviewer_id);
-  const approverId = cleanFk(body.approverId || body.approver_id);
+  let approverId = cleanFk(body.approverId || body.approver_id);
   const parentTaskId = cleanFk(body.parentTaskId || body.parent_task_id);
+
+  // Guard: non-managers/non-approvers cannot self-assign approver_id or inject collaborators/dependencies on creation
+  const callerIsGlobalAdmin = isGlobalAdmin(userId, roleId);
+  const [hasAssignPerm, hasProjectEditPerm, hasMemberManagePerm, hasApprovePerm] = callerIsGlobalAdmin
+    ? [true, true, true, true]
+    : await Promise.all([
+        hasPermission(supabase, userId, roleId, 'assign_tasks', projectId),
+        hasPermission(supabase, userId, roleId, 'edit_projects', projectId),
+        hasPermission(supabase, userId, roleId, 'manage_project_members', projectId),
+        hasPermission(supabase, userId, roleId, 'approve_tasks', projectId)
+      ]);
+  const hasManagerEdit = callerIsGlobalAdmin || hasAssignPerm || hasProjectEditPerm || hasMemberManagePerm;
+  const canAssignApprover = callerIsGlobalAdmin || hasApprovePerm || hasProjectEditPerm || hasMemberManagePerm;
+  if (!canAssignApprover && approverId) {
+    approverId = null;
+  }
 
   const userFkErr = await validateActiveUsers(supabase, [assigneeId, reviewerId, approverId].filter(Boolean), projectId);
   if (userFkErr) return c.json({ error: userFkErr }, 400);
@@ -455,9 +471,17 @@ app.post('/', async (c) => {
     }
   }
 
-  const rawCF = (body.customFields && typeof body.customFields === 'object' && !Array.isArray(body.customFields))
+  const rawCFInput = (body.customFields && typeof body.customFields === 'object' && !Array.isArray(body.customFields))
     ? body.customFields
     : ((body.custom_fields && typeof body.custom_fields === 'object' && !Array.isArray(body.custom_fields)) ? body.custom_fields : {});
+  const rawCF = { ...rawCFInput };
+  if (!hasManagerEdit) {
+    delete rawCF.additional_assignees;
+    delete rawCF.additionalAssignees;
+    delete rawCF.external_assignees;
+    delete rawCF.externalAssignees;
+    delete rawCF.dependencies;
+  }
 
   const incomingSort = body.sortOrder !== undefined ? body.sortOrder : (body.sort_order !== undefined ? body.sort_order : (rawCF.sortOrder !== undefined ? rawCF.sortOrder : rawCF.sort_order));
   let sortOrder = parseStrictNumber(incomingSort);
@@ -475,7 +499,7 @@ app.post('/', async (c) => {
   const now = new Date().toISOString();
   const customFields = sanitizeCustomFields({
     ...rawCF,
-    ...(Array.isArray(body.dependencies) ? { dependencies: body.dependencies } : {}),
+    ...(hasManagerEdit && Array.isArray(body.dependencies) ? { dependencies: body.dependencies } : {}),
     sortOrder,
     sort_order: sortOrder,
     ...(status === 'done' ? { completedAt: now } : {})

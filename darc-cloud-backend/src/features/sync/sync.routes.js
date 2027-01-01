@@ -2,16 +2,14 @@ import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { isStealthUser, maskStealthTask, maskStealthDocument, maskStealthProject } from '../../utils/stealth.js';
+import { getCachedRoles } from '../../core/cache.js';
+import { isGlobalAdmin } from '../../utils/permissions.js';
 
 const syncApp = new Hono();
 
 const MAX_DELTA_WINDOW_MS = 5 * 60 * 1000; // 5 minutes max cursor window; older falls back to full bootstrap
 const CLOCK_OVERLAP_MS = 2000;             // 2s safety overlap against concurrent commits / clock drift
 const MAX_ROWS_PER_TABLE = 100;            // Safety cap to prevent oversized delta payloads
-
-function isGlobalAdminUser(userId, roleId) {
-  return roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
-}
 
 function parseFiniteSortOrder(val) {
   if (typeof val === 'number' && Number.isFinite(val)) return val;
@@ -73,11 +71,12 @@ syncApp.get('/delta', async (c) => {
   // Clamp future client-skewed timestamps safely to serverTime
   const safeSinceMs = Math.min(sinceMs, serverTime);
   const effectiveSinceIso = new Date(Math.max(0, safeSinceMs - CLOCK_OVERLAP_MS)).toISOString();
-  const isAdmin = isGlobalAdminUser(userId, roleId);
+  const isAdmin = isGlobalAdmin(userId, roleId);
   const isAhmad = userId === 'usr_ahmad';
   let canViewAll = isAdmin || roleId === 'portfolio_manager' || roleId === 'account_permissions_manager';
   if (!canViewAll && roleId) {
-    const { data: roleRow } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
+    const roles = await getCachedRoles(supabase);
+    const roleRow = (roles || []).find(r => r.id === roleId);
     const rPerms = Array.isArray(roleRow?.permissions) ? roleRow.permissions : [];
     canViewAll = rPerms.includes('*') || rPerms.includes('view_all_projects') || rPerms.includes('manage_projects');
   }

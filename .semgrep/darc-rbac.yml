@@ -1,0 +1,26 @@
+rules:
+  - id: darc-roles-permissions-without-deleted-at
+    message: Querying role permissions directly without .is('deleted_at', null) can leak soft-deleted role permissions. Add .is('deleted_at', null) or use getCachedRoles(supabase).
+    languages: [javascript]
+    severity: ERROR
+    pattern-either:
+      - pattern: $SB.from('roles').select('permissions').eq(...).maybeSingle()
+      - pattern: $SB.from("roles").select("permissions").eq(...).maybeSingle()
+      - pattern: $SB.from('roles').select('id, permissions').eq(...).maybeSingle()
+      - pattern: $SB.from("roles").select("id, permissions").eq(...).maybeSingle()
+    paths:
+      include:
+        - darc-cloud-backend/src/**
+
+  - id: darc-hardcoded-admin-role-check
+    message: Prefer isGlobalAdmin(userId, roleId) instead of inline roleId === 'admin' checks so owner/superadmin/usr_ahmad stay consistent.
+    languages: [javascript]
+    severity: WARNING
+    pattern-either:
+      - pattern: $ROLE === 'admin'
+      - pattern: $ROLE !== 'admin'
+    paths:
+      include:
+        - darc-cloud-backend/src/features/**
+      exclude:
+        - darc-cloud-backend/src/features/demo/**

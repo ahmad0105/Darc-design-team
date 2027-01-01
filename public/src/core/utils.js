@@ -965,7 +965,8 @@ export function can(permission, projectId = null) {
     }
   }
 
-  if (projectId && Array.isArray(state.data?.projects)) {
+  if (projectId) {
+    if (!Array.isArray(state.data?.projects)) return false;
     const proj = state.data.projects.find(p => p.id === projectId);
     if (!proj || proj.deletedAt || proj.deleted_at) return false;
     let activeRoleId = null;
@@ -982,7 +983,8 @@ export function can(permission, projectId = null) {
     if (!activeRoleId) return false;
     const roleObj = activeRoleId === baseRoleId
       ? state.data?.role
-      : (state.data?.roles || []).find(r => r.id === activeRoleId) || state.data?.role;
+      : (state.data?.roles || []).find(r => r.id === activeRoleId);
+    if (!roleObj) return false;
     return roleArrayGrants(roleObj?.permissions || [], permission);
   }
 

@@ -5,6 +5,5 @@
  * preserving 100% original CSS cascade precedence across mobile, dark mode, and print.
  */
 
-@import './src/styles/settings.css';
 @import './src/styles/dark.css';
 @import './src/styles/responsive.css';

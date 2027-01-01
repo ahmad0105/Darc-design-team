@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
-import { isProjectVisible, hasPermission } from '../../utils/permissions.js';
+import { isProjectVisible, hasPermission, isGlobalAdmin } from '../../utils/permissions.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { generateSecureId, runInBackground } from '../../core/security.js';
 import { autoTranslateEntity } from '../../core/translate.service.js';
@@ -195,7 +195,7 @@ app.get('/', async (c) => {
       return c.json({ reminders: [] });
     }
     query = query.eq('task_id', taskId);
-    const isGlobalOrPm = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad' || roleId === 'portfolio_manager';
+    const isGlobalOrPm = isGlobalAdmin(userId, roleId) || roleId === 'portfolio_manager';
     if (!isGlobalOrPm) {
       query = query.or(`user_id.eq.${userId},created_by.eq.${userId}`);
     }

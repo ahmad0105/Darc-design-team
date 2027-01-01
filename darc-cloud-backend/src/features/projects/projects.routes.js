@@ -137,30 +137,7 @@ app.post('/', async (c) => {
   const descriptionAr = sanitizeString(String(body.descriptionAr || body.description_ar || '')).slice(0, 4000);
   const descriptionEn = sanitizeString(String(body.descriptionEn || body.description_en || descriptionAr)).slice(0, 4000);
 
-  const projectData = {
-    ...(providedId ? { id: providedId } : {}),
-    code: code.slice(0, 50),
-    name_ar: nameAr,
-    name_en: nameEn,
-    client_ar: clientAr,
-    client_en: clientEn,
-    description_ar: descriptionAr,
-    description_en: descriptionEn,
-    lifecycle: ['planning', 'active', 'on_hold', 'completed', 'archived', 'cancelled'].includes(body.lifecycle) ? body.lifecycle : 'planning',
-    health: ['on_track', 'at_risk', 'off_track', 'delayed'].includes(body.health) ? body.health : 'on_track',
-    start_date: parsedStart.value,
-    due_date: parsedDue.value,
-    manager_id: managerId,
-    progress_mode: 'weighted',
-    demo: false
-  };
-
-  if (!projectData.name_ar) return c.json({ error: 'اسم المشروع مطلوب' }, 400);
-
-  const { data: project, error: pErr } = await supabase.from('projects').insert([projectData]).select().single();
-  if (pErr) throw pErr;
-
-  // Add creator, manager, and any selected team members in parallel with audit log
+  // Validate managerId and memberIds against active users BEFORE inserting the project row
   const incomingMemberIds = Array.isArray(body.memberIds) ? body.memberIds : (Array.isArray(body.members) ? body.members : []);
   const cleanMemberIds = incomingMemberIds
     .map(raw => (typeof raw === 'string' ? raw.trim() : ''))
@@ -178,6 +155,31 @@ app.post('/', async (c) => {
     }
   }
   const effectiveManagerId = activeUserSet.has(managerId) ? managerId : userId;
+
+  const projectData = {
+    ...(providedId ? { id: providedId } : {}),
+    code: code.slice(0, 50),
+    name_ar: nameAr,
+    name_en: nameEn,
+    client_ar: clientAr,
+    client_en: clientEn,
+    description_ar: descriptionAr,
+    description_en: descriptionEn,
+    lifecycle: ['planning', 'active', 'on_hold', 'completed', 'archived', 'cancelled'].includes(body.lifecycle) ? body.lifecycle : 'planning',
+    health: ['on_track', 'at_risk', 'off_track', 'delayed'].includes(body.health) ? body.health : 'on_track',
+    start_date: parsedStart.value,
+    due_date: parsedDue.value,
+    manager_id: effectiveManagerId,
+    progress_mode: 'weighted',
+    demo: false
+  };
+
+  if (!projectData.name_ar) return c.json({ error: 'اسم المشروع مطلوب' }, 400);
+
+  const { data: project, error: pErr } = await supabase.from('projects').insert([projectData]).select().single();
+  if (pErr) throw pErr;
+
+  // Add creator, validated manager, and any active selected team members in parallel with audit log
   const members = [{ project_id: project.id, user_id: userId, role_id: 'project_manager' }];
   if (effectiveManagerId !== userId) {
     members.push({ project_id: project.id, user_id: effectiveManagerId, role_id: 'project_manager' });

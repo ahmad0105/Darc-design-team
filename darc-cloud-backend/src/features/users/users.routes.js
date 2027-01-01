@@ -21,7 +21,7 @@ async function assertAssignableRole(supabase, currentRoleId, targetRoleId) {
   if (currentRoleId !== 'admin' && PRIVILEGED_ROLES.has(targetRoleId)) {
     return { ok: false, status: 403, error: 'لا يمكن لغير مدير النظام تعيين رتبة مدير النظام.' };
   }
-  const { data: targetRole } = await supabase.from('roles').select('id, permissions').eq('id', targetRoleId).maybeSingle();
+  const { data: targetRole } = await supabase.from('roles').select('id, permissions').eq('id', targetRoleId).is('deleted_at', null).maybeSingle();
   if (!targetRole) {
     return { ok: false, status: 400, error: 'الدور الوظيفي المحدد غير موجود.' };
   }
@@ -30,7 +30,7 @@ async function assertAssignableRole(supabase, currentRoleId, targetRoleId) {
     if (targetPerms.includes('*')) {
       return { ok: false, status: 403, error: 'لا يمكن منح رتبة ذات صلاحية كاملة (*) إلا من قِبل مدير النظام.' };
     }
-    const { data: callerRole } = await supabase.from('roles').select('permissions').eq('id', currentRoleId).maybeSingle();
+    const { data: callerRole } = await supabase.from('roles').select('permissions').eq('id', currentRoleId).is('deleted_at', null).maybeSingle();
     const callerPerms = new Set(callerRole?.permissions || []);
     if (!callerPerms.has('*')) {
       for (const perm of targetPerms) {
@@ -357,8 +357,8 @@ app.patch('/:id', async (c) => {
 
   const body = await c.req.json().catch(() => ({}));
 
-  // If not full admin, enforce strict privilege escalation & account hijacking guards
-  if (currentRoleId !== 'admin') {
+  // If not global admin, enforce strict privilege escalation & account hijacking guards
+  if (!isGlobalAdmin(currentUserId, currentRoleId)) {
     if (PRIVILEGED_ROLES.has(targetUser.role_id)) {
       return c.json({ error: 'لا يمكن لغير مدير النظام تعديل حسابات مدراء النظام.' }, 403);
     }

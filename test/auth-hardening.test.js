@@ -167,6 +167,7 @@ function makeHardeningDb(seedUsers = {}) {
       return {
         select: () => ({
           eq: (_c, v) => ({
+            is: () => ({ maybeSingle: async () => ({ data: rolesMap.get(v) || null, error: null }) }),
             maybeSingle: async () => ({ data: rolesMap.get(v) || null, error: null })
           })
         })

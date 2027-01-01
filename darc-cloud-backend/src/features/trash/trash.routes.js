@@ -4,6 +4,7 @@ import { toCamelCase } from '../../utils/transformers.js';
 import { invalidateBootstrapCache } from '../../core/cache.js';
 import { deleteFromGoogleDrive } from '../../core/gdrive.js';
 import { getDemoTrash, emptyDemoTrash, purgeDemoTrashItem } from '../demo/demo.service.js';
+import { isGlobalAdmin } from '../../utils/permissions.js';
 
 const app = new Hono();
 
@@ -97,10 +98,10 @@ app.get('/', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  const isGlobalAdmin = roleId === 'admin' || userId === 'usr_ahmad';
-  let hasManageTrash = isGlobalAdmin;
+  const isGlobalAdminUser = isGlobalAdmin(userId, roleId);
+  let hasManageTrash = isGlobalAdminUser;
   if (!hasManageTrash && roleId) {
-    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
+    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).is('deleted_at', null).maybeSingle();
     hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
   }
 
@@ -274,8 +275,7 @@ app.delete('/empty', async (c) => {
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
-  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
-  if (!isAdmin) {
+  if (!isGlobalAdmin(userId, roleId)) {
     return c.json({ error: 'غير مصرح لك بإفراغ سلة المهملات بالكامل، الصلاحية لمدير النظام فقط' }, 403);
   }
 
@@ -386,10 +386,10 @@ app.delete('/:type/:id', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  const isGlobalAdmin = roleId === 'admin' || userId === 'usr_ahmad';
-  let hasManageTrash = isGlobalAdmin;
+  const isGlobalAdminUser = isGlobalAdmin(userId, roleId);
+  let hasManageTrash = isGlobalAdminUser;
   if (!hasManageTrash && roleId) {
-    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
+    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).is('deleted_at', null).maybeSingle();
     hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
   }
 
@@ -405,7 +405,7 @@ app.delete('/:type/:id', async (c) => {
         return c.json({ error: 'المستند ليس في سلة المحذوفات' }, 400);
       }
 
-      if (!isGlobalAdmin && doc.uploader_id !== userId) {
+      if (!isGlobalAdminUser && doc.uploader_id !== userId) {
         let proj = null;
         if (doc.project_id) {
           const res = await supabase.from('projects').select('manager_id').eq('id', doc.project_id).maybeSingle();
@@ -429,7 +429,7 @@ app.delete('/:type/:id', async (c) => {
         return c.json({ error: 'المهمة ليست في سلة المحذوفات' }, 400);
       }
 
-      if (!isGlobalAdmin) {
+      if (!isGlobalAdminUser) {
         let proj = null;
         if (task.project_id) {
           const res = await supabase.from('projects').select('manager_id').eq('id', task.project_id).maybeSingle();
@@ -463,7 +463,7 @@ app.delete('/:type/:id', async (c) => {
         return c.json({ error: 'المشروع ليس في سلة المحذوفات' }, 400);
       }
 
-      if (!isGlobalAdmin) {
+      if (!isGlobalAdminUser) {
         if (proj?.manager_id !== userId) {
           return c.json({ error: 'غير مصرح لك بالحذف النهائي لهذا المشروع' }, 403);
         }
@@ -580,8 +580,7 @@ app.post('/cleanup', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
-  if (!isAdmin) {
+  if (!isGlobalAdmin(userId, roleId)) {
     return c.json({ error: 'غير مصرح لك بتنفيذ التنظيف الشامل لسلة المهملات، الصلاحية لمدير النظام فقط' }, 403);
   }
   const body = await c.req.json().catch(() => ({}));

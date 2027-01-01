@@ -43,7 +43,7 @@ app.post('/', requireManageRoles, async (c) => {
   // Privilege Escalation Prevention (CWE-269):
   // Non-admins cannot grant permissions that they themselves do not possess
   if (!isSuperAdmin && Array.isArray(body.permissions)) {
-    const { data: callerRole } = await supabase.from('roles').select('permissions').eq('id', currentRoleId).maybeSingle();
+    const { data: callerRole } = await supabase.from('roles').select('permissions').eq('id', currentRoleId).is('deleted_at', null).maybeSingle();
     const callerPerms = new Set(callerRole?.permissions || []);
     if (!callerPerms.has('*')) {
       for (const perm of body.permissions) {
@@ -117,7 +117,7 @@ app.patch('/:id', requireManageRoles, async (c) => {
 
   // Non-admins cannot grant permissions that they themselves do not possess
   if (!isSuperAdmin && Array.isArray(body.permissions)) {
-    const { data: callerRole } = await supabase.from('roles').select('permissions').eq('id', currentRoleId).maybeSingle();
+    const { data: callerRole } = await supabase.from('roles').select('permissions').eq('id', currentRoleId).is('deleted_at', null).maybeSingle();
     const callerPerms = new Set(callerRole?.permissions || []);
     if (!callerPerms.has('*')) {
       for (const perm of body.permissions) {

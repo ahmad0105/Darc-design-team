@@ -186,6 +186,7 @@ function createMockSupabase(initialUsers = {}, companySettings = {}) {
       const makeRoleBuilder = (filters = {}) => ({
         select: () => makeRoleBuilder(filters),
         eq: (col, val) => makeRoleBuilder({ ...filters, [col]: val }),
+        is: () => makeRoleBuilder(filters),
         maybeSingle: async () => {
           const match = filters.id ? (rolesMap.get(filters.id) || null) : null;
           return { data: match, error: null };

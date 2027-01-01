@@ -4,6 +4,7 @@ import { invalidateBootstrapCache } from '../../core/cache.js';
 import { untrashGoogleDriveFile } from '../../core/gdrive.js';
 import { runInBackground } from '../../core/security.js';
 import { restoreDemoItem } from '../demo/demo.service.js';
+import { isGlobalAdmin } from '../../utils/permissions.js';
 
 function extractDriveFileId(doc) {
   const directId = doc?.drive_file_id || doc?.driveFileId;
@@ -120,10 +121,10 @@ app.post('/:type/:id', async (c) => {
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
   const now = new Date().toISOString();
 
-  const isGlobalAdmin = roleId === 'admin' || userId === 'usr_ahmad';
-  let hasManageTrash = isGlobalAdmin;
+  const isGlobalAdminUser = isGlobalAdmin(userId, roleId);
+  let hasManageTrash = isGlobalAdminUser;
   if (!hasManageTrash && roleId) {
-    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
+    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).is('deleted_at', null).maybeSingle();
     hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
   }
 
@@ -140,7 +141,7 @@ app.post('/:type/:id', async (c) => {
       proj = pRow;
     }
 
-    if (!isGlobalAdmin && !hasManageTrash) {
+    if (!isGlobalAdminUser && !hasManageTrash) {
       let isMember = false;
       if (doc.project_id) {
         const { data: memberData } = await supabase
@@ -163,7 +164,7 @@ app.post('/:type/:id', async (c) => {
     // Track parent project & task to restore ONLY AFTER Drive untrash succeeds (no partial DB mutations on 410/502)
     let parentProjectToRestore = false;
     if (doc.project_id && proj && proj.deleted_at) {
-      if (!isGlobalAdmin && !hasManageTrash && proj.manager_id !== userId) {
+      if (!isGlobalAdminUser && !hasManageTrash && proj.manager_id !== userId) {
         return c.json({ error: 'المشروع التابع له هذا المستند محذوف حالياً. يجب استعادة المشروع أولاً من قِبل مدير المشروع أو المشرف.' }, 400);
       }
       parentProjectToRestore = true;
@@ -178,7 +179,7 @@ app.post('/:type/:id', async (c) => {
         .eq('id', doc.task_id)
         .maybeSingle();
       if (task && task.deleted_at) {
-        if (!isGlobalAdmin && !hasManageTrash) {
+        if (!isGlobalAdminUser && !hasManageTrash) {
           const canRestoreParentTask = task.assignee_id === userId || proj?.manager_id === userId;
           if (!canRestoreParentTask) {
             return c.json({ error: 'المهمة المرتبطة بهذا المستند محذوفة حالياً ولا تملك صلاحية استعادتها.' }, 403);
@@ -240,7 +241,7 @@ app.post('/:type/:id', async (c) => {
       return c.json({ error: 'المشروع غير محذوف بالفعل' }, 400);
     }
 
-    if (!isGlobalAdmin && !hasManageTrash) {
+    if (!isGlobalAdminUser && !hasManageTrash) {
       if (proj?.manager_id !== userId) {
         return c.json({ error: 'غير مصرح لك باستعادة هذا المشروع، الصلاحية لمدير المشروع أو المشرفين فقط' }, 403);
       }
@@ -299,7 +300,7 @@ app.post('/:type/:id', async (c) => {
       return c.json({ error: 'المهمة غير محذوفة بالفعل' }, 400);
     }
 
-    if (!isGlobalAdmin && !hasManageTrash) {
+    if (!isGlobalAdminUser && !hasManageTrash) {
       const { data: member } = await supabase.from('project_members').select('project_id').eq('project_id', task.project_id).eq('user_id', userId).maybeSingle();
       const { data: proj } = await supabase.from('projects').select('manager_id').eq('id', task.project_id).maybeSingle();
 
@@ -315,7 +316,7 @@ app.post('/:type/:id', async (c) => {
       // Ensure parent project is active if it was deleted
       const { data: proj } = await supabase.from('projects').select('manager_id, deleted_at').eq('id', task.project_id).maybeSingle();
       if (proj && proj.deleted_at) {
-        if (!isGlobalAdmin && !hasManageTrash && proj.manager_id !== userId) {
+        if (!isGlobalAdminUser && !hasManageTrash && proj.manager_id !== userId) {
           return c.json({ error: 'المشروع التابع له هذه المهمة محذوف حالياً. يجب استعادة المشروع أولاً من قِبل مدير المشروع أو المشرف.' }, 400);
         }
         const { error: pErr } = await supabase.from('projects').update({ lifecycle: 'active', deleted_at: null, updated_at: now }).eq('id', task.project_id);

@@ -50,8 +50,8 @@ test('Performance bundle budget: dist/ JS & CSS chunks stay within size limits',
     { prefix: 'feature-project-modals-', ext: '.js', maxBytes: 40 * 1024 },
     { prefix: 'feature-task-modal-', ext: '.js', maxBytes: 50 * 1024 },
     { prefix: 'dragdrop-', ext: '.js', maxBytes: 60 * 1024 },
-    { prefix: 'main-', ext: '.css', maxBytes: 155 * 1024 },
-    { prefix: 'workspace-bundle-', ext: '.css', maxBytes: 90 * 1024 }
+    { prefix: 'main-', ext: '.css', maxBytes: 70 * 1024 },
+    { prefix: 'workspace-bundle-', ext: '.css', maxBytes: 125 * 1024 }
   ];
 
   const violations = [];
