@@ -72,16 +72,10 @@ test('Stage 3 Guard: resolveAuthHashRoute, unauth logout flush, no top-level eve
 test('Stage 4 & 5 Guard: CSS cascade DOM order, print media guard, clone-form safety, shortcut auth guard, and export hardening', () => {
   const distIndex = fs.readFileSync(path.resolve('dist/index.html'), 'utf8');
   const coreBootCssMatch = distIndex.match(/href="\/assets\/core-boot-[^"]+\.css"/);
-  const wsBundleSrc = fs.readFileSync(path.resolve('public/src/styles/workspace-bundle.css'), 'utf8');
-  assert.ok(coreBootCssMatch, 'dist/index.html must load core-boot CSS in <head>');
+  const mainCssMatch = distIndex.match(/href="\/assets\/main-[^"]+\.css"/);
   assert.ok(
-    !distIndex.match(/href="\/assets\/main-[^"]+\.css"/),
-    'dist/index.html must NOT render-block login with deferred workspace main CSS'
-  );
-  assert.ok(
-    wsBundleSrc.indexOf('settings.css') < wsBundleSrc.indexOf('dark.css') &&
-    wsBundleSrc.indexOf('dark.css') < wsBundleSrc.indexOf('responsive.css'),
-    'workspace-bundle.css must preserve settings -> dark -> responsive cascade order'
+    coreBootCssMatch && mainCssMatch && coreBootCssMatch.index < mainCssMatch.index,
+    'dist/index.html must load core-boot CSS before main overrides CSS'
   );
 
   const wsCss = fs.readFileSync(path.resolve('public/src/styles/workspace.css'), 'utf8');

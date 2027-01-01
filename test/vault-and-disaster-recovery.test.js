@@ -79,9 +79,9 @@ test('--- Enterprise Vault & Disaster Recovery Verification Suite ---', async (t
   });
 
   await t.test('5. Vault Responsive CSS hooks are present for desktop, tablet and mobile', () => {
-    const rawCss = fs.readFileSync('public/src/styles/workspace-bundle.css', 'utf8');
+    const rawCss = fs.readFileSync('public/styles.css', 'utf8');
     const css = rawCss.includes('@import')
-      ? rawCss.replace(/@import\s+['"]([^'"]+)['"];/g, (_, rel) => fs.readFileSync(path.resolve('public/src/styles', rel), 'utf8'))
+      ? rawCss.replace(/@import\s+['"]([^'"]+)['"];/g, (_, rel) => fs.readFileSync(path.resolve('public', rel), 'utf8'))
       : rawCss;
     assert.ok(css.includes('.settings-vault-wrap'));
     assert.ok(css.includes('@media (max-width: 768px)'));
