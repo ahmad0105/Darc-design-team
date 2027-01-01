@@ -1,5 +1,5 @@
-import { choose, esc, icon, t } from '../../core/utils.js';
-import { showToast, modalShell, closeModal } from '../../shared/ui.js';
+import { choose, icon } from '../../core/utils.js';
+import { showToast, modalShell } from '../../shared/ui.js';
 import { playNotificationChime } from '../../core/realtime.js';
 
 /**

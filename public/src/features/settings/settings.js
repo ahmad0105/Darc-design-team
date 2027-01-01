@@ -1,12 +1,12 @@
 import { state } from '../../core/state.js';
 import { api } from '../../core/api.js';
 import { getActiveCalendarSystem, esc, sanitizeForSpreadsheet, choose, icon, statusDot, t, can, isAdmin, avatar, roleName, initials, statusText, formatDateTime, formatReportDate, formatReportTime, getCompanyBranding, exportXLS, PERMISSION_ALIASES, canManageAccountPermissions, dateLabel, canAccessSettingsSection, isSafeMediaUrl } from '../../core/utils.js';
-import { showToast, modalShell, closeModal } from '../../shared/ui.js';
+import { showToast, modalShell } from '../../shared/ui.js';
 import { isDemoSession } from '../../core/realtime.js';
-import { renderAnalyticsSection, fetchAnalyticsData } from './analytics.js';
-import { renderDiagnosticsSection, fetchDiagnosticsData, focusDiagnosticIncident } from './diagnostics.js';
+import { renderAnalyticsSection } from './analytics.js';
+import { renderDiagnosticsSection, focusDiagnosticIncident } from './diagnostics.js';
 export { focusDiagnosticIncident };
-import { renderVaultSection, fetchVaultData, attachVaultEvents } from './vault.js';
+import { renderVaultSection, attachVaultEvents } from './vault.js';
 import { teamMetrics } from '../../core/utils.js';
 import { getNotificationPermission, isIOSDevice, isStandalonePWA } from '../notifications/notification-manager.js';
 

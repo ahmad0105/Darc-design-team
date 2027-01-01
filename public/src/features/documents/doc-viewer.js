@@ -5,7 +5,7 @@
 import { state } from '../../core/state.js';
 import { choose, esc, icon, statusText, dateLabel, getFileFormatInfo, extractDrawingVersion, detectDocumentDiscipline, getDisciplineInfo, docBlobManager, docDiskCache } from '../../core/utils.js';
 import { showToast, pushModalHistory, closeModal } from '../../shared/ui.js';
-import { api, API_BASE } from '../../core/api.js';
+import { api } from '../../core/api.js';
 import { isDemoSession } from '../../core/realtime.js';
 import {
   buildApiDocumentUrl,

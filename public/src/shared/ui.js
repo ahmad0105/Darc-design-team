@@ -1,4 +1,3 @@
-import { state } from '../core/state.js';
 import { choose, esc, icon } from '../core/utils.js';
 
 // Removes the full-screen splash screen with a quick fade.

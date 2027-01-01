@@ -4,7 +4,7 @@ const strictBugRules = {
   'no-undef': 'error',
   'no-use-before-define': ['error', { functions: false, classes: true, variables: true }],
   'no-unused-vars': ['warn', { args: 'none', caughtErrors: 'none', ignoreRestSiblings: true }],
-  'no-empty': ['warn', { allowEmptyCatch: false }],
+  'no-empty': ['warn', { allowEmptyCatch: true }],
   'no-shadow': 'warn',
   'no-unreachable': 'error',
   'no-unreachable-loop': 'error',

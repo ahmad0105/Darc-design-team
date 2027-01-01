@@ -1,5 +1,4 @@
 import { state } from '../../core/state.js';
-import { api } from '../../core/api.js';
 import { choose, esc, icon, dateLabel, t, isNotificationRead } from '../../core/utils.js';
 import { modalShell } from '../../shared/ui.js';
 import { getNotificationCatalogMeta } from './notifications.catalog.js';

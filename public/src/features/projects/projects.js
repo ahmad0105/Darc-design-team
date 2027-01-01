@@ -1,9 +1,6 @@
 
 import { state } from '../../core/state.js';
-import { api } from '../../core/api.js';
-import { choose, esc, icon, avatar, statusText, t, can, isAdmin, canRenameDocument, canDeleteDocument, roleName, sanitizeForSpreadsheet, formatReportDate, formatReportTime, dateLabel, isOverdue, parseEndOfDay, getCompanyBranding, exportXLS, normalizeArabic } from '../../core/utils.js';
-import { showToast, modalShell, closeModal } from '../../shared/ui.js';
-import { refreshView } from '../../core/router.js';
+import { choose, esc, icon, avatar, statusText, t, can, isAdmin, canRenameDocument, canDeleteDocument, roleName, dateLabel, isOverdue, parseEndOfDay, normalizeArabic } from '../../core/utils.js';
 import { renderTaskSortSelect, getSavedTaskSort, renderTimeline, renderBoard } from '../tasks/tasks.js';
 import { renderDocStatusControl, renderSupersededNotice, renderDocThumbnail } from '../documents/doc-helpers.js';
 

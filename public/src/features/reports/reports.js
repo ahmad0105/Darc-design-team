@@ -1,5 +1,5 @@
 import { state } from '../../core/state.js';
-import { choose, esc, icon, avatar, statusText, priorityText, t, can, isAdmin, roleName, sanitizeForSpreadsheet, formatReportDate, formatReportTime, dateLabel, isOverdue, parseEndOfDay, getDaysOverdue, getCompanyBranding, exportXLS, runInWorker } from '../../core/utils.js';
+import { choose, esc, icon, avatar, statusText, priorityText, t, can, isAdmin, roleName, sanitizeForSpreadsheet, formatReportDate, formatReportTime, dateLabel, isOverdue, getDaysOverdue, getCompanyBranding, exportXLS, runInWorker } from '../../core/utils.js';
 import { showToast } from '../../shared/ui.js';
 
 export { getDaysOverdue } from '../../core/utils.js';

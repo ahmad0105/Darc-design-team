@@ -1,5 +1,5 @@
 import { state } from '../../core/state.js';
-import { choose, esc, icon, t, dateLabel, roleName, can, isAdmin, normalizeArabic } from '../../core/utils.js';
+import { choose, esc, icon, dateLabel, roleName, can, isAdmin, normalizeArabic } from '../../core/utils.js';
 import { switchView, canAccessView } from '../../core/router.js';
 import { modalShell, closeModal, showToast } from '../../shared/ui.js';
 import { showNotifications } from '../notifications/notifications.js';

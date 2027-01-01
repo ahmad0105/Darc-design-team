@@ -1,7 +1,7 @@
 import { state } from '../../core/state.js';
 import { api } from '../../core/api.js';
-import { choose, esc, icon, statusText, t, sanitizeForSpreadsheet, formatReportDate, formatReportTime, parseEndOfDay, getCompanyBranding, exportXLS, isSafeMediaUrl } from '../../core/utils.js';
-import { showToast, closeModal } from '../../shared/ui.js';
+import { choose, esc, icon, statusText, sanitizeForSpreadsheet, formatReportDate, formatReportTime, parseEndOfDay, getCompanyBranding, exportXLS, isSafeMediaUrl } from '../../core/utils.js';
+import { showToast } from '../../shared/ui.js';
 
 /** Lazy-loaded project & portfolio XLS/PDF export generators (split from projects.js to shrink initial bundle). */
 export function exportPortfolioXLS() {

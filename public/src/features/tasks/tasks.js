@@ -1,9 +1,6 @@
 
 import { state } from '../../core/state.js';
-import { api } from '../../core/api.js';
-import { getTaskStatusStyle, esc, choose, avatar, icon, can, isAdmin, canRenameDocument, canDeleteDocument, t, statusText, formatDateTime, getActiveCalendarSystem, isOverdue, isDueSoon, getTaskDueTier, priorityText, dateLabel, isTaskAssignedToUser, canUserMoveTask, setSavedTaskSort, normalizeArabic } from '../../core/utils.js';
-import { showToast, modalShell, closeModal } from '../../shared/ui.js';
-import { isDemoSession } from '../../core/realtime.js';
+import { getTaskStatusStyle, esc, choose, avatar, icon, can, isAdmin, canRenameDocument, canDeleteDocument, t, formatDateTime, getActiveCalendarSystem, isOverdue, isDueSoon, getTaskDueTier, priorityText, dateLabel, isTaskAssignedToUser, canUserMoveTask, normalizeArabic } from '../../core/utils.js';
 import { renderDocThumbnail } from '../documents/doc-helpers.js';
 
 export { canUserMoveTask, setSavedTaskSort } from '../../core/utils.js';

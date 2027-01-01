@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
 import { toCamelCase } from '../../utils/transformers.js';
-import { isStealthUser, maskStealthTask, maskStealthDocument, maskStealthProject } from '../../utils/stealth.js';
+import { maskStealthTask, maskStealthDocument, maskStealthProject } from '../../utils/stealth.js';
 import { getCachedRoles } from '../../core/cache.js';
 import { isGlobalAdmin } from '../../utils/permissions.js';
 

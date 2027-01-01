@@ -1,5 +1,4 @@
 import { state } from '../../core/state.js';
-import { api } from '../../core/api.js';
 import { choose, esc, can, t, icon, normalizeArabic } from '../../core/utils.js';
 import { showToast, modalShell } from '../../shared/ui.js';
 

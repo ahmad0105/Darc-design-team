@@ -9,7 +9,6 @@ import {
   esc, 
   icon, 
   dateLabel, 
-  statusText, 
   can, 
   isAdmin, 
   canRenameDocument,
