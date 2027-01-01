@@ -341,7 +341,9 @@ async function runPlacesSearch({ loadMore = false } = {}) {
     uiState.discoverNextPageToken = res?.nextPageToken || null;
     uiState.discoverHasMore = Boolean(res?.hasMore || res?.nextPageToken);
 
-    if (!incoming.length) {
+    if (res?.error) {
+      showToast(res.error, 'error');
+    } else if (!incoming.length) {
       showToast(choose('لم يتم العثور على نتائج جديدة لهذا البحث.', 'No new places found for this query.'), 'info');
     }
   } catch (err) {

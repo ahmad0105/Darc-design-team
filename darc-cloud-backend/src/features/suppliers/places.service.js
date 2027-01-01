@@ -546,8 +546,18 @@ export async function searchPlaces(env, supabase, userId, params = {}) {
   }
 
   const mode = ['hub', 'project_radius', 'city_quadtree'].includes(params.mode) ? params.mode : 'hub';
-  const cityId = String(params.cityId || 'riyadh').toLowerCase();
-  const cityObj = SAUDI_CITY_HUBS.find((c) => c.id === cityId || c.nameAr === params.city) || SAUDI_CITY_HUBS[0];
+  const rawCityId = String(params.cityId || '').trim().toLowerCase();
+  const rawCityName = String(params.city || '').trim();
+  const normCityName = rawCityName ? normalizeArabicSearch(rawCityName) : '';
+  const cityObj =
+    (rawCityId && SAUDI_CITY_HUBS.find((c) => c.id === rawCityId)) ||
+    (rawCityName && SAUDI_CITY_HUBS.find((c) =>
+      c.nameAr === rawCityName ||
+      normalizeArabicSearch(c.nameAr) === normCityName ||
+      c.nameEn.toLowerCase() === rawCityName.toLowerCase() ||
+      c.id === rawCityName.toLowerCase()
+    )) ||
+    SAUDI_CITY_HUBS[0];
   const tradePreset = TRADE_PRESETS.find((t) => t.id === params.tradeId) || null;
 
   const queryArBase = String(params.queryAr || params.query || tradePreset?.queryAr || 'مواد بناء جملة').trim();
@@ -622,6 +632,7 @@ export async function searchPlaces(env, supabase, userId, params = {}) {
 
   const settled = await Promise.allSettled(requests);
   const rawMerged = [];
+  const errors = [];
   let nextPageToken = null;
 
   for (let i = 0; i < settled.length; i++) {
@@ -631,7 +642,36 @@ export async function searchPlaces(env, supabase, userId, params = {}) {
       if (i === 0 && outcome.value.nextPageToken) {
         nextPageToken = outcome.value.nextPageToken;
       }
+    } else if (outcome.status === 'rejected') {
+      errors.push(String(outcome.reason?.message || outcome.reason || 'Unknown Places API error'));
     }
+  }
+
+  if (errors.length === settled.length && rawMerged.length === 0) {
+    const rawErr = errors[0] || '';
+    let friendlyError = `تعذر الاتصال بـ Google Places API: ${rawErr.slice(0, 160)}`;
+    if (/BILLING_DISABLED|billing/i.test(rawErr)) {
+      friendlyError = 'يرجى تفعيل حساب الفوترة (Billing) في Google Cloud لمشروع مفتاح Places API (الحصة المجانية الشهرية تتطلب ربط الفوترة).';
+    } else if (/API_KEY_SERVICE_BLOCKED|has not been used|not enabled|SERVICE_DISABLED/i.test(rawErr)) {
+      friendlyError = 'مفتاح Google لا يملك صلاحية Places API (New). يرجى تفعيل "Places API (New)" والسماح به في قيود المفتاح.';
+    } else if (/API_KEY_HTTP_REFERRER_BLOCKED|referer/i.test(rawErr)) {
+      friendlyError = 'مفتاح Google مقيّد بنطاق متصفح (HTTP Referrer). يجب إزالة قيد المتصفح لأن الطلب يُرسل من خادم Cloudflare.';
+    } else if (/API_KEY_INVALID/i.test(rawErr)) {
+      friendlyError = 'مفتاح GOOGLE_PLACES_API_KEY غير صالح. يرجى التأكد من نسخه بالكامل بدون مسافات.';
+    }
+    return {
+      placesConfigured: true,
+      results: [],
+      mode,
+      city: cityObj.nameAr,
+      step,
+      nextStep: null,
+      quadrantLabel,
+      nextPageToken: null,
+      hasMore: false,
+      error: friendlyError,
+      upstreamError: rawErr.slice(0, 240)
+    };
   }
 
   // Deduplicate merged AR+EN results by place id
