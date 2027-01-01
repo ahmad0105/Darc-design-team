@@ -98,8 +98,8 @@ test('Frontend Core Renderers: templates, sidebar, navbar, dashboard, and notifi
       }
     ],
     templates: [
-      { id: 'tpl_1', code: 'TPL-001', category: 'architectural', nameAr: 'قالب معماري', nameEn: 'Arch Template', discipline: 'architectural', descriptionAr: 'وصف' },
-      { id: 'tpl_2', code: 'TPL-002', category: 'electrical', nameAr: 'قالب كهرباء', nameEn: 'Elec Template', discipline: 'electrical', descriptionAr: 'وصف' }
+      { id: 'tpl_1', code: 'TPL-001', categoryId: 'architectural', nameAr: 'قالب معماري', nameEn: 'Arch Template', typeAr: 'معماري', descriptionAr: 'وصف' },
+      { id: 'tpl_2', code: 'TPL-002', categoryId: 'electrical', nameAr: 'قالب كهرباء', nameEn: 'Elec Template', typeAr: 'كهرباء', descriptionAr: 'وصف' }
     ],
     documents: [],
     notifications: [
