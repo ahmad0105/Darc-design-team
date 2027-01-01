@@ -327,7 +327,7 @@ app.patch('/incidents/:id/resolve', async (c) => {
   if (!(await canManageDiagnostics(c))) {
     return c.json({ error: 'غير مصرح لك بمعالجة بلاغات الأعطال' }, 403);
   }
-  if (!c.get('isDemo') && (c.get('isImpersonating') || c.get('impersonatedBy'))) {
+  if (!c.get('isDemo') && (c.get('isImpersonated') || c.get('impersonatedBy'))) {
     return c.json({ error: 'غير مصرح بإجراء هذا التعديل أثناء جلسة انتحال الشخصية' }, 403);
   }
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
@@ -362,7 +362,7 @@ app.post('/test-error', async (c) => {
   if (!(await canManageDiagnostics(c))) {
     return c.json({ error: 'غير مصرح لك بإجراء محاكاة للأعطال' }, 403);
   }
-  if (!c.get('isDemo') && (c.get('isImpersonating') || c.get('impersonatedBy'))) {
+  if (!c.get('isDemo') && (c.get('isImpersonated') || c.get('impersonatedBy'))) {
     return c.json({ error: 'غير مصرح بإجراء هذا الفحص أثناء جلسة انتحال الشخصية' }, 403);
   }
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
@@ -390,7 +390,7 @@ app.post('/test-email', async (c) => {
   if (!(await canManageDiagnostics(c))) {
     return c.json({ error: 'غير مصرح لك باختبار التنبيهات البريدية' }, 403);
   }
-  if (!c.get('isDemo') && (c.get('isImpersonating') || c.get('impersonatedBy'))) {
+  if (!c.get('isDemo') && (c.get('isImpersonated') || c.get('impersonatedBy'))) {
     return c.json({ error: 'غير مصرح بإجراء هذا الاختبار أثناء جلسة انتحال الشخصية' }, 403);
   }
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';
@@ -453,7 +453,7 @@ app.post('/test-anomaly', async (c) => {
   if (!(await canManageDiagnostics(c))) {
     return c.json({ error: 'غير مصرح لك بإجراء محاكاة التنبيهات' }, 403);
   }
-  if (!c.get('isDemo') && (c.get('isImpersonating') || c.get('impersonatedBy'))) {
+  if (!c.get('isDemo') && (c.get('isImpersonated') || c.get('impersonatedBy'))) {
     return c.json({ error: 'غير مصرح بإجراء هذا الفحص أثناء جلسة انتحال الشخصية' }, 403);
   }
   const isDemo = c.get('isDemo') || c.get('userId') === 'usr_demo';

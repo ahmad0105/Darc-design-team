@@ -88,8 +88,12 @@ export function closeModal(immediate = false, fromPopstate = false) {
 
   const previewOverlay = document.getElementById('preview-modal-overlay');
   if (previewOverlay) {
-    previewOverlay.style.display = 'none';
-    previewOverlay.innerHTML = '';
+    if (previewOverlay.style.display !== 'none' && previewOverlay.innerHTML.trim() && typeof window !== 'undefined' && typeof window.closeDocumentPreviewModal === 'function') {
+      window.closeDocumentPreviewModal(true);
+    } else {
+      previewOverlay.style.display = 'none';
+      previewOverlay.innerHTML = '';
+    }
   }
 
   const projectPrintOverlay = document.getElementById('project-report-preview-modal');

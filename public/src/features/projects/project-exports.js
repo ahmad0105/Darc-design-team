@@ -1,6 +1,6 @@
 import { state } from '../../core/state.js';
 import { api } from '../../core/api.js';
-import { choose, esc, icon, statusText, t, sanitizeForSpreadsheet, formatReportDate, formatReportTime, parseEndOfDay, getCompanyBranding, exportXLS } from '../../core/utils.js';
+import { choose, esc, icon, statusText, t, sanitizeForSpreadsheet, formatReportDate, formatReportTime, parseEndOfDay, getCompanyBranding, exportXLS, isSafeMediaUrl } from '../../core/utils.js';
 import { showToast, closeModal } from '../../shared/ui.js';
 
 /** Lazy-loaded project & portfolio XLS/PDF export generators (split from projects.js to shrink initial bundle). */
@@ -17,7 +17,7 @@ export function exportPortfolioXLS() {
 
   let table = '<table>';
   table += `<tr><td colspan="${colsCount}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
-    ${company.logoUrl ? `<img src="${esc(company.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />` : ''}
+    ${isSafeMediaUrl(company.logoUrl) ? `<img src="${esc(company.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />` : ''}
     <span style="vertical-align:middle;">${esc(sanitizeForSpreadsheet(company.displayName))}</span>
   </td></tr>`;
   table += `<tr><td colspan="${colsCount}" class="subtitle">${choose('تقرير حالة مشاريع المحفظة الهندسية', 'Portfolio Projects Status Report')}</td></tr>`;
@@ -93,7 +93,7 @@ export function exportProjectXLS(projectId) {
 
   let table = '<table>';
   table += `<tr><td colspan="${colsCount}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
-    ${company.logoUrl ? `<img src="${esc(company.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />` : ''}
+    ${isSafeMediaUrl(company.logoUrl) ? `<img src="${esc(company.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />` : ''}
     <span style="vertical-align:middle;">${esc(sanitizeForSpreadsheet(company.displayName))}</span>
   </td></tr>`;
   table += `<tr><td colspan="${colsCount}" class="subtitle">${choose('تقرير مهام ومخرجات المشروع:', 'Project Tasks & Deliverables Report:')} ${esc(choose(project.nameAr, project.nameEn))} (${esc(project.code)})</td></tr>`;
@@ -553,7 +553,7 @@ export function exportProjectPDF(projectId, isClientFacing = false) {
 
       <header class="report-header">
         <div>
-          ${company.logoUrl ? `
+          ${isSafeMediaUrl(company.logoUrl) ? `
             <img src="${esc(company.logoUrl)}" alt="Logo" loading="lazy" decoding="async" class="brand-logo-img" />
           ` : `
             <div class="brand-logo-fallback">D</div>
@@ -853,7 +853,7 @@ export function exportPortfolioPDF() {
 
       <header class="report-header">
         <div>
-          ${company.logoUrl ? `<img src="${esc(company.logoUrl)}" alt="Logo" loading="lazy" decoding="async" class="brand-logo-img" />` : ''}
+          ${isSafeMediaUrl(company.logoUrl) ? `<img src="${esc(company.logoUrl)}" alt="Logo" loading="lazy" decoding="async" class="brand-logo-img" />` : ''}
           <h1 class="brand-title">${esc(company.displayName)}</h1>
           <div style="font-size:11px;color:#64748b;">${choose('الإدارة الهندسية وضبط الجودة والمشاريع', 'Engineering Operations & Project Portfolio Readout')}</div>
         </div>

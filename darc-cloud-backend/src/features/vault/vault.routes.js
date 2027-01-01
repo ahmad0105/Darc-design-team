@@ -17,7 +17,7 @@ vaultApp.use('*', async (c, next) => {
   c.set('traceId', traceId);
   c.header('x-darc-trace-id', traceId);
 
-  if (!isDemo && (c.get('isImpersonating') || c.get('impersonatedBy'))) {
+  if (!isDemo && (c.get('isImpersonated') || c.get('impersonatedBy'))) {
     return c.json({
       error: 'غير مصرح: لا يمكن الوصول إلى مركز النسخ الاحتياطي أثناء جلسة انتحال الشخصية',
       code: 'VAULT_E02_IMPERSONATION_BLOCKED',

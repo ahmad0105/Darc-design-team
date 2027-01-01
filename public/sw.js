@@ -37,20 +37,15 @@ self.addEventListener('fetch', (event) => {
 
   // 2. Navigation requests (HTML): Network-First, fallback to cached HTML if offline
   if (event.request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    const isRootAppShell = url.pathname === '/' || url.pathname === '/index.html';
     event.respondWith(
       fetch(event.request)
         .then((response) => {
           const cc = (response.headers.get('cache-control') || '').toLowerCase();
           if (response && response.status === 200 && !cc.includes('no-store') && !cc.includes('private')) {
-            const puts = [];
-            const cloneIndex = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              puts.push(cache.put('/index.html', cloneIndex));
-              if (url.pathname !== '/' && url.pathname !== '/index.html') {
-                puts.push(cache.put(url.pathname, response.clone()));
-              }
-              return Promise.all(puts);
-            }).catch(() => {});
+            const cloneForCache = response.clone();
+            const cacheKey = isRootAppShell ? '/index.html' : url.pathname;
+            caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, cloneForCache)).catch(() => {});
           }
           return response;
         })

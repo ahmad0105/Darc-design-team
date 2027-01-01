@@ -635,7 +635,7 @@ app.patch('/reorder', async (c) => {
 
   // 2. Anti-N+1: Batch check project visibility and editing permissions
   const projectEditAllowed = new Map();
-  const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || roleId === 'account_permissions_manager' || userId === 'usr_ahmad';
+  const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
 
   if (isGlobalAdmin) {
     for (const pid of activeProjectIds) projectEditAllowed.set(pid, true);
@@ -928,7 +928,7 @@ app.patch('/:id', async (c) => {
       return c.json({
         error: 'تعارض في التعديل: قام عضو آخر في الفريق بتحديث هذه المهمة أثناء قيامك بالعمل عليها. تم منع الكتابة فوق التعديل الأحدث للحفاظ على سلامة البيانات.',
         code: 'CONCURRENT_MODIFICATION_CONFLICT',
-        latestTask: formatTaskForResponse(task)
+        latestTask: maskStealthTask(formatTaskForResponse(task), isStealthUser(userId))
       }, 409);
     }
   }
@@ -1169,7 +1169,7 @@ app.patch('/:id', async (c) => {
     oldRecord: formatTaskForResponse(task)
   });
 
-  return c.json({ task: formattedUpdated });
+  return c.json({ task: maskStealthTask(formattedUpdated, isStealthUser(userId)) });
 });
 
 // DELETE /api/tasks/:id

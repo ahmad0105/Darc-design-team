@@ -191,11 +191,11 @@ export async function downloadDocument(docId) {
       return;
     }
 
-    window.open(buildApiDocumentUrl(doc.id, '?download=1'), '_blank');
+    window.open(buildApiDocumentUrl(doc.id, '?download=1'), '_blank', 'noopener');
     showToast(choose(`تم بدء تنزيل "${doc.originalName}" بنجاح.`, `Downloaded "${doc.originalName}" successfully.`));
   } catch (err) {
     console.error('[DocViewer] Local download creation failed:', err);
-    window.open(buildApiDocumentUrl(doc.id, '?download=1'), '_blank');
+    window.open(buildApiDocumentUrl(doc.id, '?download=1'), '_blank', 'noopener');
   }
 }
 
@@ -380,6 +380,10 @@ export function closeDocumentPreviewModal(fromPopstate = false) {
   if (returnTarget && typeof returnTarget.focus === 'function' && returnTarget.isConnected) {
     try { returnTarget.focus({ preventScroll: true }); } catch (_) {}
   }
+}
+
+if (typeof window !== 'undefined') {
+  window.closeDocumentPreviewModal = closeDocumentPreviewModal;
 }
 
 /**
@@ -1023,13 +1027,13 @@ export async function openDocumentPreviewModal(docId) {
     const openPdfNewTab = () => {
       if (!isDemo) {
         // Omit noreferrer for first-party api.darc-design.bond so Safari/Firefox send SameSite=Strict session cookie
-        window.open(buildApiDocumentUrl(doc.id, '?stream=1'), '_blank');
+        window.open(buildApiDocumentUrl(doc.id, '?stream=1'), '_blank', 'noopener');
         return;
       }
       const target = resolvedPdfUrl || buildApiDocumentUrl(doc.id, '?stream=1');
       if (!target) return;
       if (target.startsWith('blob:') || target.includes('/api/')) {
-        window.open(target, '_blank');
+        window.open(target, '_blank', 'noopener');
       } else {
         window.open(target, '_blank', 'noopener,noreferrer');
       }

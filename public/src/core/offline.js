@@ -121,6 +121,7 @@ export function isOnline() {
  */
 export function saveOfflineBootstrap(data) {
   if (!data || !data.user) return;
+  if (data.isDemo || data.user.id === 'usr_demo') return;
   const epoch = _offlineEpoch;
   const record = {
     timestamp: Date.now(),
@@ -571,8 +572,18 @@ export function simulateOfflineMutation(path, method, body, state) {
     }
   }
 
-  // 3. Task Deletion: DELETE /api/tasks/:id
-  if (method === 'DELETE' && path.startsWith('/api/tasks/')) {
+  // 3a. Comment Deletion: DELETE /api/tasks/:taskId/comments/:commentId (must precede task delete!)
+  if (method === 'DELETE' && path.startsWith('/api/tasks/') && path.includes('/comments/')) {
+    const commentId = path.split('/')[5];
+    if (commentId && Array.isArray(state.data.comments)) {
+      state.data.comments = state.data.comments.filter(c => c.id !== commentId);
+      saveOfflineBootstrap(state.data);
+    }
+    return { ok: true, queued: true, offline: true };
+  }
+
+  // 3b. Task Deletion: DELETE /api/tasks/:id
+  if (method === 'DELETE' && path.startsWith('/api/tasks/') && !path.includes('/comments/')) {
     const taskId = path.split('/')[3];
     if (state.data.tasks) {
       state.data.tasks = state.data.tasks.filter(t => t.id !== taskId);
@@ -749,6 +760,20 @@ async function _internalSyncPendingMutations(apiFunction) {
   let deadLetteredCount = 0;
   let stoppedDueToNetwork = false;
   let stoppedDueToAuth = false;
+  const handledIds = new Set();
+
+  const persistRemainingLiveQueue = () => {
+    const liveQueue = getPendingMutations();
+    const remaining = liveQueue.filter(m => m && !handledIds.has(m.id));
+    if (remaining.length === 0) {
+      clearPendingMutations();
+    } else if (typeof localStorage !== 'undefined') {
+      const serializedRemaining = JSON.stringify(remaining);
+      localStorage.setItem(STORAGE_QUEUE_KEY, serializedRemaining);
+      _queueCache = remaining;
+      _queueCacheRaw = serializedRemaining;
+    }
+  };
 
   const ALLOWED_MUTATION_PATHS = /^\/api\/(tasks|projects|documents|reminders|comments|notifications)(\/|$)/;
   const ALLOWED_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
@@ -761,12 +786,14 @@ async function _internalSyncPendingMutations(apiFunction) {
       if (!item || !item.path || typeof item.path !== 'string' || !ALLOWED_MUTATION_PATHS.test(item.path) || !ALLOWED_METHODS.has(item.method)) {
         console.warn('[Offline Sync] Dropping unauthorized/malformed queue mutation:', item?.id, item?.path);
         recordDeadLetterMutation(item, 'Unauthorized or malformed path', 400);
+        if (item?.id) handledIds.add(item.id);
         deadLetteredCount++;
         continue;
       }
       // Strict cross-account & Demo isolation: drop mutations belonging to another account or demo mode
       if (activeIsDemo || item.isDemo === true || (item.userId && activeUserId && item.userId !== activeUserId)) {
         console.warn('[Offline Sync] Dropping cross-account or demo mutation:', item?.id, item?.userId);
+        if (item?.id) handledIds.add(item.id);
         deadLetteredCount++;
         continue;
       }
@@ -787,8 +814,10 @@ async function _internalSyncPendingMutations(apiFunction) {
           // Validation / business error: drop poison pill into dead-letter archive so queue isn't blocked
           console.warn('[Offline Sync] Dropping unprocessable mutation:', item.id, res.error);
           recordDeadLetterMutation(item, res.error, res.status || 422);
+          if (item?.id) handledIds.add(item.id);
           deadLetteredCount++;
         } else {
+          if (item?.id) handledIds.add(item.id);
           syncedCount++;
           if (item.path === '/api/tasks/reorder' && Array.isArray(item.body?.items)) {
             item.body.items.forEach(it => {
@@ -824,14 +853,8 @@ async function _internalSyncPendingMutations(apiFunction) {
           msgStr.includes('NetworkError')
         ));
         if (isNetError) {
-          // Network dropped or transient server/rate-limit failure: preserve this item AND subsequent items in FIFO order
-          const remaining = queue.slice(i);
-          if (typeof localStorage !== 'undefined') {
-            const serializedRemaining = JSON.stringify(remaining);
-            localStorage.setItem(STORAGE_QUEUE_KEY, serializedRemaining);
-            _queueCache = remaining;
-            _queueCacheRaw = serializedRemaining;
-          }
+          // Network dropped or transient server/rate-limit failure: preserve unhandled + newly enqueued items in FIFO order
+          persistRemainingLiveQueue();
           stoppedDueToNetwork = true;
           break;
         }
@@ -851,12 +874,13 @@ async function _internalSyncPendingMutations(apiFunction) {
         // If 4xx client validation or server rejection, archive poison pill in dead-letter store and continue
         console.warn('[Offline Sync] Poison pill archived in Dead-Letter Queue (Client Error / 4xx):', item.id, item.path, 'HTTP status:', err.status || 'Client Error');
         recordDeadLetterMutation(item, err.message, err.status || 400);
+        if (item?.id) handledIds.add(item.id);
         deadLetteredCount++;
       }
     }
 
     if (!stoppedDueToNetwork && !stoppedDueToAuth) {
-      clearPendingMutations();
+      persistRemainingLiveQueue();
       // Clean up in-memory pending flags and DOM badges immediately across all entities
       ['tasks', 'projects', 'comments', 'documents'].forEach(key => {
         if (Array.isArray(state.data?.[key])) {

@@ -1,5 +1,5 @@
 import { state } from '../core/state.js';
-import { choose, esc, icon, avatar, roleName, t, isAdmin, can } from '../core/utils.js';
+import { choose, esc, icon, avatar, roleName, t, isAdmin, can, isSafeMediaUrl } from '../core/utils.js';
 import { canAccessView } from '../core/router.js';
 
 export function navItem(view, label, iconName) {
@@ -18,7 +18,7 @@ export function renderSidebar() {
   return `
     <aside class="sidebar ${state.sidebarOpen ? 'open' : ''}">
       <div class="sidebar-brand">
-        ${state.data?.company?.logoUrl 
+        ${isSafeMediaUrl(state.data?.company?.logoUrl)
           ? `<img src="${esc(state.data?.company?.logoUrl)}" alt="Logo" loading="lazy" decoding="async" style="width:32px;height:32px;object-fit:contain;border-radius:8px;background:var(--surface);flex-shrink:0;" data-img-fallback="sibling" /><span class="brand-mark" style="display:none;">${icon('building', 20)}</span>`
           : `<span class="brand-mark">${icon('building', 20)}</span>`
         }

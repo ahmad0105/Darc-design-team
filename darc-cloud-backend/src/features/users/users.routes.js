@@ -67,6 +67,9 @@ app.use('*', async (c, next) => {
   if (c.get('isDemo')) {
     return c.json({ error: 'غير متاح في بيئة العرض التجريبية.' }, 403);
   }
+  if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && (c.get('isImpersonated') || c.get('impersonatedBy'))) {
+    return c.json({ error: 'لا يمكن تنفيذ هذه العملية أثناء وضع المعاينة الإدارية.' }, 403);
+  }
   const supabase = getDB(c.env);
   if (!supabase) {
     return c.json({ error: 'خدمة قاعدة البيانات غير مهيأة حالياً' }, 503);

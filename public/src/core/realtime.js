@@ -1719,7 +1719,6 @@ export function initRealtimeConnection() {
     _reconnectAttempts = 0;
     enterHibernation('offline');
 
-    if (typeof window.renderApp === 'function') window.renderApp();
     if (typeof window.showToast === 'function') {
       const msg = typeof window.choose === 'function' 
         ? window.choose('أنت في وضع عدم الاتصال (Offline Mode) — يمكنك مواصلة العمل وسيتم الرفع فور عودة الإنترنت', 'Offline Mode — you can continue working, changes will auto-sync on reconnect')

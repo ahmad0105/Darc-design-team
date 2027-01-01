@@ -4961,6 +4961,7 @@ export function startLiveSync() {
           window.location.hash = '#login';
         }
         renderLogin();
+        scheduleNextPoll();
         return;
       }
       scheduleNextPoll();

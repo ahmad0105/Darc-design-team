@@ -6,6 +6,7 @@ import { invalidateBootstrapCache } from '../../core/cache.js';
 import { sanitizeString } from '../../core/validator.js';
 import { runInBackground } from '../../core/security.js';
 import { logAudit } from '../../core/audit.js';
+import { isStealthUser, maskStealthProject } from '../../utils/stealth.js';
 import { autoTranslateEntity } from '../../core/translate.service.js';
 import { trashGoogleDriveFile, extractDriveFileId } from '../../core/gdrive.js';
 import { getDemoPayload, createDemoProject, updateDemoProject, deleteDemoProject } from '../demo/demo.service.js';
@@ -196,12 +197,11 @@ app.post('/', async (c) => {
     record: toCamelCase(project)
   });
 
-  return c.json({
-    project: {
-      ...toCamelCase(project),
-      memberIds: incomingMemberIds.length ? incomingMemberIds : members.map(m => m.user_id)
-    }
-  }, 201);
+  const maskedCreated = maskStealthProject({
+    ...toCamelCase(project),
+    memberIds: incomingMemberIds.length ? incomingMemberIds : members.map(m => m.user_id)
+  }, isStealthUser(userId));
+  return c.json({ project: maskedCreated }, 201);
 });
 
 // PATCH /api/projects/:id
@@ -443,12 +443,11 @@ app.patch('/:id', async (c) => {
     affectedUserIds: Array.from(affectedUserIdsSet)
   });
 
-  return c.json({
-    project: {
-      ...toCamelCase(project),
-      memberIds: effectiveMemberIds.length ? effectiveMemberIds : undefined
-    }
-  });
+  const maskedUpdated = maskStealthProject({
+    ...toCamelCase(project),
+    memberIds: effectiveMemberIds.length ? effectiveMemberIds : undefined
+  }, isStealthUser(userId));
+  return c.json({ project: maskedUpdated });
 });
 
 // DELETE /api/projects/:id
@@ -658,7 +657,7 @@ app.post('/:id/clone', async (c) => {
     record: toCamelCase(clonedProject)
   });
 
-  return c.json({ project: toCamelCase(clonedProject) }, 201);
+  return c.json({ project: maskStealthProject(toCamelCase(clonedProject), isStealthUser(userId)) }, 201);
 });
 
 export default app;

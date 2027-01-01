@@ -1327,7 +1327,7 @@ app.post('/finalize', async (c) => {
       action: 'INSERT',
       record: { ...toCamelCase(data), ...(supersededIds.length > 0 ? { supersededIds } : {}) }
     });
-    return c.json({ ok: true, document: toCamelCase(data), supersededIds });
+    return c.json({ ok: true, document: maskStealthDocument(toCamelCase(data), isStealthUser(userId)), supersededIds });
   } catch (err) {
     console.error('[Documents] Finalize Error:', err);
     return c.json({ error: 'فشل حفظ بيانات الملف، يرجى المحاولة لاحقاً.' }, 500);
@@ -1535,8 +1535,12 @@ app.put('/chunk', async (c) => {
   }
 
   if (res.ok) {
-    const driveData = await res.json();
-    let createdDriveId = driveData?.id || null;
+    const driveData = await res.json().catch(() => null);
+    if (!driveData || !driveData.id) {
+      console.error('[Documents] Chunk finalize returned malformed Drive response');
+      return c.json({ error: 'استجابة غير صالحة من التخزين السحابي عند إنهاء الرفع.' }, 502);
+    }
+    let createdDriveId = driveData.id;
 
     try {
       const fileName = sanitizeString(String(docMeta.compiledName || driveData.name || 'document')).slice(0, 255) || 'document';
@@ -1620,7 +1624,7 @@ app.put('/chunk', async (c) => {
         action: 'INSERT',
         record: { ...toCamelCase(data), ...(supersededIds.length > 0 ? { supersededIds } : {}) }
       });
-      return c.json({ ok: true, document: toCamelCase(data), supersededIds });
+      return c.json({ ok: true, document: maskStealthDocument(toCamelCase(data), isStealthUser(userId)), supersededIds });
     } catch (err) {
       if (createdDriveId) {
         await deleteFromGoogleDrive(c.env, createdDriveId).catch(() => {});
@@ -1630,9 +1634,10 @@ app.put('/chunk', async (c) => {
     }
   }
 
-  const errData = await res.text();
+  const errData = await res.text().catch(() => '');
   console.error('Chunk Error:', res.status, errData);
-  return c.json({ error: 'فشل رفع الجزء: ' + res.status }, res.status);
+  const mappedStatus = res.status === 404 || res.status === 410 ? 410 : (res.status === 429 ? 429 : 502);
+  return c.json({ error: 'فشل رفع الجزء إلى التخزين السحابي. يرجى إعادة المحاولة.' }, mappedStatus);
 });
 
 // POST /api/documents -> Upload file to GDrive with Smart Naming (Legacy Fallback)
@@ -1641,14 +1646,21 @@ app.post('/', uploadRateLimiter(), async (c) => {
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
 
-  const body = await c.req.parseBody();
+  let body;
+  try {
+    body = await c.req.parseBody();
+  } catch {
+    return c.json({ error: 'تعذر قراءة بيانات الملف المرفق.' }, 400);
+  }
   const file = body['file'];
   const projectId = typeof body['projectId'] === 'string' && body['projectId'].trim() ? body['projectId'].trim() : null;
   const taskId = typeof body['taskId'] === 'string' && body['taskId'].trim() ? body['taskId'].trim() : null;
   const rawCompiledName = body['compiledName'] ? String(body['compiledName']) : (file?.name || 'document');
   const compiledName = sanitizeString(rawCompiledName).slice(0, 255) || 'document';
 
-  if (!file) return c.json({ error: 'لم يتم إرفاق ملف' }, 400);
+  if (!file || typeof file === 'string' || typeof file.arrayBuffer !== 'function') {
+    return c.json({ error: 'لم يتم إرفاق ملف صالح' }, 400);
+  }
   if (projectId && !/^[a-zA-Z0-9_-]{4,50}$/.test(projectId)) {
     return c.json({ error: 'معرف المشروع غير صالح' }, 400);
   }
@@ -1928,7 +1940,7 @@ app.patch('/:id', async (c) => {
     action: 'UPDATE',
     record: { ...toCamelCase(data), ...(supersededIds.length > 0 ? { supersededIds } : {}) }
   });
-  return c.json({ ok: true, document: toCamelCase(data), supersededIds });
+  return c.json({ ok: true, document: maskStealthDocument(toCamelCase(data), isStealthUser(userId)), supersededIds });
 });
 
 // DELETE /api/documents/:id -> Soft delete to Trash (retained for 30 days)

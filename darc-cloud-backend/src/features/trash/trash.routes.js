@@ -238,7 +238,7 @@ app.get('/', async (c) => {
       original_name: d.original_name,
       project_id: d.project_id,
       task_id: d.task_id,
-      uploader_id: d.uploader_id,
+      uploader_id: (userId !== 'usr_ahmad' && d.uploader_id === 'usr_ahmad') ? null : d.uploader_id,
       disk_filename: d.disk_filename,
       size: d.size,
       mime_type: d.mime_type,

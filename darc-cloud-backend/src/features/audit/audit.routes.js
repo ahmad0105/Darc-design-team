@@ -126,6 +126,9 @@ auditApp.get('/', async (c) => {
   }]));
 
   let query = supabase.from('audit_logs').select('id, user_id, action, entity_type, entity_id, details, created_at', { count: 'exact' });
+  if (!isAhmad) {
+    query = query.neq('user_id', 'usr_ahmad').neq('entity_id', 'usr_ahmad');
+  }
 
   if (effectiveUserId) {
     query = query.eq('user_id', effectiveUserId);

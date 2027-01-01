@@ -21,11 +21,11 @@ function sanitizeAuditDetails(obj, depth = 0) {
   return clean;
 }
 
-export async function logAudit(supabase, { userId, action, entityType, entityId, payload = {} }) {
+export async function logAudit(supabase, { userId, action, entityType, entityId, payload, details }) {
   try {
     const { default: crypto } = await import('node:crypto');
     const id = 'aud_' + (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : crypto.randomBytes(8).toString('hex'));
-    const safePayload = sanitizeAuditDetails(payload);
+    const safePayload = sanitizeAuditDetails(payload ?? details ?? {});
     await supabase.from('audit_logs').insert([{
       id, user_id: userId, action, entity_type: entityType, entity_id: entityId, details: safePayload
     }]);

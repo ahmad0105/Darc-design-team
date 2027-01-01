@@ -68,9 +68,13 @@ export async function hasPermission(supabase, userId, baseRoleId, permission, pr
     // 1. Check if user is the project manager in projects table (no created_by column in schema)
     const { data: proj } = await supabase
       .from('projects')
-      .select('manager_id')
+      .select('manager_id, deleted_at')
       .eq('id', projectId)
       .maybeSingle();
+
+    if (proj && proj.deleted_at) {
+      return false;
+    }
 
     if (proj && proj.manager_id === userId) {
       activeRoleId = 'project_manager';
@@ -113,13 +117,14 @@ export async function isProjectVisible(supabase, userId, baseRoleId, projectId) 
   const role = await getCachedRole(supabase, baseRoleId);
   if (role?.id === 'portfolio_manager' || role?.permissions?.includes('*') || role?.permissions?.includes('view_all_projects')) return true;
 
-  // Check if project manager
+  // Check if project manager (fail closed if soft-deleted)
   const { data: proj } = await supabase
     .from('projects')
-    .select('manager_id')
+    .select('manager_id, deleted_at')
     .eq('id', projectId)
     .maybeSingle();
 
+  if (proj && proj.deleted_at) return false;
   if (proj && proj.manager_id === userId) return true;
 
   // Check membership
