@@ -15,7 +15,7 @@
   "dependencies": {
     "@simplewebauthn/server": "^14.2.0",
     "@supabase/supabase-js": "^2.115.0",
-    "hono": "^4.13.7"
+    "hono": "^5.0.6"
   },
   "devDependencies": {
     "wrangler": "^4.129.0"
