@@ -73,9 +73,10 @@ export function openProjectModal(project = null) {
     </header>
   `;
 
+  const canManageMembers = !project || isAdmin() || can('manage_project_members', project.id);
   const form = `
     <form id="project-form" data-project-id="${esc(project?.id || '')}">
-      <input type="hidden" name="memberIds" id="project-members-input" value="${esc(JSON.stringify(currentMemberIds))}" />
+      ${canManageMembers ? `<input type="hidden" name="memberIds" id="project-members-input" value="${esc(JSON.stringify(currentMemberIds))}" />` : ''}
       <input type="hidden" name="code" id="project-code-input" value="${esc(defaultCode)}" />
       <input type="hidden" name="lifecycle" id="project-lifecycle-input" value="${esc(activeLifecycle)}" />
       <input type="hidden" name="priority" id="project-priority-input" value="${esc(activePriority)}" />
@@ -101,6 +102,7 @@ export function openProjectModal(project = null) {
         </div>
       </section>
 
+      ${canManageMembers ? `
       <!-- Card 2: Management & Team -->
       <section class="task-modal-card">
         <div class="task-modal-card-title" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -126,6 +128,7 @@ export function openProjectModal(project = null) {
           </div>
         </div>
       </section>
+      ` : ''}
 
       <!-- Card 3: Schedule -->
       <section class="task-modal-card" style="margin-bottom:0;">
@@ -149,7 +152,7 @@ export function openProjectModal(project = null) {
   const stickyFooter = `
     <footer class="task-modal-sticky-footer">
       <div>
-        ${project && (can('delete_projects') || isAdmin()) ? `
+        ${project && (can('delete_projects', project.id) || isAdmin()) ? `
           <button type="button" class="btn btn-ghost btn-sm" data-action="delete-project" data-project-id="${esc(project.id)}" style="color:var(--red);display:inline-flex;align-items:center;gap:6px;" title="${choose('حذف المشروع ونقله لسلة المهملات', 'Delete project and move to trash')}">
             ${icon('trash', 14)} <span>${choose('حذف المشروع', 'Delete Project')}</span>
           </button>

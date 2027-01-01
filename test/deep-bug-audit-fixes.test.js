@@ -181,14 +181,18 @@ test('Runtime #1 & #2 & #8: trash.routes.js returns 502 with actual counts when 
     assert.equal(purgeRes.deletedTasksCount, 0);
     assert.equal(db._tables.tasks.length, 1);
 
-    // 3. POST /api/trash/cleanup denies viewer (403) and allows manage_trash role
+    // 3. POST /api/trash/cleanup denies viewer (403) and non-admin manage_trash (403); only global admin reaches purgeExpiredTrash
     const viewerApp = mount('/api/trash', trashApp, { userId: 'usr_v', roleId: 'viewer', db });
     const denied = await viewerApp.request('http://localhost/api/trash/cleanup', { method: 'POST', body: JSON.stringify({ days: 30 }) });
     assert.equal(denied.status, 403);
 
     const mgrApp = mount('/api/trash', trashApp, { userId: 'usr_tm', roleId: 'trash_mgr', db });
-    const allowedAttempt = await mgrApp.request('http://localhost/api/trash/cleanup', { method: 'POST', body: JSON.stringify({ days: 30 }) });
-    assert.equal(allowedAttempt.status, 500, 'manage_trash passes RBAC (403 avoided) and reaches purgeExpiredTrash failure');
+    const mgrDenied = await mgrApp.request('http://localhost/api/trash/cleanup', { method: 'POST', body: JSON.stringify({ days: 30 }) });
+    assert.equal(mgrDenied.status, 403, 'Non-admin manage_trash must be denied /cleanup (global admin only)');
+
+    const adminApp = mount('/api/trash', trashApp, { userId: 'usr_admin_test', roleId: 'admin', db });
+    const allowedAttempt = await adminApp.request('http://localhost/api/trash/cleanup', { method: 'POST', body: JSON.stringify({ days: 30 }) });
+    assert.equal(allowedAttempt.status, 500, 'Global admin passes RBAC and reaches purgeExpiredTrash failure');
   } finally {
     globalThis.fetch = origFetch;
   }

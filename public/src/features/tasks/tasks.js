@@ -1,7 +1,7 @@
 
 import { state } from '../../core/state.js';
 import { api } from '../../core/api.js';
-import { getTaskStatusStyle, esc, choose, avatar, icon, can, isAdmin, t, statusText, formatDateTime, getActiveCalendarSystem, isOverdue, isDueSoon, getTaskDueTier, priorityText, dateLabel, isTaskAssignedToUser, canUserMoveTask, setSavedTaskSort, normalizeArabic } from '../../core/utils.js';
+import { getTaskStatusStyle, esc, choose, avatar, icon, can, isAdmin, canRenameDocument, canDeleteDocument, t, statusText, formatDateTime, getActiveCalendarSystem, isOverdue, isDueSoon, getTaskDueTier, priorityText, dateLabel, isTaskAssignedToUser, canUserMoveTask, setSavedTaskSort, normalizeArabic } from '../../core/utils.js';
 import { showToast, modalShell, closeModal } from '../../shared/ui.js';
 import { isDemoSession } from '../../core/realtime.js';
 import { renderDocThumbnail } from '../documents/doc-helpers.js';
@@ -1063,8 +1063,8 @@ export function renderTaskDocuments(task) {
             <option value="superseded" ${doc.status === 'superseded' ? 'selected' : ''}>${choose('ملغى', 'Superseded')}</option>
           </select>
         ` : ''}
-        ${(canManageDocs && (can('upload_documents') || isAdmin())) ? `<button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="rename-doc" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:34px;min-height:34px;" title="${choose('إعادة تسمية', 'Rename')}">${icon('edit', 14)}</button>` : ''}
-        ${(canManageDocs && (can('delete_documents') || isAdmin())) ? `<button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="delete-doc" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:34px;min-height:34px;color:var(--red);" title="${choose('حذف', 'Delete')}">${icon('trash', 14)}</button>` : ''}
+        ${canRenameDocument(doc) ? `<button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="rename-doc" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:34px;min-height:34px;" title="${choose('إعادة تسمية', 'Rename')}">${icon('edit', 14)}</button>` : ''}
+        ${canDeleteDocument(doc) ? `<button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="delete-doc" data-doc-id="${esc(doc.id)}" style="padding:6px;min-width:34px;min-height:34px;color:var(--red);" title="${choose('حذف', 'Delete')}">${icon('trash', 14)}</button>` : ''}
       </div>
     </div>
   `).join('')}</div>`;

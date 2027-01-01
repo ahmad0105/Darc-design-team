@@ -13,7 +13,7 @@ export function canAccessView(view) {
   if (view === 'dashboard') return can('view_dashboard');
   if (view === 'projects' || view === 'project-detail') return can('view_projects');
   if (view === 'tasks') return can('create_tasks') || can('edit_tasks') || can('delete_tasks') || can('assign_tasks') || can('review_tasks') || can('approve_tasks') || can('manage_reminders') || can('view_projects') || isAdmin();
-  if (view === 'documents') return can('upload_documents') || can('delete_documents') || isAdmin();
+  if (view === 'documents') return can('upload_documents') || can('delete_documents') || can('view_projects') || can('review_tasks') || can('approve_tasks') || can('edit_tasks') || isAdmin();
   if (view === 'templates') return can('manage_templates') || isAdmin();
   if (view === 'team') return isAdmin() || can('manage_users');
   if (view === 'reports') return can('view_reports') || isAdmin();

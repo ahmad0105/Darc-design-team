@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
-import { hasPermission, isProjectVisible } from '../../utils/permissions.js';
+import { hasPermission, isProjectVisible, isGlobalAdmin } from '../../utils/permissions.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { createNotification, createBatchNotifications } from '../notifications/notifications.service.js';
 import { invalidateBootstrapCache, getCachedRoles } from '../../core/cache.js';
@@ -110,7 +110,9 @@ async function validateActiveUsers(supabase, userIds = [], projectId = null) {
 }
 
 async function canApproveTaskCompletion(supabase, userId, roleId, projectId, taskApproverId = null) {
-  if (roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad') return true;
+  if (isGlobalAdmin(userId, roleId)) return true;
+  const visible = await isProjectVisible(supabase, userId, roleId, projectId);
+  if (!visible) return false;
   if (taskApproverId && taskApproverId === userId) return true;
   return await hasPermission(supabase, userId, roleId, 'approve_tasks', projectId);
 }
@@ -633,21 +635,30 @@ app.patch('/reorder', async (c) => {
   const taskMap = new Map(activeTasks.map(t => [t.id, t]));
   const activeProjectIds = Array.from(activeProjectMap.keys());
 
-  // 2. Anti-N+1: Batch check project visibility and editing permissions
+  // 2. Anti-N+1: Batch check project visibility AND editing permissions
   const projectEditAllowed = new Map();
-  const isGlobalAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
+  const projectVisibleAllowed = new Map();
+  const callerIsGlobalAdmin = isGlobalAdmin(userId, roleId);
 
-  if (isGlobalAdmin) {
-    for (const pid of activeProjectIds) projectEditAllowed.set(pid, true);
+  if (callerIsGlobalAdmin) {
+    for (const pid of activeProjectIds) {
+      projectEditAllowed.set(pid, true);
+      projectVisibleAllowed.set(pid, true);
+    }
   } else {
     const roles = await getCachedRoles(supabase);
     const roleMap = new Map((roles || []).map(r => [r.id, r]));
     const baseRole = roleMap.get(roleId);
     const hasGlobalManage = roleId === 'portfolio_manager' ||
-      Boolean(baseRole?.permissions?.includes('*') || baseRole?.permissions?.includes('manage_projects') || baseRole?.permissions?.includes('edit_projects'));
+      Boolean(baseRole?.permissions?.includes('*') || baseRole?.permissions?.includes('manage_projects'));
+    const hasGlobalViewAll = hasGlobalManage || roleId === 'account_permissions_manager' ||
+      Boolean(baseRole?.permissions?.includes('view_all_projects'));
 
     if (hasGlobalManage) {
-      for (const pid of activeProjectIds) projectEditAllowed.set(pid, true);
+      for (const pid of activeProjectIds) {
+        projectEditAllowed.set(pid, true);
+        projectVisibleAllowed.set(pid, true);
+      }
     } else {
       const { data: memberships } = activeProjectIds.length > 0
         ? await supabase
@@ -660,24 +671,25 @@ app.patch('/reorder', async (c) => {
       const memberRoleMap = new Map((memberships || []).map(m => [m.project_id, m.role_id]));
 
       for (const pid of activeProjectIds) {
-        if (activeProjectMap.get(pid)?.manager_id === userId) {
+        const isMgr = activeProjectMap.get(pid)?.manager_id === userId;
+        const memberRoleId = memberRoleMap.get(pid);
+        const isVis = hasGlobalViewAll || isMgr || Boolean(memberRoleId);
+        projectVisibleAllowed.set(pid, isVis);
+        if (isMgr) {
           projectEditAllowed.set(pid, true);
+        } else if (memberRoleId) {
+          const mRole = roleMap.get(memberRoleId);
+          const perms = mRole?.permissions || [];
+          const canEdit = perms.includes('*') || ['manage_tasks', 'edit_tasks', 'edit_task'].some(p => perms.includes(p));
+          projectEditAllowed.set(pid, canEdit);
         } else {
-          const memberRoleId = memberRoleMap.get(pid);
-          if (memberRoleId) {
-            const mRole = roleMap.get(memberRoleId);
-            const perms = mRole?.permissions || [];
-            const canEdit = perms.includes('*') || ['manage_tasks', 'edit_tasks', 'edit_task'].some(p => perms.includes(p));
-            projectEditAllowed.set(pid, canEdit);
-          } else {
-            projectEditAllowed.set(pid, false);
-          }
+          projectEditAllowed.set(pid, false);
         }
       }
     }
   }
 
-  // Enforce permission check across all requested active tasks before mutating
+  // Enforce visibility + permission check across all requested active tasks before mutating
   const unauthorizedIds = [];
   const plannedStatusMap = new Map();
   const depCheckIds = new Set();
@@ -690,8 +702,9 @@ app.patch('/reorder', async (c) => {
     const existingCF = (existing.custom_fields && typeof existing.custom_fields === 'object') ? existing.custom_fields : {};
     const additional = existingCF.additional_assignees || existingCF.additionalAssignees || [];
     const isAdditional = Array.isArray(additional) && additional.includes(userId);
+    const isVisible = projectVisibleAllowed.get(existing.project_id) || false;
     const canEditProject = projectEditAllowed.get(existing.project_id) || false;
-    const canEdit = canEditProject || existing.assignee_id === userId || isAdditional;
+    const canEdit = isVisible && (canEditProject || existing.assignee_id === userId || isAdditional);
     if (!canEdit) {
       unauthorizedIds.push(item.id);
       continue;
@@ -913,8 +926,21 @@ app.patch('/:id', async (c) => {
   const isAdditional = Array.isArray(additional) && additional.includes(userId);
 
   const isVisible = await isProjectVisible(supabase, userId, roleId, task.project_id);
-  const hasManagerEdit = (roleId === 'admin' || userId === 'usr_ahmad') || (await hasPermission(supabase, userId, roleId, 'edit_tasks', task.project_id));
-  const canEdit = isVisible && (hasManagerEdit || task.assignee_id === userId || isAdditional);
+  const callerIsGlobalAdmin = isGlobalAdmin(userId, roleId);
+  const [hasTaskEdit, hasAssignPerm, hasProjectEditPerm, hasMemberManagePerm, hasApprovePerm] = callerIsGlobalAdmin
+    ? [true, true, true, true, true]
+    : await Promise.all([
+        hasPermission(supabase, userId, roleId, 'edit_tasks', task.project_id),
+        hasPermission(supabase, userId, roleId, 'assign_tasks', task.project_id),
+        hasPermission(supabase, userId, roleId, 'edit_projects', task.project_id),
+        hasPermission(supabase, userId, roleId, 'manage_project_members', task.project_id),
+        hasPermission(supabase, userId, roleId, 'approve_tasks', task.project_id)
+      ]);
+  // Management/assignment guard: plain `edit_tasks` (held by team_member) must NEVER unlock
+  // reassignment, self-approver assignment, weights, templates, parent links, or dependencies.
+  const hasManagerEdit = callerIsGlobalAdmin || hasAssignPerm || hasProjectEditPerm || hasMemberManagePerm;
+  const canAssignApprover = callerIsGlobalAdmin || hasApprovePerm || hasProjectEditPerm || hasMemberManagePerm;
+  const canEdit = isVisible && (hasTaskEdit || hasManagerEdit || task.assignee_id === userId || isAdditional);
 
   if (!canEdit) {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لهذه العملية' }, 403);
@@ -947,8 +973,11 @@ app.patch('/:id', async (c) => {
     const valInBody = body[camel] !== undefined ? body[camel] : body[snake];
     if (valInBody !== undefined) {
       let val = valInBody;
-      // Protected fields: only managers with edit_tasks can reassign, reparent, change template, or adjust weights
+      // Protected fields: require management/assignment permission (never plain edit_tasks)
       if (!hasManagerEdit && ['assignee_id', 'reviewer_id', 'approver_id', 'weight', 'parent_task_id', 'template_id'].includes(snake)) {
+        continue;
+      }
+      if (snake === 'approver_id' && !canAssignApprover) {
         continue;
       }
       if (['start_date', 'due_date'].includes(snake)) {
@@ -1194,11 +1223,8 @@ app.delete('/:id', async (c) => {
   if (!task) return c.json({ error: 'المهمة غير موجودة' }, 404);
 
   const isVisible = await isProjectVisible(supabase, userId, roleId, task.project_id);
-  const canDelete = (roleId === 'admin' || userId === 'usr_ahmad') ||
-    (isVisible && (
-      (await hasPermission(supabase, userId, roleId, 'delete_tasks', task.project_id)) ||
-      (await hasPermission(supabase, userId, roleId, 'edit_tasks', task.project_id))
-    ));
+  const canDelete = isGlobalAdmin(userId, roleId) ||
+    (isVisible && (await hasPermission(supabase, userId, roleId, 'delete_tasks', task.project_id)));
 
   if (!canDelete) {
     return c.json({ error: 'لا تملك الصلاحية المطلوبة لهذه العملية' }, 403);
@@ -1307,6 +1333,9 @@ app.post('/:id/comments', async (c) => {
   const { data: task } = await supabase.from('tasks').select('project_id, title_ar, assignee_id').eq('id', taskId).is('deleted_at', null).maybeSingle();
   if (!task || !(await isProjectVisible(supabase, userId, roleId, task.project_id))) {
     return c.json({ error: 'غير مصرح' }, 403);
+  }
+  if (roleId === 'viewer') {
+    return c.json({ error: 'حساب المشاهد (Viewer) للقراءة فقط ولا يمكنه إضافة تعليقات.' }, 403);
   }
 
   const content = sanitizeString(String(body.content || '')).slice(0, 5000);

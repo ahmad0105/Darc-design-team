@@ -1,6 +1,8 @@
 const DEFAULT_PERMISSIONS_CATALOG = [
   // 🏢 المشاريع والفرق (Projects & Teams)
   { id: 'view_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'عرض المشاريع', nameEn: 'View Projects' },
+  { id: 'view_all_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'عرض كافة مشاريع المنظمة', nameEn: 'View All Organization Projects' },
+  { id: 'manage_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'إدارة كافة مشاريع المنظمة', nameEn: 'Manage All Organization Projects' },
   { id: 'create_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'إنشاء المشاريع', nameEn: 'Create Projects' },
   { id: 'edit_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'تعديل المشاريع', nameEn: 'Edit Projects' },
   { id: 'delete_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'حذف المشاريع', nameEn: 'Delete Projects' },

@@ -75,10 +75,16 @@ syncApp.get('/delta', async (c) => {
   const effectiveSinceIso = new Date(Math.max(0, safeSinceMs - CLOCK_OVERLAP_MS)).toISOString();
   const isAdmin = isGlobalAdminUser(userId, roleId);
   const isAhmad = userId === 'usr_ahmad';
+  let canViewAll = isAdmin || roleId === 'portfolio_manager' || roleId === 'account_permissions_manager';
+  if (!canViewAll && roleId) {
+    const { data: roleRow } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
+    const rPerms = Array.isArray(roleRow?.permissions) ? roleRow.permissions : [];
+    canViewAll = rPerms.includes('*') || rPerms.includes('view_all_projects') || rPerms.includes('manage_projects');
+  }
 
   // 1. Resolve authoritative live project visibility for this user (enables instant revocation pruning)
   let authorizedProjectIds = [];
-  if (isAdmin) {
+  if (canViewAll) {
     const { data: activeProjects, error: projErr } = await supabase
       .from('projects')
       .select('id')

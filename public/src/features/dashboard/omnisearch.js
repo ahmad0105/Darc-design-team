@@ -286,7 +286,7 @@ export function renderOmnisearchResults(rawQuery) {
   }
 
   // 4. Team Members (Only if permitted)
-  if (results.length < 20 && (isAdmin() || can('manage_users'))) {
+  if (results.length < 20 && (isAdmin() || can('manage_users') || can('manage_existing_account_permissions'))) {
     const users = state.data?.users || [];
     for (const u of users) {
       if (results.length >= 20) break;

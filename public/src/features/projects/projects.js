@@ -1,7 +1,7 @@
 
 import { state } from '../../core/state.js';
 import { api } from '../../core/api.js';
-import { choose, esc, icon, avatar, statusText, t, can, isAdmin, roleName, sanitizeForSpreadsheet, formatReportDate, formatReportTime, dateLabel, isOverdue, parseEndOfDay, getCompanyBranding, exportXLS, normalizeArabic } from '../../core/utils.js';
+import { choose, esc, icon, avatar, statusText, t, can, isAdmin, canRenameDocument, canDeleteDocument, roleName, sanitizeForSpreadsheet, formatReportDate, formatReportTime, dateLabel, isOverdue, parseEndOfDay, getCompanyBranding, exportXLS, normalizeArabic } from '../../core/utils.js';
 import { showToast, modalShell, closeModal } from '../../shared/ui.js';
 import { refreshView } from '../../core/router.js';
 import { renderTaskSortSelect, getSavedTaskSort, renderTimeline, renderBoard } from '../tasks/tasks.js';
@@ -658,8 +658,8 @@ export function renderProjectDetail() {
       const sizeMB = doc.size > 1024 * 1024
         ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB'
         : Math.round((doc.size || 0) / 1024) + ' KB';
-      const canDeleteDoc = userIsAdmin || can('delete_documents') || doc.uploaderId === currentUserId;
-      const canRenameDoc = userIsAdmin || can('upload_documents') || can('edit_tasks') || doc.uploaderId === currentUserId;
+      const canDeleteDoc = canDeleteDocument(doc);
+      const canRenameDoc = canRenameDocument(doc);
 
       return `
                     <tr data-doc-id="${esc(doc.id)}">
@@ -805,13 +805,13 @@ export function renderProjectDetail() {
       <div class="project-hero-score">
         <strong>${Math.max(0, Math.min(100, Number(project.progress) || 0))}%</strong>
         <span>${t('weightedProgress')}</span>
-        ${(can('edit_projects') || can('create_projects') || can('delete_projects') || can('view_reports') || isAdmin()) ? `
+        ${(can('edit_projects', project.id) || can('create_projects') || can('delete_projects', project.id) || can('export_reports', project.id) || isAdmin()) ? `
           <div style="position:relative;margin-top:11px;width:100%">
             <button class="btn btn-soft btn-sm" data-action="toggle-project-menu" style="width:100%">${icon('more', 15)} ${choose('خيارات', 'Options')}</button>
             <div id="project-menu" class="dropdown-menu" style="display:none;position:absolute;top:100%;${state.lang === 'ar' ? 'right:0;left:auto;' : 'left:0;right:auto;'};background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,0.1);z-index:100;min-width:220px;max-width:min(280px,calc(100vw - 36px));padding:5px;margin-top:5px;text-align:start">
-              ${(can('edit_projects') || isAdmin()) ? `<button class="menu-item" data-action="edit-project" data-project-id="${esc(project.id)}" style="display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px;border:0;background:0;cursor:pointer;font-size:13px">${icon('edit', 14)} ${t('edit')}</button>` : ''}
+              ${(can('edit_projects', project.id) || isAdmin()) ? `<button class="menu-item" data-action="edit-project" data-project-id="${esc(project.id)}" style="display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px;border:0;background:0;cursor:pointer;font-size:13px">${icon('edit', 14)} ${t('edit')}</button>` : ''}
               ${(can('create_projects') || isAdmin()) ? `<button class="menu-item" data-action="clone-project" data-project-id="${esc(project.id)}" style="display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px;border:0;background:0;cursor:pointer;font-size:13px">${icon('document', 14)} ${choose('استنساخ المشروع', 'Clone Project')}</button>` : ''}
-              ${(can('export_reports') || isAdmin()) ? `
+              ${(can('export_reports', project.id) || isAdmin()) ? `
                 <button class="menu-item" data-action="export-project-pdf" data-project-id="${esc(project.id)}" style="display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px;border:0;background:0;cursor:pointer;font-size:13px;color:var(--brand-teal);font-weight:600;">
                   ${icon('printer', 14)} ${choose('تقرير تنفيذي معتمد (PDF)', 'Executive Report (PDF)')}
                 </button>
@@ -822,7 +822,7 @@ export function renderProjectDetail() {
                   ${icon('document', 14)} ${choose('تصدير بيانات المهام (Excel)', 'Export Tasks (Excel)')}
                 </button>
               ` : ''}
-              ${(can('delete_projects') || isAdmin()) ? `<button class="menu-item" data-action="delete-project" data-project-id="${esc(project.id)}" style="display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px;border:0;background:0;cursor:pointer;font-size:13px;color:var(--red)">${icon('trash', 14)} ${choose('حذف المشروع', 'Delete Project')}</button>` : ''}
+              ${(can('delete_projects', project.id) || isAdmin()) ? `<button class="menu-item" data-action="delete-project" data-project-id="${esc(project.id)}" style="display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px;border:0;background:0;cursor:pointer;font-size:13px;color:var(--red)">${icon('trash', 14)} ${choose('حذف المشروع', 'Delete Project')}</button>` : ''}
             </div>
           </div>
         ` : ''}

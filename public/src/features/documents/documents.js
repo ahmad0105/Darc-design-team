@@ -12,6 +12,8 @@ import {
   statusText, 
   can, 
   isAdmin, 
+  canRenameDocument,
+  canDeleteDocument,
   getFileFormatInfo, 
   extractDrawingVersion, 
   detectDocumentDiscipline, 
@@ -289,8 +291,8 @@ function renderDocumentsGrid(docs, projects, tasks, canManageStatus, userIsAdmin
         const sizeFormatted = doc.size > 1024 * 1024
           ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB'
           : Math.round((doc.size || 0) / 1024) + ' KB';
-        const canDeleteDoc = userIsAdmin || can('delete_documents') || doc.uploaderId === currentUserId;
-        const canRenameDoc = userIsAdmin || can('upload_documents') || can('edit_tasks') || doc.uploaderId === currentUserId;
+        const canDeleteDoc = canDeleteDocument(doc);
+        const canRenameDoc = canRenameDocument(doc);
         const shareLink = getDocumentShareableLink(doc);
 
         return `
@@ -490,8 +492,8 @@ function renderDocumentsTable(docs, projects, tasks, canManageStatus, userIsAdmi
               const sizeMB = doc.size > 1024 * 1024
                 ? (doc.size / (1024 * 1024)).toFixed(1) + ' MB'
                 : Math.round((doc.size || 0) / 1024) + ' KB';
-              const canDeleteDoc = userIsAdmin || can('delete_documents') || doc.uploaderId === currentUserId;
-              const canRenameDoc = userIsAdmin || can('upload_documents') || can('edit_tasks') || doc.uploaderId === currentUserId;
+              const canDeleteDoc = canDeleteDocument(doc);
+              const canRenameDoc = canRenameDocument(doc);
               const shareLink = getDocumentShareableLink(doc);
 
               return `

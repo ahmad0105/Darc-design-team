@@ -13,7 +13,7 @@ export function renderSidebarBackdrop() {
 
 export function renderSidebar() {
   const user = state.data?.user || {};
-  const hasAdminRights = isAdmin() || can('manage_settings') || can('manage_roles') || can('manage_users') || can('manage_trash') || can('view_audit_logs') || can('manage_templates');
+  const hasAdminRights = isAdmin() || can('manage_settings') || can('manage_roles') || can('manage_users') || can('manage_existing_account_permissions') || can('view_user_activity') || can('manage_trash') || can('view_audit_logs') || can('manage_templates');
 
   return `
     <aside class="sidebar ${state.sidebarOpen ? 'open' : ''}">

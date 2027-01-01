@@ -480,7 +480,7 @@ function renderAuditDetails(log) {
 }
 
 export function exportAuditLogsXLS(logs = null) {
-  if (!can('view_audit_logs') && !isAdmin()) {
+  if (!isAdmin() && !(can('view_audit_logs') && can('export_reports'))) {
     showToast(choose('ليس لديك صلاحية لتصدير سجل الرقابة.', 'You do not have permission to export audit logs.'), true);
     return;
   }
@@ -1420,17 +1420,23 @@ export function renderSettings() {
                     ${canManageExisting ? `
                       <td>
                         <div class="role-actions">
-                          ${isAhmad ? `
-                            <button class="btn btn-soft btn-sm" data-action="open-user" data-user-id="${esc(user.id)}">${t('edit')}</button>
-                          ` : `
-                            <button class="btn btn-soft btn-sm" data-action="open-user" data-user-id="${esc(user.id)}">${t('edit')}</button>
-                            ${user.id !== state.data?.user?.id ? `
-                              <button class="btn btn-soft btn-sm" data-action="force-password-user" data-user-id="${esc(user.id)}" title="${user.status === 'pending' ? choose('تفعيل الحساب يدوياً', 'Activate manually') : choose('تغيير كلمة المرور', 'Change password')}">${icon(user.status === 'pending' ? 'check' : 'settings', 13)}</button>
-                              ${canImpersonate ? `<button class="btn btn-soft btn-sm" data-action="impersonate-user" data-user-id="${esc(user.id)}" title="${choose('دخول كـ هذا الحساب', 'Impersonate this account')}">${icon('user', 13)}</button>` : ''}
-                            ` : ''}
-                            ${user.id !== state.data?.user?.id && user.email ? `<button class="btn btn-ghost btn-sm" data-action="invite-user" data-user-id="${esc(user.id)}">${icon('send', 13)}</button>` : ''}
-                            ${user.id !== state.data?.user?.id ? `<button class="btn btn-danger btn-sm" data-action="deactivate-user" data-user-id="${esc(user.id)}">${icon('trash', 13)}</button>` : ''}
-                          `}
+                          ${(() => {
+                            const isTargetPrivileged = ['admin', 'owner', 'superadmin'].includes(user.roleId) || isAhmad;
+                            const isSelf = user.id === state.data?.user?.id;
+                            const canEditRow = isAdmin() || (!isTargetPrivileged && !isSelf);
+                            if (isAhmad) {
+                              return canEditRow ? `<button class="btn btn-soft btn-sm" data-action="open-user" data-user-id="${esc(user.id)}">${t('edit')}</button>` : '';
+                            }
+                            return `
+                              ${canEditRow ? `<button class="btn btn-soft btn-sm" data-action="open-user" data-user-id="${esc(user.id)}">${t('edit')}</button>` : ''}
+                              ${canManageUsers && !isSelf && canEditRow ? `
+                                <button class="btn btn-soft btn-sm" data-action="force-password-user" data-user-id="${esc(user.id)}" title="${user.status === 'pending' ? choose('تفعيل الحساب يدوياً', 'Activate manually') : choose('تغيير كلمة المرور', 'Change password')}">${icon(user.status === 'pending' ? 'check' : 'settings', 13)}</button>
+                                ${canImpersonate ? `<button class="btn btn-soft btn-sm" data-action="impersonate-user" data-user-id="${esc(user.id)}" title="${choose('دخول كـ هذا الحساب', 'Impersonate this account')}">${icon('user', 13)}</button>` : ''}
+                                ${user.email ? `<button class="btn btn-ghost btn-sm" data-action="invite-user" data-user-id="${esc(user.id)}">${icon('send', 13)}</button>` : ''}
+                                <button class="btn btn-danger btn-sm" data-action="deactivate-user" data-user-id="${esc(user.id)}">${icon('trash', 13)}</button>
+                              ` : ''}
+                            `;
+                          })()}
                         </div>
                       </td>
                     ` : ''}
@@ -1467,8 +1473,8 @@ export function renderSettings() {
                 <div class="role-meta">${(role.permissions || []).includes('*') ? choose('صلاحية كاملة', 'Full access') : `${(role.permissions || []).length} ${t('permissionCount')}`}</div>
               </div>
               <div class="role-actions">
-                <button class="btn btn-soft btn-sm" data-action="open-role" data-role-id="${esc(role.id)}">${icon('edit', 13)} ${t('edit')}</button>
-                ${!role.builtIn ? `<button class="btn btn-danger btn-sm" data-action="delete-role" data-role-id="${esc(role.id)}">${icon('trash', 13)}</button>` : ''}
+                ${(userIsAdmin || (!['admin', 'owner', 'superadmin'].includes(role.id) && role.id !== state.data?.user?.roleId && !(role.permissions || []).includes('*'))) ? `<button class="btn btn-soft btn-sm" data-action="open-role" data-role-id="${esc(role.id)}">${icon('edit', 13)} ${t('edit')}</button>` : ''}
+                ${!role.builtIn && (userIsAdmin || (!['admin', 'owner', 'superadmin'].includes(role.id) && role.id !== state.data?.user?.roleId && !(role.permissions || []).includes('*'))) ? `<button class="btn btn-danger btn-sm" data-action="delete-role" data-role-id="${esc(role.id)}">${icon('trash', 13)}</button>` : ''}
               </div>
             </div>
           `).join('')}
@@ -1786,12 +1792,14 @@ export function renderSettings() {
                 ${icon('refresh', 13)} ${choose('تحميل الأرشيف الكامل', 'Load All History')}
               </button>
             ` : ''}
-            <button class="btn btn-soft btn-sm" data-action="export-audit-xls" title="${choose('تصدير السجل كملف Excel منسق', 'Export as styled Excel file')}">
-              ${icon('download', 13)} ${choose('تصدير Excel', 'Export Excel')}
-            </button>
-            <button class="btn btn-primary btn-sm" data-action="print-audit-pdf" title="${choose('معاينة وطباعة تقرير رسمي وحفظه كـ PDF', 'Print or save executive PDF report')}">
-              ${icon('printer', 13)} ${choose('طباعة تقرير PDF', 'Print / PDF')}
-            </button>
+            ${(userIsAdmin || (can('view_audit_logs') && can('export_reports'))) ? `
+              <button class="btn btn-soft btn-sm" data-action="export-audit-xls" title="${choose('تصدير السجل كملف Excel منسق', 'Export as styled Excel file')}">
+                ${icon('download', 13)} ${choose('تصدير Excel', 'Export Excel')}
+              </button>
+              <button class="btn btn-primary btn-sm" data-action="print-audit-pdf" title="${choose('معاينة وطباعة تقرير رسمي وحفظه كـ PDF', 'Print or save executive PDF report')}">
+                ${icon('printer', 13)} ${choose('طباعة تقرير PDF', 'Print / PDF')}
+              </button>
+            ` : ''}
           </div>
         </div>
 
@@ -2043,6 +2051,8 @@ export function renderSettings() {
 export const FULL_PERMISSIONS_CATALOG = [
   // المشاريع والفرق (Projects & Teams)
   { id: 'view_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'عرض المشاريع', nameEn: 'View Projects' },
+  { id: 'view_all_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'عرض كافة مشاريع المنظمة', nameEn: 'View All Organization Projects' },
+  { id: 'manage_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'إدارة كافة مشاريع المنظمة', nameEn: 'Manage All Organization Projects' },
   { id: 'create_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'إنشاء مشاريع جديدة', nameEn: 'Create Projects' },
   { id: 'edit_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'تعديل بيانات ومراحل المشاريع', nameEn: 'Edit Projects' },
   { id: 'delete_projects', category: 'projects', categoryAr: 'المشاريع والفرق', categoryEn: 'Projects & Teams', nameAr: 'حذف المشاريع', nameEn: 'Delete Projects' },
@@ -2094,15 +2104,21 @@ export function openRoleModal(role = null) {
   });
 
   const isRoleAdmin = role?.id === 'admin' || (role?.permissions && role.permissions.includes('*'));
+  const callerIsAdmin = isAdmin();
 
   const categoriesHtml = Array.from(categoriesMap.entries()).map(([catKey, group]) => {
     const options = group.items.map((permission) => {
       const key = permission.id || permission.key;
       const label = choose(permission.nameAr || permission.ar, permission.nameEn || permission.en || key);
-      const isChecked = isRoleAdmin || (role?.permissions && (role.permissions.includes(key) || (typeof PERMISSION_ALIASES !== 'undefined' && PERMISSION_ALIASES[key] && role.permissions.includes(PERMISSION_ALIASES[key]))));
-      const isDisabled = isRoleAdmin ? 'disabled' : '';
+      const aliases = PERMISSION_ALIASES[key];
+      const hasAliasInRole = Array.isArray(aliases)
+        ? aliases.some(a => role?.permissions?.includes(a))
+        : Boolean(aliases && role?.permissions?.includes(aliases));
+      const isChecked = isRoleAdmin || Boolean(role?.permissions && (role.permissions.includes(key) || hasAliasInRole));
+      const callerHasPerm = callerIsAdmin || can(key);
+      const isDisabled = (isRoleAdmin || !callerHasPerm) ? 'disabled' : '';
       return `
-        <label class="permission-option" style="cursor:${isRoleAdmin ? 'default' : 'pointer'};">
+        <label class="permission-option" style="cursor:${isDisabled ? 'default' : 'pointer'};${!callerHasPerm && !isRoleAdmin ? 'opacity:0.55;' : ''}">
           <input type="checkbox" name="permissions" value="${esc(key)}" ${isChecked ? 'checked' : ''} ${isDisabled} />
           <span style="font-weight:500;">${esc(label)}</span>
         </label>
@@ -2194,7 +2210,16 @@ export function openUserModal(user = null) {
   if (!user && !isAdmin() && !can('manage_users')) return showToast(t('adminOnly'), true);
   const permissionOnly = !isAdmin() && !can('manage_users');
   const locked = permissionOnly ? 'disabled' : '';
-  const availableRoles = (state.data?.roles || []).filter((role) => isAdmin() || role.id !== 'admin');
-  const form = `<form id="user-form" data-user-id="${esc(user?.id || '')}" data-permission-only="${permissionOnly}"><div class="form-grid"><div class="field full"><label>${t('nameAr')}</label><input name="name" value="${esc(user?.name || '')}" ${locked} required /></div><div class="field"><label>${t('jobTitle')}</label><input name="jobTitleAr" value="${esc(user?.jobTitleAr || '')}" ${locked} /></div><div class="field"><label>${t('email')}</label><input name="email" type="email" value="${esc(user?.email || '')}" placeholder="name@darc.com" ${locked} /></div><div class="field"><label>${choose('رقم الواتساب للتنبيهات', 'WhatsApp Phone')}</label><input name="phone" type="tel" dir="ltr" value="${esc(user?.phone || user?.customFields?.phone || '')}" placeholder="${choose('مثال: +966501234567', 'e.g. +966501234567')}" pattern="^\\+?[0-9]{7,16}$" ${locked} /></div><div class="field"><label>${t('role')}</label><select name="roleId">${availableRoles.map((role) => `<option value="${esc(role.id)}" ${user?.roleId === role.id ? 'selected' : ''}>${esc(choose(role.nameAr, role.nameEn))}</option>`).join('')}</select></div></div><div class="field-hint">${permissionOnly ? choose('يمكنك هنا تغيير دور الحساب الموجود فقط. إدارة الاسم والبريد والحذف وإضافة الحسابات محصورة بأحمد مدير النظام.', 'Here you can change the role of an existing account only. Names, email, deletion, and account creation remain restricted to Ahmed, the system administrator.') : choose('إذا تركت البريد فارغًا يبقى الحساب مسجلًا داخل الفريق بانتظار دعوة. عند إضافة بريد يمكنك إرسال دعوة من قائمة الحسابات.', 'If email is left blank, the member remains in the team directory awaiting an invite. Add an email to send an invitation from Accounts.')}</div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">${t('cancel')}</button><button type="submit" class="btn btn-primary">${icon('check', 14)} ${user ? (permissionOnly ? choose('حفظ الصلاحية', 'Save permission') : t('save')) : t('create')}</button></div></form>`;
+  const emailLocked = (permissionOnly || (Boolean(user) && !isAdmin())) ? 'disabled' : '';
+  const callerPerms = new Set(state.data?.role?.permissions || []);
+  const callerIsAdmin = isAdmin() || callerPerms.has('*');
+  const availableRoles = (state.data?.roles || []).filter((role) => {
+    if (callerIsAdmin) return true;
+    if (['admin', 'owner', 'superadmin'].includes(role.id)) return false;
+    const targetPerms = Array.isArray(role.permissions) ? role.permissions : [];
+    if (targetPerms.includes('*')) return false;
+    return targetPerms.every(p => callerPerms.has(p));
+  });
+  const form = `<form id="user-form" data-user-id="${esc(user?.id || '')}" data-permission-only="${permissionOnly}"><div class="form-grid"><div class="field full"><label>${t('nameAr')}</label><input name="name" value="${esc(user?.name || '')}" ${locked} required /></div><div class="field"><label>${t('jobTitle')}</label><input name="jobTitleAr" value="${esc(user?.jobTitleAr || '')}" ${locked} /></div><div class="field"><label>${t('email')}</label><input name="email" type="email" value="${esc(user?.email || '')}" placeholder="name@darc.com" ${emailLocked} /></div><div class="field"><label>${choose('رقم الواتساب للتنبيهات', 'WhatsApp Phone')}</label><input name="phone" type="tel" dir="ltr" value="${esc(user?.phone || user?.customFields?.phone || '')}" placeholder="${choose('مثال: +966501234567', 'e.g. +966501234567')}" pattern="^\\+?[0-9]{7,16}$" ${locked} /></div><div class="field"><label>${t('role')}</label><select name="roleId">${availableRoles.map((role) => `<option value="${esc(role.id)}" ${user?.roleId === role.id ? 'selected' : ''}>${esc(choose(role.nameAr, role.nameEn))}</option>`).join('')}</select></div></div><div class="field-hint">${permissionOnly ? choose('يمكنك هنا تغيير دور الحساب الموجود فقط. إدارة الاسم والبريد والحذف وإضافة الحسابات محصورة بأحمد مدير النظام.', 'Here you can change the role of an existing account only. Names, email, deletion, and account creation remain restricted to Ahmed, the system administrator.') : choose('إذا تركت البريد فارغًا يبقى الحساب مسجلًا داخل الفريق بانتظار دعوة. عند إضافة بريد يمكنك إرسال دعوة من قائمة الحسابات.', 'If email is left blank, the member remains in the team directory awaiting an invite. Add an email to send an invitation from Accounts.')}</div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">${t('cancel')}</button><button type="submit" class="btn btn-primary">${icon('check', 14)} ${user ? (permissionOnly ? choose('حفظ الصلاحية', 'Save permission') : t('save')) : t('create')}</button></div></form>`;
   document.getElementById('modal-root').innerHTML = modalShell(user ? (permissionOnly ? choose('تعديل صلاحية الحساب', 'Change account permission') : choose('تعديل حساب العضو', 'Edit member account')) : t('addMember'), choose('الصلاحية تحدد ما يستطيع العضو رؤيته وتعديله داخل المشاريع.', 'The role defines what this member can see and change across projects.'), form, 'user');
 }

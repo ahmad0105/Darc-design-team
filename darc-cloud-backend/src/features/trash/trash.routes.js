@@ -274,14 +274,9 @@ app.delete('/empty', async (c) => {
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
-  let hasManageTrash = roleId === 'admin' || userId === 'usr_ahmad';
-  if (!hasManageTrash && roleId) {
-    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
-    hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
-  }
-
-  if (!hasManageTrash) {
-    return c.json({ error: 'غير مصرح لك بإفراغ سلة المهملات، الصلاحية للمشرفين ولمدراء سلة المهملات فقط' }, 403);
+  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
+  if (!isAdmin) {
+    return c.json({ error: 'غير مصرح لك بإفراغ سلة المهملات بالكامل، الصلاحية لمدير النظام فقط' }, 403);
   }
 
   try {
@@ -585,13 +580,9 @@ app.post('/cleanup', async (c) => {
   const supabase = c.get('supabase');
   if (!supabase) return c.json({ error: 'قاعدة البيانات غير متاحة' }, 503);
 
-  let hasManageTrash = roleId === 'admin' || userId === 'usr_ahmad';
-  if (!hasManageTrash && roleId) {
-    const { data: userRole } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
-    hasManageTrash = userRole?.permissions?.includes('manage_trash') || userRole?.permissions?.includes('*');
-  }
-  if (!hasManageTrash) {
-    return c.json({ error: 'غير مصرح لك بتنفيذ عملية تنظيف سلة المهملات، الصلاحية للمشرفين ولمدراء سلة المهملات فقط' }, 403);
+  const isAdmin = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
+  if (!isAdmin) {
+    return c.json({ error: 'غير مصرح لك بتنفيذ التنظيف الشامل لسلة المهملات، الصلاحية لمدير النظام فقط' }, 403);
   }
   const body = await c.req.json().catch(() => ({}));
   const parsedDays = parseInt(body.days, 10);

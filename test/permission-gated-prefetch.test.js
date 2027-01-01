@@ -20,8 +20,8 @@ test('--- Permission-Gated Prefetching & Dynamic Role Modification Suite ---', a
         id: 'custom_arch_1',
         nameAr: 'مهندس معماري أول',
         nameEn: 'Senior Architect',
-        // Admin initially did NOT grant reports or document management
-        permissions: ['view_dashboard', 'view_projects', 'create_tasks']
+        // Admin initially did NOT grant reports, projects, or document management
+        permissions: ['view_dashboard', 'create_tasks']
       }
     };
 
@@ -32,9 +32,9 @@ test('--- Permission-Gated Prefetching & Dynamic Role Modification Suite ---', a
 
     // Verification: canAccessView evaluates dynamic array
     assert.strictEqual(canAccessView('dashboard'), true);
-    assert.strictEqual(canAccessView('projects'), true);
+    assert.strictEqual(canAccessView('projects'), false, 'Projects view must be DENIED without view_projects');
     assert.strictEqual(canAccessView('reports'), false, 'Reports view must be DENIED');
-    assert.strictEqual(canAccessView('documents'), false, 'Documents view must be DENIED');
+    assert.strictEqual(canAccessView('documents'), false, 'Documents view must be DENIED without view_projects/task/doc permissions');
 
     // Admin now modifies permissions for the SAME role title (e.g. grants 'view_reports')
     state.data.role.permissions.push('view_reports');
@@ -42,10 +42,16 @@ test('--- Permission-Gated Prefetching & Dynamic Role Modification Suite ---', a
     assert.strictEqual(can('view_reports'), true, 'Dynamically added permission must be immediately active');
     assert.strictEqual(canAccessView('reports'), true, 'canAccessView must immediately reflect modified permissions without page reload');
 
-    // Admin now grants 'upload_documents'
+    // Admin now grants 'view_projects' (which grants both projects and documents views in parity with GET /api/documents)
+    state.data.role.permissions.push('view_projects');
+    assert.strictEqual(can('view_projects'), true);
+    assert.strictEqual(canAccessView('projects'), true, 'canAccessView projects must now be ALLOWED');
+    assert.strictEqual(canAccessView('documents'), true, 'canAccessView documents must now be ALLOWED via view_projects');
+
+    // Admin now grants 'upload_documents' explicitly
     state.data.role.permissions.push('upload_documents');
     assert.strictEqual(can('upload_documents'), true);
-    assert.strictEqual(canAccessView('documents'), true, 'canAccessView documents must now be ALLOWED');
+    assert.strictEqual(canAccessView('documents'), true, 'canAccessView documents must remain ALLOWED');
   });
 
   await t.test('3. Admin role automatically bypasses and grants access to all views', () => {

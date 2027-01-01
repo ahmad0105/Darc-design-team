@@ -11,7 +11,8 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
   const activeProjects = (state.data?.projects || []).filter(p => !p.deletedAt && !p.deleted_at);
   const projectId = task?.projectId || presetProjectId || state.activeProjectId || activeProjects[0]?.id || '';
   const canEditTask = !task || canUserMoveTask(task);
-  const canManageAssignees = !task || isAdmin() || can('edit_tasks');
+  const canManageAssignees = !task || isAdmin() || can('assign_tasks', projectId) || can('edit_projects', projectId) || can('manage_project_members', projectId);
+  const canManageReminders = !task || isAdmin() || can('manage_reminders', projectId);
   const readOnlyAttr = canEditTask ? '' : 'disabled';
   const currentUserId = state.data?.user?.id;
 
@@ -60,14 +61,14 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
 
   const canSelectStatus = (key) => {
     if (task?.status === key) return true;
-    if (key === 'review') return can('review_tasks') || can('edit_tasks') || isAdmin() || !task?.reviewerId || task?.reviewerId === currentUserId;
-    if (key === 'approval') return can('approve_tasks') || can('edit_tasks') || isAdmin() || !task?.approverId || task?.approverId === currentUserId;
-    if (key === 'done') return can('approve_tasks') || can('edit_tasks') || isAdmin() || !task?.approverId || task?.approverId === currentUserId;
+    if (key === 'review') return can('review_tasks', projectId) || can('edit_tasks', projectId) || isAdmin() || !task?.reviewerId || task?.reviewerId === currentUserId;
+    if (key === 'approval') return can('approve_tasks', projectId) || can('edit_tasks', projectId) || isAdmin() || !task?.approverId || task?.approverId === currentUserId;
+    if (key === 'done') return isAdmin() || can('approve_tasks', projectId) || (Boolean(task?.approverId) && task.approverId === currentUserId);
     return true;
   };
 
   const quickStatusKeys = ['not_started', 'in_progress', 'review', 'done'];
-  if (activeStatus === 'approval' || can('approve_tasks') || isAdmin()) {
+  if (activeStatus === 'approval' || can('approve_tasks', projectId) || isAdmin()) {
     quickStatusKeys.splice(3, 0, 'approval');
   }
 
@@ -185,7 +186,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
           ${initialChipsHtml}
         </div>
 
-        ${canEditTask ? `
+        ${(canEditTask && canManageAssignees) ? `
           <div style="position:relative;display:flex;gap:6px;">
             <input type="text" id="assignee-combobox-search" placeholder="${choose('ابحث عن عضو أو اكتب اسماً خارجياً...', 'Search team member or type external name...')}" autocomplete="off" style="flex:1;padding:8px 12px;font-size:12px;" />
             <button type="button" id="btn-add-external-quick" data-action="task-add-external" class="btn btn-soft btn-sm" style="display:none;padding:0 12px;white-space:nowrap;font-size:11px;align-items:center;gap:4px;">
@@ -273,7 +274,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
           <div id="task-reminders-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
             ${initialRemindersHtml}
           </div>
-          ${canEditTask ? `
+          ${(canEditTask && canManageReminders) ? `
             <div class="task-reminder-add-row" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <input type="datetime-local" id="new-reminder-datetime" class="input" style="flex:1;min-width:170px;font-size:12px;" />
               <input type="text" id="new-reminder-note" class="input" placeholder="${choose('ملاحظة التذكير (اختياري)...', 'Reminder note (optional)...')}" style="flex:1;min-width:140px;font-size:12px;" />
@@ -346,7 +347,7 @@ export function openTaskModal(task = null, presetTemplateId = null, presetProjec
   const stickyFooter = `
     <footer id="task-modal-sticky-footer" class="task-modal-sticky-footer">
       <div>
-        ${task && (can('delete_tasks') || isAdmin()) ? `
+        ${task && (can('delete_tasks', projectId) || isAdmin()) ? `
           <button type="button" class="btn btn-ghost btn-sm" data-action="delete-task" data-task-id="${esc(task.id)}" style="color:var(--red);display:inline-flex;align-items:center;gap:6px;" title="${choose('حذف المهمة ونقلها لسلة المهملات', 'Delete task and move to trash')}">
             ${icon('trash', 14)} <span>${choose('حذف المهمة', 'Delete Task')}</span>
           </button>

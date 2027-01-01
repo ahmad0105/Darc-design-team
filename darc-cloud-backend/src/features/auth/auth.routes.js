@@ -590,22 +590,35 @@ app.get('/realtime-token', async (c) => {
   if (isAdmin) {
     // Global admins subscribe solely to ['org_global', 'user:<id>', 'admin_all']; skip listing every project ID
   } else {
-    const [{ data: managed }, { data: memberships }] = await Promise.all([
-      supabase.from('projects').select('id').eq('manager_id', userId).is('deleted_at', null),
-      supabase.from('project_members').select('project_id').eq('user_id', userId)
-    ]);
-    for (const p of managed || []) {
-      if (p?.id) projectIdSet.add(p.id);
+    let canViewAll = roleId === 'portfolio_manager' || roleId === 'account_permissions_manager';
+    if (!canViewAll && roleId) {
+      const { data: roleRow } = await supabase.from('roles').select('permissions').eq('id', roleId).maybeSingle();
+      const rPerms = Array.isArray(roleRow?.permissions) ? roleRow.permissions : [];
+      canViewAll = rPerms.includes('*') || rPerms.includes('view_all_projects') || rPerms.includes('manage_projects');
     }
-    const memberProjectIds = Array.from(new Set((memberships || []).map((m) => m?.project_id).filter(Boolean)));
-    if (memberProjectIds.length > 0) {
-      const { data: activeProjects } = await supabase
-        .from('projects')
-        .select('id')
-        .in('id', memberProjectIds)
-        .is('deleted_at', null);
-      for (const p of activeProjects || []) {
+    if (canViewAll) {
+      const { data: allActive } = await supabase.from('projects').select('id').is('deleted_at', null);
+      for (const p of allActive || []) {
         if (p?.id) projectIdSet.add(p.id);
+      }
+    } else {
+      const [{ data: managed }, { data: memberships }] = await Promise.all([
+        supabase.from('projects').select('id').eq('manager_id', userId).is('deleted_at', null),
+        supabase.from('project_members').select('project_id').eq('user_id', userId)
+      ]);
+      for (const p of managed || []) {
+        if (p?.id) projectIdSet.add(p.id);
+      }
+      const memberProjectIds = Array.from(new Set((memberships || []).map((m) => m?.project_id).filter(Boolean)));
+      if (memberProjectIds.length > 0) {
+        const { data: activeProjects } = await supabase
+          .from('projects')
+          .select('id')
+          .in('id', memberProjectIds)
+          .is('deleted_at', null);
+        for (const p of activeProjects || []) {
+          if (p?.id) projectIdSet.add(p.id);
+        }
       }
     }
   }

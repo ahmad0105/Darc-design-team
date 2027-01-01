@@ -195,6 +195,10 @@ app.get('/', async (c) => {
       return c.json({ reminders: [] });
     }
     query = query.eq('task_id', taskId);
+    const isGlobalOrPm = roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad' || roleId === 'portfolio_manager';
+    if (!isGlobalOrPm) {
+      query = query.or(`user_id.eq.${userId},created_by.eq.${userId}`);
+    }
   } else {
     query = query.eq('user_id', userId).is('sent_at', null);
   }
@@ -202,7 +206,9 @@ app.get('/', async (c) => {
   const { data, error } = await query.order('remind_at', { ascending: true });
   if (error) throw error;
 
-  let rows = data || [];
+  let rows = (userId === 'usr_ahmad')
+    ? (data || [])
+    : (data || []).filter(r => r.user_id !== 'usr_ahmad' && r.created_by !== 'usr_ahmad');
   if (!taskId && rows.length > 0) {
     const linkedTaskIds = Array.from(new Set(rows.map(r => r.task_id).filter(Boolean)));
     if (linkedTaskIds.length > 0) {

@@ -3,13 +3,17 @@ import { getDB } from '../../core/db.js';
 import { sendWhatsAppAlert, getWhatsAppConfig, normalizeWhatsAppNumber } from './whatsapp.service.js';
 import { validateSafeExternalUrl } from '../../core/security.js';
 import { invalidateCompanyCache, invalidateBootstrapCache } from '../../core/cache.js';
+import { hasPermission, isGlobalAdmin } from '../../utils/permissions.js';
 
 const app = new Hono();
 
-function canManageWhatsApp(c) {
+async function canManageWhatsApp(c) {
   const roleId = c.get('roleId');
   const userId = c.get('userId');
-  return roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || roleId === 'account_permissions_manager' || userId === 'usr_ahmad';
+  if (isGlobalAdmin(userId, roleId) || roleId === 'account_permissions_manager') return true;
+  const supabase = getDB(c.env);
+  if (!supabase) return false;
+  return await hasPermission(supabase, userId, roleId, 'manage_settings');
 }
 
 // GET /api/whatsapp/config
@@ -35,7 +39,7 @@ app.get('/config', async (c) => {
     });
   }
 
-  const canManage = canManageWhatsApp(c);
+  const canManage = await canManageWhatsApp(c);
   if (!canManage) {
     return c.json({ error: 'صلاحية غير كافية لعرض إعدادات الواتساب' }, 403);
   }
@@ -65,7 +69,7 @@ app.post('/config', async (c) => {
     });
   }
 
-  if (!canManageWhatsApp(c)) {
+  if (!(await canManageWhatsApp(c))) {
     return c.json({ error: 'صلاحية غير كافية لتعديل إعدادات التنبيهات' }, 403);
   }
 
@@ -163,7 +167,7 @@ app.post('/test', async (c) => {
     });
   }
 
-  if (!canManageWhatsApp(c)) {
+  if (!(await canManageWhatsApp(c))) {
     return c.json({ error: 'صلاحية غير كافية لإجراء اختبار التنبيهات' }, 403);
   }
 

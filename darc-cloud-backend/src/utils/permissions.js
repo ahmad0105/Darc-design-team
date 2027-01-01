@@ -1,15 +1,21 @@
 let _rolesCache = null;
 let _rolesCacheTime = 0;
 
+const ROLES_CACHE_TTL_MS = 20000; // 20s TTL limits cross-isolate stale role permission window
+
 export function invalidateRolesCache() {
   _rolesCache = null;
   _rolesCacheTime = 0;
 }
 
+export function isGlobalAdmin(userId, roleId) {
+  return roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
+}
+
 async function getCachedRole(supabase, roleId) {
   if (!supabase || !roleId) return null;
   const now = Date.now();
-  if (!_rolesCache || now - _rolesCacheTime > 60000) {
+  if (!_rolesCache || now - _rolesCacheTime > ROLES_CACHE_TTL_MS) {
     const { data } = await supabase.from('roles').select('id, permissions').is('deleted_at', null);
     if (data) {
       _rolesCache = new Map(data.map(r => [r.id, r]));
@@ -30,6 +36,16 @@ export const PERMISSION_ALIASES = {
   edit_tasks: ['manage_tasks', 'edit_tasks', 'edit_task'],
   delete_tasks: ['manage_tasks', 'delete_tasks', 'delete_task'],
   manage_tasks: ['manage_tasks', 'create_tasks', 'edit_tasks', 'delete_tasks', 'create_task', 'edit_task'],
+  upload_documents: ['upload_documents', 'upload_document'],
+  upload_document: ['upload_documents', 'upload_document'],
+  delete_documents: ['delete_documents', 'delete_document'],
+  delete_document: ['delete_documents', 'delete_document'],
+  review_tasks: ['review_tasks', 'review_task'],
+  review_task: ['review_tasks', 'review_task'],
+  approve_tasks: ['approve_tasks', 'approve_task'],
+  approve_task: ['approve_tasks', 'approve_task'],
+  view_projects: ['view_projects', 'view_project'],
+  view_project: ['view_projects', 'view_project'],
   manage_templates: ['manage_templates', 'manage_template'],
   manage_company: ['manage_company', 'manage_settings'],
   manage_settings: ['manage_settings', 'manage_company'],
@@ -44,7 +60,7 @@ export const PERMISSION_ALIASES = {
 
 export async function hasPermission(supabase, userId, baseRoleId, permission, projectId = null) {
   // Admin & system owner have full permissions instantly (0ms, 0 DB queries)
-  if (baseRoleId === 'admin' || baseRoleId === 'owner' || baseRoleId === 'superadmin' || userId === 'usr_ahmad') return true;
+  if (isGlobalAdmin(userId, baseRoleId)) return true;
   if (!supabase) return false;
 
   // Check base role first
@@ -55,7 +71,8 @@ export async function hasPermission(supabase, userId, baseRoleId, permission, pr
     // If base role already grants the permission globally
     if (validPerms.some(p => baseRole.permissions.includes(p))) {
       if (!projectId) return true;
-      if (baseRoleId === 'portfolio_manager' || baseRole.permissions.includes('manage_projects') || baseRole.permissions.includes('edit_projects')) {
+      // Only genuinely global/portfolio roles bypass per-project membership checks (never edit_projects, which project_manager holds)
+      if (baseRoleId === 'portfolio_manager' || baseRole.permissions.includes('manage_projects') || baseRole.permissions.includes('view_all_projects')) {
         return true;
       }
     }

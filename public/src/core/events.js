@@ -125,16 +125,22 @@ export async function handleSubmit(event) {
     if (form.id === 'project-form') {
       if (!values.startDate) values.startDate = null;
       if (!values.dueDate) values.dueDate = null;
-      if (!values.managerId) values.managerId = null;
-      let memberIds = [];
-      try {
-        if (values.memberIds) memberIds = JSON.parse(values.memberIds);
-      } catch (e) {}
-      if (values.managerId && !memberIds.includes(values.managerId)) {
-        memberIds.push(values.managerId);
-      }
-      values.memberIds = memberIds;
       const isEdit = !!form.dataset.projectId;
+      const canManageMembers = !isEdit || isAdmin() || can('manage_project_members', form.dataset.projectId);
+      if (canManageMembers) {
+        if (!values.managerId) values.managerId = null;
+        let memberIds = [];
+        try {
+          if (values.memberIds) memberIds = JSON.parse(values.memberIds);
+        } catch (e) {}
+        if (values.managerId && !memberIds.includes(values.managerId)) {
+          memberIds.push(values.managerId);
+        }
+        values.memberIds = memberIds;
+      } else {
+        delete values.memberIds;
+        delete values.managerId;
+      }
       const res = await api(isEdit ? `/api/projects/${form.dataset.projectId}` : '/api/projects', { method: isEdit ? 'PATCH' : 'POST', body: JSON.stringify(values) });
       const existingProj = isEdit
         ? (state.data.projects || []).find(p => p.id === (res?.project?.id || form.dataset.projectId))
@@ -409,8 +415,12 @@ export async function handleSubmit(event) {
         throw new Error(choose('غير مصرح لك بإدارة وتعديل الأدوار.', 'Permission denied to manage roles.'));
       }
       const roleId = form.dataset.roleId;
-      const permissions = [...form.querySelectorAll('input[name="permissions"]:checked')].map((el) => el.value);
+      const checkedPerms = [...form.querySelectorAll('input[name="permissions"]:checked')].map((el) => el.value);
       const isEdit = !!roleId;
+      const knownCatalogIds = new Set([...form.querySelectorAll('input[name="permissions"]')].map((el) => el.value));
+      const existingRole = isEdit ? (state.data?.roles || []).find(r => r.id === roleId) : null;
+      const preservedUnknown = (existingRole?.permissions || []).filter(p => p !== '*' && !knownCatalogIds.has(p));
+      const permissions = Array.from(new Set([...checkedPerms, ...preservedUnknown]));
       const res = await api(isEdit ? `/api/roles/${roleId}` : '/api/roles', { method: isEdit ? 'PATCH' : 'POST', body: JSON.stringify({ ...values, permissions }) });
       if (res.role) {
         if (!state.data.roles) state.data.roles = [];
@@ -1957,6 +1967,10 @@ export async function handleClick(event) {
   }
   
   if (action === 'go-to-trash') {
+    if (!canAccessSettingsSection('trash')) {
+      showToast(choose('غير مصرح لك بالوصول إلى سلة المهملات.', 'Permission denied to access trash.'), true);
+      return;
+    }
     state.settingsSection = 'trash';
     state.trashLoaded = false;
     switchView('settings');
@@ -2008,6 +2022,11 @@ export async function handleClick(event) {
   }
 
   if (action === 'delete-project') {
+    const projectId = target.dataset.projectId;
+    if (!isAdmin() && !can('delete_projects', projectId)) {
+      showToast(choose('غير مصرح لك بحذف هذا المشروع.', 'Permission denied to delete this project.'), true);
+      return;
+    }
     if (!window.confirm(choose('هل أنت متأكد من رغبتك بحذف هذا المشروع؟ سيتم أرشفته.', 'Are you sure you want to delete this project? It will be archived.'))) return;
     // Optimistic UI update for instant feedback
     const originalProjects = [...(state.data.projects || [])];
@@ -2032,6 +2051,11 @@ export async function handleClick(event) {
   if (action === 'delete-task') {
     const taskId = target.dataset.taskId;
     if (!taskId) return;
+    const taskObj = (state.data?.tasks || []).find(t => t.id === taskId);
+    if (!isAdmin() && !can('delete_tasks', taskObj?.projectId || taskObj?.project_id)) {
+      showToast(choose('غير مصرح لك بحذف هذه المهمة.', 'Permission denied to delete this task.'), true);
+      return;
+    }
     const lockKey = `delete_task_${taskId}`;
     if (_inFlightTaskActions.has(lockKey)) return;
     if (!window.confirm(choose('هل أنت متأكد من حذف هذه المهمة؟ سيتم نقلها لسلة المهملات.', 'Are you sure you want to delete this task? It will be moved to trash.'))) return;
@@ -2198,6 +2222,10 @@ export async function handleClick(event) {
   if (action === 'new-template') { openTemplateModal(); return; }
   if (action === 'edit-template') { const template = state.data.templates.find((item) => item.id === target.dataset.templateId); if (template) openTemplateModal(template); return; }
   if (action === 'delete-template') { 
+    if (!isAdmin() && !can('manage_templates')) {
+      showToast(choose('غير مصرح لك بحذف القوالب.', 'Permission denied to delete templates.'), true);
+      return;
+    }
     if (!window.confirm(choose('هل أنت متأكد من حذف هذا القالب؟', 'Are you sure you want to delete this template?'))) return; 
     
     const originalTemplates = [...(state.data.templates || [])];
@@ -2923,7 +2951,7 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'export-audit-xls') {
-    if (!can('view_audit_logs') && !isAdmin()) {
+    if (!isAdmin() && !(can('view_audit_logs') && can('export_reports'))) {
       showToast(choose('ليس لديك صلاحية لتصدير سجل الرقابة.', 'You do not have permission to export audit logs.'), true);
       return;
     }
@@ -2932,7 +2960,7 @@ export async function handleClick(event) {
     return;
   }
   if (action === 'print-audit-pdf') {
-    if (!can('view_audit_logs') && !isAdmin()) {
+    if (!isAdmin() && !(can('view_audit_logs') && can('export_reports'))) {
       showToast(choose('ليس لديك صلاحية لطباعة سجل الرقابة.', 'You do not have permission to print audit logs.'), true);
       return;
     }
@@ -4805,7 +4833,7 @@ export async function init() {
           const rawTab = q.get('tab');
           if (rawTab && ['overview', 'tasks', 'drawings', 'documents', 'timeline', 'activity'].includes(rawTab)) state.projectTab = rawTab;
           const rawSection = q.get('section');
-          if (rawSection && ['profile', 'company', 'roles', 'accounts', 'whatsapp', 'security', 'notifications', 'audit', 'trash', 'analytics', 'diagnostics', 'vault', 'preferences'].includes(rawSection)) state.settingsSection = rawSection;
+          if (rawSection && ['profile', 'company', 'roles', 'accounts', 'whatsapp', 'security', 'notifications', 'audit', 'trash', 'analytics', 'diagnostics', 'vault'].includes(rawSection)) state.settingsSection = rawSection;
           const rawTask = q.get('task');
           if (rawTask && /^[a-zA-Z0-9_-]{3,64}$/.test(rawTask)) pendingDeepLinkTaskId = rawTask;
         }
@@ -5101,7 +5129,7 @@ export function bindWorkspaceDomListeners() {
         if (rawTask && /^[a-zA-Z0-9_-]{3,64}$/.test(rawTask)) deepLinkTaskId = rawTask;
         if (q.get('section')) {
           const reqSec = q.get('section');
-          const allowedSections = ['profile', 'company', 'roles', 'accounts', 'whatsapp', 'security', 'notifications', 'audit', 'trash', 'analytics', 'diagnostics', 'vault', 'preferences'];
+          const allowedSections = ['profile', 'company', 'roles', 'accounts', 'whatsapp', 'security', 'notifications', 'audit', 'trash', 'analytics', 'diagnostics', 'vault'];
           if (viewPart === 'settings' && (!allowedSections.includes(reqSec) || (state.data && !canAccessSettingsSection(reqSec)))) {
             state.settingsSection = 'profile';
             if (typeof window !== 'undefined' && window.history && window.history.replaceState) {

@@ -13,6 +13,7 @@ let _usersCacheTime = 0;
 // Dynamic entity bootstrap micro-cache: 3.5s in-memory TTL protects Supabase from polling floods
 // and delivers instant sub-5ms responses. Invalided immediately on any state mutation.
 const BOOTSTRAP_TTL = 3500; 
+const ROLES_TTL = 20000;     // 20 seconds — limits stale revoked role permissions across Worker isolates
 const STATIC_TTL = 600000;   // 10 minutes
 const USERS_TTL = 120000;    // 2 minutes
 
@@ -195,7 +196,7 @@ export async function fetchBootstrapWithCoalescing(key, fetcher) {
 
 export async function getCachedRoles(supabase) {
   const now = Date.now();
-  if (!_rolesCache || now - _rolesCacheTime > STATIC_TTL) {
+  if (!_rolesCache || now - _rolesCacheTime > ROLES_TTL) {
     return singleFlight('roles_db_fetch', async () => {
       const { data } = await supabase.from('roles').select('*').is('deleted_at', null);
       _rolesCache = data || [];

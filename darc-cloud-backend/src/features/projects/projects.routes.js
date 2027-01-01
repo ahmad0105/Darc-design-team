@@ -162,13 +162,28 @@ app.post('/', async (c) => {
 
   // Add creator, manager, and any selected team members in parallel with audit log
   const incomingMemberIds = Array.isArray(body.memberIds) ? body.memberIds : (Array.isArray(body.members) ? body.members : []);
-  const members = [{ project_id: project.id, user_id: userId, role_id: 'project_manager' }];
-  if (managerId !== userId) {
-    members.push({ project_id: project.id, user_id: managerId, role_id: 'project_manager' });
+  const cleanMemberIds = incomingMemberIds
+    .map(raw => (typeof raw === 'string' ? raw.trim() : ''))
+    .filter(mid => mid && (/^[a-zA-Z0-9_-]{3,64}$/.test(mid) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mid)));
+  const idsToValidate = Array.from(new Set([managerId, ...cleanMemberIds].filter(Boolean)));
+  let activeUserSet = new Set([userId]);
+  if (idsToValidate.length > 0) {
+    const { data: validUsers } = await supabase
+      .from('users')
+      .select('id, status')
+      .in('id', idsToValidate)
+      .eq('status', 'active');
+    if (Array.isArray(validUsers)) {
+      activeUserSet = new Set([userId, ...validUsers.map(u => u.id)]);
+    }
   }
-  for (const rawMid of incomingMemberIds) {
-    const mid = typeof rawMid === 'string' ? rawMid.trim() : '';
-    if (mid && (/^[a-zA-Z0-9_-]{3,64}$/.test(mid) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mid)) && !members.some(m => m.user_id === mid)) {
+  const effectiveManagerId = activeUserSet.has(managerId) ? managerId : userId;
+  const members = [{ project_id: project.id, user_id: userId, role_id: 'project_manager' }];
+  if (effectiveManagerId !== userId) {
+    members.push({ project_id: project.id, user_id: effectiveManagerId, role_id: 'project_manager' });
+  }
+  for (const mid of cleanMemberIds) {
+    if (activeUserSet.has(mid) && !members.some(m => m.user_id === mid)) {
       members.push({ project_id: project.id, user_id: mid, role_id: 'team_member' });
     }
   }

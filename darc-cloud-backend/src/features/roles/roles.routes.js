@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { getDB } from '../../core/db.js';
-import { invalidateRolesCache, hasPermission } from '../../utils/permissions.js';
+import { invalidateRolesCache, hasPermission, isGlobalAdmin } from '../../utils/permissions.js';
 import { invalidateRolesCache as invalidateCoreRolesCache, invalidateBootstrapCache } from '../../core/cache.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { generateSecureId, runInBackground } from '../../core/security.js';
@@ -24,7 +24,7 @@ const requireManageRoles = async (c, next) => {
   const roleId = c.get('roleId');
   const userId = c.get('userId');
   const supabase = c.get('supabase');
-  if (roleId === 'admin' || (await hasPermission(supabase, userId, roleId, 'manage_roles'))) {
+  if (isGlobalAdmin(userId, roleId) || (await hasPermission(supabase, userId, roleId, 'manage_roles'))) {
     return await next();
   }
   return c.json({ error: 'غير مصرح لك بتنفيذ هذه العملية، هذه الصلاحية لمدراء الأدوار فقط' }, 403);
@@ -34,7 +34,7 @@ app.post('/', requireManageRoles, async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const supabase = c.get('supabase');
   const currentRoleId = c.get('roleId');
-  const isSuperAdmin = currentRoleId === 'admin';
+  const isSuperAdmin = isGlobalAdmin(c.get('userId'), currentRoleId);
 
   if (!isSuperAdmin && body.permissions && body.permissions.includes('*')) {
     return c.json({ error: 'لا يمكن منح الصلاحية الكاملة (*) إلا من قِبل مدير النظام.' }, 403);

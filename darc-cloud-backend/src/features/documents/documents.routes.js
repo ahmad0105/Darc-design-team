@@ -11,7 +11,7 @@ import {
   streamDriveFile,
   fetchDriveThumbnail
 } from '../../core/gdrive.js';
-import { hasPermission, isProjectVisible } from '../../utils/permissions.js';
+import { hasPermission, isProjectVisible, isGlobalAdmin } from '../../utils/permissions.js';
 import { toCamelCase } from '../../utils/transformers.js';
 import { generateSecureId, validateSafeExternalUrl, runInBackground, isAllowedOrigin } from '../../core/security.js';
 import { invalidateBootstrapCache, getCachedRoles } from '../../core/cache.js';
@@ -1969,18 +1969,17 @@ app.delete('/:id', async (c) => {
     : (doc.uploader_id === userId || roleId === 'admin' || userId === 'usr_ahmad');
 
   let canDelete = false;
-  if (roleId === 'admin' || userId === 'usr_ahmad') {
+  if (isGlobalAdmin(userId, roleId)) {
     canDelete = true;
   } else if (isVisible) {
-    const [isApprover, hasDelPerm, hasEditPerm] = await Promise.all([
+    const [isApprover, hasDelPerm] = await Promise.all([
       canUserApprove(supabase, userId, roleId, doc.project_id),
-      hasPermission(supabase, userId, roleId, 'delete_documents', doc.project_id),
-      hasPermission(supabase, userId, roleId, 'edit_tasks', doc.project_id)
+      hasPermission(supabase, userId, roleId, 'delete_documents', doc.project_id)
     ]);
     if (doc.status === 'approved') {
       canDelete = isApprover || hasDelPerm;
     } else {
-      canDelete = doc.uploader_id === userId || hasDelPerm || hasEditPerm || isApprover;
+      canDelete = doc.uploader_id === userId || hasDelPerm || isApprover;
     }
   }
 

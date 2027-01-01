@@ -854,35 +854,40 @@ export function roleName(userOrId) {
 }
 
 export const PERMISSION_ALIASES = {
-  create_project: 'create_projects',
-  create_projects: 'create_project',
-  edit_project: 'edit_projects',
-  edit_projects: 'edit_project',
-  delete_project: 'delete_projects',
-  delete_projects: 'delete_project',
-  view_project: 'view_projects',
-  view_projects: 'view_project',
-  create_task: 'create_tasks',
-  create_tasks: 'create_task',
-  edit_task: 'edit_tasks',
-  edit_tasks: 'edit_task',
-  delete_task: 'delete_tasks',
-  delete_tasks: 'delete_task',
-  manage_tasks: 'edit_tasks',
-  upload_document: 'upload_documents',
-  upload_documents: 'upload_document',
-  delete_document: 'delete_documents',
-  delete_documents: 'delete_document',
-  review_task: 'review_tasks',
-  review_tasks: 'review_task',
-  approve_task: 'approve_tasks',
-  approve_tasks: 'approve_task',
-  manage_roles: 'manage_role',
-  manage_role: 'manage_roles',
-  manage_template: 'manage_templates',
-  manage_templates: 'manage_template',
-  manage_company: 'manage_settings',
-  manage_settings: 'manage_company'
+  create_projects: ['create_project', 'create_projects'],
+  create_project: ['create_project', 'create_projects'],
+  edit_projects: ['edit_project', 'edit_projects'],
+  edit_project: ['edit_project', 'edit_projects'],
+  delete_projects: ['delete_project', 'delete_projects'],
+  delete_project: ['delete_project', 'delete_projects'],
+  view_projects: ['view_projects', 'view_project'],
+  view_project: ['view_projects', 'view_project'],
+  create_tasks: ['manage_tasks', 'create_tasks', 'create_task'],
+  create_task: ['manage_tasks', 'create_tasks', 'create_task'],
+  edit_tasks: ['manage_tasks', 'edit_tasks', 'edit_task'],
+  edit_task: ['manage_tasks', 'edit_tasks', 'edit_task'],
+  delete_tasks: ['manage_tasks', 'delete_tasks', 'delete_task'],
+  delete_task: ['manage_tasks', 'delete_tasks', 'delete_task'],
+  manage_tasks: ['manage_tasks', 'create_tasks', 'edit_tasks', 'delete_tasks', 'create_task', 'edit_task'],
+  upload_documents: ['upload_documents', 'upload_document'],
+  upload_document: ['upload_documents', 'upload_document'],
+  delete_documents: ['delete_documents', 'delete_document'],
+  delete_document: ['delete_documents', 'delete_document'],
+  review_tasks: ['review_tasks', 'review_task'],
+  review_task: ['review_tasks', 'review_task'],
+  approve_tasks: ['approve_tasks', 'approve_task'],
+  approve_task: ['approve_tasks', 'approve_task'],
+  manage_templates: ['manage_templates', 'manage_template'],
+  manage_template: ['manage_templates', 'manage_template'],
+  manage_company: ['manage_company', 'manage_settings'],
+  manage_settings: ['manage_settings', 'manage_company'],
+  manage_roles: ['manage_roles', 'manage_role'],
+  manage_role: ['manage_roles', 'manage_role'],
+  manage_users: ['manage_users'],
+  manage_existing_account_permissions: ['manage_existing_account_permissions', 'manage_users'],
+  manage_trash: ['manage_trash'],
+  view_audit_logs: ['view_audit_logs'],
+  view_user_activity: ['view_user_activity', 'manage_users']
 };
 
 const DANGEROUS_CLIENT_EXTS = new Set([
@@ -935,17 +940,82 @@ export function isDangerousClientFile(fileOrName, mimeType = '') {
   return false;
 }
 
-export function can(permission) {
+function roleArrayGrants(perms, permission) {
+  if (!Array.isArray(perms) || !perms.length) return false;
+  if (perms.includes('*')) return true;
+  const aliases = PERMISSION_ALIASES[permission];
+  if (Array.isArray(aliases)) return aliases.some(a => perms.includes(a));
+  return perms.includes(permission) || Boolean(aliases && perms.includes(aliases));
+}
+
+export function can(permission, projectId = null) {
   if (isAdmin()) return true;
-  const permissions = state.data?.role?.permissions;
-  if (!permissions || !permissions.length) return false;
-  if (permissions.includes('*') || permissions.includes(permission)) return true;
-  const alias = PERMISSION_ALIASES[permission];
-  return Boolean(alias && permissions.includes(alias));
+  const userId = state.data?.user?.id;
+  const baseRoleId = state.data?.user?.roleId || state.data?.user?.role_id;
+  const basePermissions = state.data?.role?.permissions || [];
+
+  if (basePermissions.includes('*')) return true;
+
+  const baseGrants = roleArrayGrants(basePermissions, permission);
+  if (baseGrants) {
+    if (!projectId) return true;
+    // Mirror backend: only genuinely global/portfolio roles bypass per-project membership checks
+    if (baseRoleId === 'portfolio_manager' || basePermissions.includes('manage_projects') || basePermissions.includes('view_all_projects')) {
+      return true;
+    }
+  }
+
+  if (projectId && Array.isArray(state.data?.projects)) {
+    const proj = state.data.projects.find(p => p.id === projectId);
+    if (!proj || proj.deletedAt || proj.deleted_at) return false;
+    let activeRoleId = null;
+    if ((proj.managerId || proj.manager_id) === userId) {
+      activeRoleId = 'project_manager';
+    } else if (Array.isArray(proj.members)) {
+      const entry = proj.members.find(m => (typeof m === 'object' ? (m.userId || m.id || m.user_id) : m) === userId);
+      if (entry) {
+        activeRoleId = (typeof entry === 'object' && (entry.roleId || entry.role_id)) ? (entry.roleId || entry.role_id) : baseRoleId;
+      }
+    } else if (Array.isArray(proj.memberIds) && proj.memberIds.includes(userId)) {
+      activeRoleId = baseRoleId;
+    }
+    if (!activeRoleId) return false;
+    const roleObj = activeRoleId === baseRoleId
+      ? state.data?.role
+      : (state.data?.roles || []).find(r => r.id === activeRoleId) || state.data?.role;
+    return roleArrayGrants(roleObj?.permissions || [], permission);
+  }
+
+  return baseGrants;
+}
+
+export function canRenameDocument(doc) {
+  if (!doc) return false;
+  if (isAdmin()) return true;
+  const userId = state.data?.user?.id;
+  const projectId = doc.projectId || doc.project_id || null;
+  const isApprover = can('approve_tasks', projectId);
+  if (doc.status === 'approved') return isApprover;
+  const uploaderId = doc.uploaderId || doc.uploader_id;
+  return isApprover || uploaderId === userId || can('edit_tasks', projectId) || can('review_tasks', projectId);
+}
+
+export function canDeleteDocument(doc) {
+  if (!doc) return false;
+  if (isAdmin()) return true;
+  const userId = state.data?.user?.id;
+  const projectId = doc.projectId || doc.project_id || null;
+  const isApprover = can('approve_tasks', projectId);
+  const hasDelPerm = can('delete_documents', projectId);
+  if (doc.status === 'approved') return isApprover || hasDelPerm;
+  const uploaderId = doc.uploaderId || doc.uploader_id;
+  return uploaderId === userId || hasDelPerm || isApprover;
 }
 
 export function isAdmin() {
-  return state.data?.user?.roleId === 'admin' || state.data?.user?.role_id === 'admin';
+  const userId = state.data?.user?.id;
+  const roleId = state.data?.user?.roleId || state.data?.user?.role_id;
+  return roleId === 'admin' || roleId === 'owner' || roleId === 'superadmin' || userId === 'usr_ahmad';
 }
 
 /**
@@ -978,7 +1048,7 @@ export function canAccessSettingsSection(sectionKey) {
   const userIsAdmin = isAdmin();
   if (sectionKey === 'profile' || sectionKey === 'security' || sectionKey === 'notifications') return true;
   if (sectionKey === 'company') return userIsAdmin || can('manage_settings');
-  if (sectionKey === 'whatsapp') return userIsAdmin || can('manage_settings');
+  if (sectionKey === 'whatsapp') return userIsAdmin || can('manage_settings') || state.data?.user?.roleId === 'account_permissions_manager';
   if (sectionKey === 'roles') return userIsAdmin || can('manage_roles');
   if (sectionKey === 'accounts') return userIsAdmin || can('manage_users') || can('manage_existing_account_permissions') || can('view_user_activity');
   if (sectionKey === 'trash') return userIsAdmin || can('manage_trash');
@@ -1350,46 +1420,44 @@ export function canUserMoveTask(task) {
   const userId = state.data?.user?.id;
   if (!userId) return false;
   const userRole = state.data?.user?.roleId || state.data?.user?.role_id;
-  if (['admin', 'owner', 'superadmin', 'account_permissions_manager'].includes(userRole) || userId === 'usr_ahmad') {
+  if (isAdmin() || userId === 'usr_ahmad') {
     return true;
   }
-  if (userRole === 'portfolio_manager' || can('manage_projects') || can('edit_projects')) {
+  if (userRole === 'portfolio_manager' || can('manage_projects') || can('view_all_projects')) {
     return true;
   }
+
+  const projectId = task.projectId || task.project_id;
+  const proj = projectId && Array.isArray(state.data?.projects)
+    ? state.data.projects.find(p => p.id === projectId)
+    : null;
+  if (proj && (proj.deletedAt || proj.deleted_at)) return false;
+
+  // Enforce project visibility/membership just like backend PATCH /api/tasks/reorder & /:id
+  const isMgr = proj && ((proj.managerId || proj.manager_id) === userId);
+  const memberEntry = proj && Array.isArray(proj.members)
+    ? proj.members.find(m => (typeof m === 'object' ? (m.userId || m.id || m.user_id) : m) === userId)
+    : null;
+  const isMemberId = proj && Array.isArray(proj.memberIds) && proj.memberIds.includes(userId);
+  const isVisible = !proj || userRole === 'account_permissions_manager' || isMgr || Boolean(memberEntry) || isMemberId;
+  if (!isVisible) return false;
 
   const assignee = task.assigneeId || task.assignee_id;
   if (assignee === userId) return true;
   const additional = task.customFields?.additionalAssignees || task.customFields?.additional_assignees || task.custom_fields?.additionalAssignees || task.custom_fields?.additional_assignees;
   if (Array.isArray(additional) && additional.includes(userId)) return true;
 
-  if (!can('edit_tasks')) return false;
-  if (userRole === 'discipline_lead') return true;
-
-  const projectId = task.projectId || task.project_id;
-  if (projectId && state.data?.projects) {
-    const proj = state.data?.projects?.find(p => p.id === projectId);
-    if (proj) {
-      const pm = proj.managerId || proj.manager_id;
-      const owner = proj.ownerId || proj.owner_id || proj.leadId || proj.lead_id || proj.createdById || proj.created_by;
-      if (pm === userId || owner === userId) return true;
-      if (Array.isArray(proj.members)) {
-        const entry = proj.members.find(m => (m.userId || m.id || m.user_id || m) === userId);
-        if (entry) {
-          const memberRoleId = typeof entry === 'object' ? (entry.roleId || entry.role_id) : null;
-          if (memberRoleId && Array.isArray(state.data?.roles)) {
-            const mRole = state.data.roles.find(r => r.id === memberRoleId);
-            if (mRole && Array.isArray(mRole.permissions)) {
-              const perms = mRole.permissions;
-              return perms.includes('*') || ['manage_tasks', 'edit_tasks', 'edit_task'].some(p => perms.includes(p));
-            }
-          }
-          return true;
-        }
+  if (isMgr) return true;
+  if (memberEntry) {
+    const memberRoleId = typeof memberEntry === 'object' ? (memberEntry.roleId || memberEntry.role_id) : null;
+    if (memberRoleId && Array.isArray(state.data?.roles)) {
+      const mRole = state.data.roles.find(r => r.id === memberRoleId);
+      if (mRole && Array.isArray(mRole.permissions)) {
+        return roleArrayGrants(mRole.permissions, 'edit_tasks');
       }
-      if (Array.isArray(proj.memberIds) && proj.memberIds.includes(userId)) return true;
     }
   }
-  return false;
+  return can('edit_tasks', projectId);
 }
 
 export function setSavedTaskSort(mode) {

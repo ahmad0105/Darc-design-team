@@ -3,7 +3,7 @@ import { getDB } from '../../core/db.js';
 import { invalidateUsersCache, invalidateBootstrapCache, setUserTokenVersion, setUserStatus, setUserRole } from '../../core/cache.js';
 import { logAudit } from '../../core/audit.js';
 import { toCamelCase, sanitizeUserCustomFields } from '../../utils/transformers.js';
-import { hasPermission } from '../../utils/permissions.js';
+import { hasPermission, isGlobalAdmin } from '../../utils/permissions.js';
 import { computeClientFingerprint, computeDeviceFingerprint, runInBackground } from '../../core/security.js';
 import { autoTranslateEntity } from '../../core/translate.service.js';
 import { sendEmail, isEmailGatewayConfigured } from '../email/email.service.js';
@@ -46,7 +46,7 @@ async function assertAssignableRole(supabase, currentRoleId, targetRoleId) {
 const app = new Hono();
 
 const requireAdmin = async (c, next) => {
-  if (c.get('roleId') !== 'admin') {
+  if (!isGlobalAdmin(c.get('userId'), c.get('roleId'))) {
     return c.json({ error: 'غير مصرح لك بتنفيذ هذه العملية، هذه الصلاحية للمشرف فقط' }, 403);
   }
   await next();
@@ -56,7 +56,7 @@ const requireManageUsers = async (c, next) => {
   const currentRoleId = c.get('roleId');
   const currentUserId = c.get('userId');
   const supabase = c.get('supabase');
-  if (currentRoleId === 'admin' || (await hasPermission(supabase, currentUserId, currentRoleId, 'manage_users'))) {
+  if (isGlobalAdmin(currentUserId, currentRoleId) || (await hasPermission(supabase, currentUserId, currentRoleId, 'manage_users'))) {
     return await next();
   }
   return c.json({ error: 'غير مصرح لك بتنفيذ هذه العملية، هذه الصلاحية لمدراء المستخدمين فقط' }, 403);
@@ -82,10 +82,22 @@ app.get('/', async (c) => {
   const currentUserId = c.get('userId');
   const roleId = c.get('roleId');
   const supabase = c.get('supabase');
-  const canViewActivity = roleId === 'admin' || (await hasPermission(supabase, currentUserId, roleId, 'view_user_activity'));
+  const callerIsAdmin = isGlobalAdmin(currentUserId, roleId);
+  const [canViewActivity, canManageUsers, canManageExisting] = callerIsAdmin
+    ? [true, true, true]
+    : await Promise.all([
+        hasPermission(supabase, currentUserId, roleId, 'view_user_activity'),
+        hasPermission(supabase, currentUserId, roleId, 'manage_users'),
+        hasPermission(supabase, currentUserId, roleId, 'manage_existing_account_permissions')
+      ]);
+  const canSeeFullDirectory = canManageUsers || canManageExisting;
   const { data, error } = await supabase.from('users').select('*');
   if (error) throw error;
-  let list = (data || []).map(u => ({
+  let rows = data || [];
+  if (!canSeeFullDirectory) {
+    rows = rows.filter(u => u.status === 'active');
+  }
+  let list = rows.map(u => ({
     id: u.id,
     name: u.name,
     name_en: u.name_en,
@@ -97,7 +109,9 @@ app.get('/', async (c) => {
     avatar_color: u.avatar_color,
     avatar_url: u.avatar_url || u.custom_fields?.avatarUrl || null,
     specialty: u.specialty || u.custom_fields?.specialty || '',
-    phone: u.phone || u.custom_fields?.phone || null,
+    ...(canSeeFullDirectory || u.id === currentUserId ? {
+      phone: u.phone || u.custom_fields?.phone || null
+    } : {}),
     custom_fields: sanitizeUserCustomFields(u.custom_fields),
     ...(canViewActivity ? {
       last_login_at: u.last_login_at || u.custom_fields?.lastLoginAt || null,
@@ -348,6 +362,10 @@ app.patch('/:id', async (c) => {
     if (PRIVILEGED_ROLES.has(targetUser.role_id)) {
       return c.json({ error: 'لا يمكن لغير مدير النظام تعديل حسابات مدراء النظام.' }, 403);
     }
+    const targetRoleCheck = await assertAssignableRole(supabase, currentRoleId, targetUser.role_id);
+    if (!targetRoleCheck.ok) {
+      return c.json({ error: 'لا يمكنك تعديل حساب يمتلك صلاحيات أعلى من صلاحياتك.' }, 403);
+    }
     if (userId === currentUserId) {
       if (body.roleId !== undefined && body.roleId !== targetUser.role_id) {
         return c.json({ error: 'لا يمكنك تعديل رتبة حسابك الخاص.' }, 403);
@@ -446,11 +464,10 @@ app.patch('/:id', async (c) => {
   const emailChanged = updates.email !== undefined && updates.email !== String(targetUser.email || '').toLowerCase();
   const deactivated = updates.status === 'inactive';
   if (roleChanged || emailChanged || deactivated) {
-    const currentVer = Number(targetUser.custom_fields?.tokenVersion || 1);
-    const nextVer = currentVer + 1;
-    const existingCF = updates.custom_fields || targetUser.custom_fields || {};
-    updates.custom_fields = { ...existingCF, tokenVersion: nextVer };
-    setUserTokenVersion(userId, nextVer);
+    const baseCF = updates.custom_fields || targetUser.custom_fields || {};
+    const incRes = await incrementUserTokenVersion(supabase, userId, baseCF, 1);
+    updates.custom_fields = incRes.nextFields || { ...baseCF, tokenVersion: incRes.nextVer };
+    setUserTokenVersion(userId, incRes.nextVer);
     if (roleChanged) setUserRole(userId, updates.role_id);
   }
 
@@ -503,12 +520,11 @@ app.post('/:id/deactivate', requireManageUsers, async (c) => {
   }
   const roleScopeErr = await assertAssignableRole(supabase, currentRoleId, user.role_id);
   if (!roleScopeErr.ok) return c.json({ error: roleScopeErr.error }, roleScopeErr.status);
-  const currentVer = Number(user.custom_fields?.tokenVersion || 1);
-  const nextVer = currentVer + 1;
-  const newFields = { ...(user.custom_fields || {}), tokenVersion: nextVer };
+  const incRes = await incrementUserTokenVersion(supabase, targetId, user.custom_fields || {}, 1);
+  const newFields = incRes.nextFields || { ...(user.custom_fields || {}), tokenVersion: incRes.nextVer };
   const { error } = await supabase.from('users').update({ status: 'inactive', custom_fields: newFields, updated_at: new Date().toISOString() }).eq('id', targetId);
   if (error) throw error;
-  setUserTokenVersion(targetId, nextVer);
+  setUserTokenVersion(targetId, incRes.nextVer);
   setUserStatus(targetId, 'inactive');
   invalidateUsersCache();
   invalidateBootstrapCache();
@@ -537,6 +553,7 @@ app.delete('/:id', requireManageUsers, async (c) => {
   const { error } = await supabase.from('users').update({ status: 'inactive', custom_fields: newFields, updated_at: new Date().toISOString() }).eq('id', targetId);
   if (error) throw error;
   setUserStatus(targetId, 'inactive');
+  invalidateUsersCache();
   invalidateBootstrapCache();
   runInBackground(c, logAudit(supabase, { userId: currentUserId, action: 'deactivate_user', entityType: 'user', entityId: targetId }).catch(() => {}));
   return c.json({ ok: true });
@@ -575,6 +592,7 @@ app.post('/:id/force-password', requireManageUsers, async (c) => {
   const { error } = await supabase.from('users').update(updates).eq('id', targetId);
   if (error) throw error;
   setUserStatus(targetId, 'active');
+  invalidateUsersCache();
   invalidateBootstrapCache();
   runInBackground(c, logAudit(supabase, { userId: currentUserId, action: 'force_password_reset', entityType: 'user', entityId: targetId }).catch(() => {}));
   return c.json({ ok: true });
@@ -678,7 +696,7 @@ app.post('/:id/impersonate', requireAdmin, async (c) => {
     return c.json({ error: 'محظور: لا يمكن الدخول كـ حساب مدير ومطور النظام.' }, 403);
   }
   const supabase = c.get('supabase');
-  const { data: user, error } = await supabase.from('users').select('id, role_id, status, custom_fields').eq('id', targetId).maybeSingle();
+  const { data: user, error } = await supabase.from('users').select('id, role_id, status, token_version, custom_fields').eq('id', targetId).maybeSingle();
   if (error || !user) return c.json({ error: 'المستخدم غير موجود.' }, 404);
   if (user.status !== 'active') {
     return c.json({ error: 'لا يمكن تقمص حساب غير مفعل أو موقوف.' }, 400);

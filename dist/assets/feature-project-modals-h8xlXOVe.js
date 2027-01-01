@@ -1,6 +1,4 @@
-import{F as O,Ht as B,K as i,Lt as H,P as N,Pt as r,Wt as d,dt as K,lt as u,p as q,z as t,zt as z}from"./core-boot-CQshSn_H.js";import{O as F,i as J,n as M,r as R}from"./core-events-D50uB957.js";function _(a=null){!d.trashLoaded&&typeof window<"u"&&q("/api/trash",{silent:!0}).then(e=>{e&&(d.trash=Array.isArray(e)?e:e.trash||[...(e.projects||[]).map(l=>({...l,type:"project"})),...(e.tasks||[]).map(l=>({...l,type:"task"})),...(e.documents||[]).map(l=>({...l,type:"document"}))],d.trashLoaded=!0)}).catch(()=>{});const k=a?.code||R(),o=a?J(a).internalMembers.map(e=>e.id):[],v=o.length>0?o:[d.data?.user?.id].filter(Boolean),b=a?.lifecycle||"active",y=a?.priority||a?.customFields?.priority||"medium",$=[{key:"active",label:t("نشط","Active")},{key:"planning",label:t("تخطيط","Planning")},{key:"on_hold",label:t("معلّق","On Hold")},{key:"completed",label:t("مكتمل","Completed")},{key:"archived",label:t("مؤرشف","Archived")}],h=[{key:"low",label:t("منخفضة","Low")},{key:"medium",label:t("متوسطة","Medium")},{key:"high",label:t("عالية","High")},{key:"urgent",label:t("عاجلة","Urgent")}],j=`
-    <div class="task-modal-shell is-create-mode">
-      ${`
+import{F as B,It as r,J as i,Kt as d,P as J,V as t,Vt as H,Wt as q,dt as u,p as N,pt as z,zt as V}from"./core-boot-CC8fmY_c.js";import{O as _,i as F,n as O,r as R}from"./core-events-DasLOhY4.js";function Y(a=null){!d.trashLoaded&&typeof window<"u"&&N("/api/trash",{silent:!0}).then(e=>{e&&(d.trash=Array.isArray(e)?e:e.trash||[...(e.projects||[]).map(l=>({...l,type:"project"})),...(e.tasks||[]).map(l=>({...l,type:"task"})),...(e.documents||[]).map(l=>({...l,type:"document"}))],d.trashLoaded=!0)}).catch(()=>{});const k=a?.code||R(),o=a?F(a).internalMembers.map(e=>e.id):[],v=o.length>0?o:[d.data?.user?.id].filter(Boolean),b=a?.lifecycle||"active",y=a?.priority||a?.customFields?.priority||"medium",$=[{key:"active",label:t("نشط","Active")},{key:"planning",label:t("تخطيط","Planning")},{key:"on_hold",label:t("معلّق","On Hold")},{key:"completed",label:t("مكتمل","Completed")},{key:"archived",label:t("مؤرشف","Archived")}],h=[{key:"low",label:t("منخفضة","Low")},{key:"medium",label:t("متوسطة","Medium")},{key:"high",label:t("عالية","High")},{key:"urgent",label:t("عاجلة","Urgent")}],j=`
     <header class="task-modal-sticky-header">
       <div class="task-modal-header-top">
         <div class="task-modal-header-title-wrap">
@@ -33,11 +31,13 @@ import{F as O,Ht as B,K as i,Lt as H,P as N,Pt as r,Wt as d,dt as K,lt as u,p as
         </div>
       </div>
     </header>
-  `}
+  `,S=!a||z()||B("manage_project_members",a.id),K=`
+    <div class="task-modal-shell is-create-mode">
+      ${j}
       <div class="task-modal-scroll-body">
         ${`
     <form id="project-form" data-project-id="${i(a?.id||"")}">
-      <input type="hidden" name="memberIds" id="project-members-input" value="${i(JSON.stringify(v))}" />
+      ${S?`<input type="hidden" name="memberIds" id="project-members-input" value="${i(JSON.stringify(v))}" />`:""}
       <input type="hidden" name="code" id="project-code-input" value="${i(k)}" />
       <input type="hidden" name="lifecycle" id="project-lifecycle-input" value="${i(b)}" />
       <input type="hidden" name="priority" id="project-priority-input" value="${i(y)}" />
@@ -63,6 +63,7 @@ import{F as O,Ht as B,K as i,Lt as H,P as N,Pt as r,Wt as d,dt as K,lt as u,p as
         </div>
       </section>
 
+      ${S?`
       <!-- Card 2: Management & Team -->
       <section class="task-modal-card">
         <div class="task-modal-card-title" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
@@ -79,7 +80,7 @@ import{F as O,Ht as B,K as i,Lt as H,P as N,Pt as r,Wt as d,dt as K,lt as u,p as
         <div class="field" style="position:relative;margin-bottom:0;">
           <label>${t("أعضاء فريق المشروع والمشاركون","Project Team Members & Collaborators")}</label>
           <div id="project-members-chips-container" style="display:${v.length?"flex":"none"};flex-wrap:wrap;gap:6px;min-height:36px;padding:6px;background:var(--surface-soft);border:1px solid var(--line);border-radius:8px;margin-bottom:6px;align-items:center;">
-            ${M(v)}
+            ${O(v)}
           </div>
           <div style="position:relative;display:flex;gap:6px;">
             <input type="text" id="project-member-search" placeholder="${t("ابحث عن عضو لإضافته لفريق المشروع...","Search team member to add to project team...")}" autocomplete="off" style="flex:1;padding:8px 12px;font-size:12px;" />
@@ -88,6 +89,7 @@ import{F as O,Ht as B,K as i,Lt as H,P as N,Pt as r,Wt as d,dt as K,lt as u,p as
           </div>
         </div>
       </section>
+      `:""}
 
       <!-- Card 3: Schedule -->
       <section class="task-modal-card" style="margin-bottom:0;">
@@ -111,7 +113,7 @@ import{F as O,Ht as B,K as i,Lt as H,P as N,Pt as r,Wt as d,dt as K,lt as u,p as
       ${`
     <footer class="task-modal-sticky-footer">
       <div>
-        ${a&&(O("delete_projects")||K())?`
+        ${a&&(B("delete_projects",a.id)||z())?`
           <button type="button" class="btn btn-ghost btn-sm" data-action="delete-project" data-project-id="${i(a.id)}" style="color:var(--red);display:inline-flex;align-items:center;gap:6px;" title="${t("حذف المشروع ونقله لسلة المهملات","Delete project and move to trash")}">
             ${u("trash",14)} <span>${t("حذف المشروع","Delete Project")}</span>
           </button>
@@ -125,16 +127,16 @@ import{F as O,Ht as B,K as i,Lt as H,P as N,Pt as r,Wt as d,dt as K,lt as u,p as
     </footer>
   `}
     </div>
-  `;document.getElementById("modal-root").innerHTML=z(a?t("تعديل بيانات المشروع","Edit Project"):r("addProject"),t("إدارة البيانات الأساسية وحالة متابعة المشروع والجدول الزمني.","Manage project details, schedule, and workflow health."),j,"project","modal-task modal-task-create");const E=document.getElementById("modal-root"),P=document.getElementById("project-lifecycle-input"),S=document.getElementById("project-priority-input"),w=document.getElementById("project-form"),g=document.getElementById("project-start-date"),x=document.getElementById("project-due-date");E?.querySelectorAll("[data-project-set-lifecycle]").forEach(e=>{e.addEventListener("click",()=>{const l=e.getAttribute("data-project-set-lifecycle");P&&l&&(P.value=l),E.querySelectorAll("[data-project-set-lifecycle]").forEach(m=>m.classList.toggle("is-active",m===e))})}),E?.querySelectorAll("[data-project-set-priority]").forEach(e=>{e.addEventListener("click",()=>{const l=e.getAttribute("data-project-set-priority");S&&l&&(S.value=l),E.querySelectorAll("[data-project-set-priority]").forEach(m=>m.classList.toggle("is-active",m===e))})}),g&&x&&g.addEventListener("change",()=>{x.min=g.value||"",x.value&&g.value&&g.value>x.value&&(x.value=g.value)}),w&&w.addEventListener("keydown",e=>{(e.ctrlKey||e.metaKey)&&e.key==="Enter"&&(e.preventDefault(),typeof w.requestSubmit=="function"&&w.requestSubmit())});const c=document.getElementById("project-member-search"),p=document.getElementById("project-member-dropdown"),A=document.getElementById("project-members-chips-container"),T=document.getElementById("project-members-input"),I=document.getElementById("project-manager-select");if(c&&p&&A&&T){let l=function(){A.innerHTML=M(e),A.style.display=e.length?"flex":"none",T.value=JSON.stringify(e),A.querySelectorAll(".btn-remove-project-member").forEach(s=>{s.addEventListener("click",f=>{f.stopPropagation();const C=s.dataset.uid;e=e.filter(n=>n!==C),l()})})},m=function(s=""){const f=s.toLowerCase().trim(),C=(d.data?.users||[]).filter(n=>!e.includes(n.id)&&(!f||n.name&&n.name.toLowerCase().includes(f)||n.nameEn&&n.nameEn.toLowerCase().includes(f)||n.email&&n.email.toLowerCase().includes(f)));C.length?(p.innerHTML=C.map(n=>`
+  `;document.getElementById("modal-root").innerHTML=H(a?t("تعديل بيانات المشروع","Edit Project"):r("addProject"),t("إدارة البيانات الأساسية وحالة متابعة المشروع والجدول الزمني.","Manage project details, schedule, and workflow health."),K,"project","modal-task modal-task-create");const E=document.getElementById("modal-root"),P=document.getElementById("project-lifecycle-input"),T=document.getElementById("project-priority-input"),w=document.getElementById("project-form"),g=document.getElementById("project-start-date"),x=document.getElementById("project-due-date");E?.querySelectorAll("[data-project-set-lifecycle]").forEach(e=>{e.addEventListener("click",()=>{const l=e.getAttribute("data-project-set-lifecycle");P&&l&&(P.value=l),E.querySelectorAll("[data-project-set-lifecycle]").forEach(m=>m.classList.toggle("is-active",m===e))})}),E?.querySelectorAll("[data-project-set-priority]").forEach(e=>{e.addEventListener("click",()=>{const l=e.getAttribute("data-project-set-priority");T&&l&&(T.value=l),E.querySelectorAll("[data-project-set-priority]").forEach(m=>m.classList.toggle("is-active",m===e))})}),g&&x&&g.addEventListener("change",()=>{x.min=g.value||"",x.value&&g.value&&g.value>x.value&&(x.value=g.value)}),w&&w.addEventListener("keydown",e=>{(e.ctrlKey||e.metaKey)&&e.key==="Enter"&&(e.preventDefault(),typeof w.requestSubmit=="function"&&w.requestSubmit())});const c=document.getElementById("project-member-search"),p=document.getElementById("project-member-dropdown"),A=document.getElementById("project-members-chips-container"),M=document.getElementById("project-members-input"),I=document.getElementById("project-manager-select");if(c&&p&&A&&M){let l=function(){A.innerHTML=O(e),A.style.display=e.length?"flex":"none",M.value=JSON.stringify(e),A.querySelectorAll(".btn-remove-project-member").forEach(s=>{s.addEventListener("click",f=>{f.stopPropagation();const C=s.dataset.uid;e=e.filter(n=>n!==C),l()})})},m=function(s=""){const f=s.toLowerCase().trim(),C=(d.data?.users||[]).filter(n=>!e.includes(n.id)&&(!f||n.name&&n.name.toLowerCase().includes(f)||n.nameEn&&n.nameEn.toLowerCase().includes(f)||n.email&&n.email.toLowerCase().includes(f)));C.length?(p.innerHTML=C.map(n=>`
           <div class="project-member-opt" data-uid="${i(n.id)}" style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;">
-            ${N(n,"mini-avatar")}
+            ${J(n,"mini-avatar")}
             <div style="flex:1;">
               <div style="font-weight:600;color:var(--ink);">${i(t(n.name,n.nameEn||n.name))}</div>
               <div style="font-size:10px;color:var(--muted);">${i(n.roleId||"")}</div>
             </div>
             <span style="font-size:11px;color:var(--teal);display:inline-flex;align-items:center;gap:3px;">${u("plus",11)} ${t("إضافة","Add")}</span>
           </div>
-        `).join(""),p.querySelectorAll(".project-member-opt").forEach(n=>{n.addEventListener("mouseenter",()=>n.style.background="var(--surface-soft)"),n.addEventListener("mouseleave",()=>n.style.background="transparent"),n.addEventListener("click",()=>{const L=n.dataset.uid;L&&!e.includes(L)&&(e.push(L),l(),c.value="",p.style.display="none")})})):p.innerHTML=`<div style="padding:8px 12px;font-size:12px;color:var(--muted);">${t("لا يوجد أعضاء مطابقون","No matching members")}</div>`,p.style.display="block"},e=[...v];I&&I.addEventListener("change",()=>{const s=I.value;s&&!e.includes(s)&&(e.push(s),l())}),c.addEventListener("focus",()=>m(c.value)),c.addEventListener("input",()=>m(c.value));const D=s=>{if(!c.isConnected){document.removeEventListener("click",D);return}!c.contains(s.target)&&!p.contains(s.target)&&(p.style.display="none")};document.addEventListener("click",D),l()}}function W(a){const k=`
+        `).join(""),p.querySelectorAll(".project-member-opt").forEach(n=>{n.addEventListener("mouseenter",()=>n.style.background="var(--surface-soft)"),n.addEventListener("mouseleave",()=>n.style.background="transparent"),n.addEventListener("click",()=>{const L=n.dataset.uid;L&&!e.includes(L)&&(e.push(L),l(),c.value="",p.style.display="none")})})):p.innerHTML=`<div style="padding:8px 12px;font-size:12px;color:var(--muted);">${t("لا يوجد أعضاء مطابقون","No matching members")}</div>`,p.style.display="block"},e=[...v];I&&I.addEventListener("change",()=>{const s=I.value;s&&!e.includes(s)&&(e.push(s),l())}),c.addEventListener("focus",()=>m(c.value)),c.addEventListener("input",()=>m(c.value));const D=s=>{if(!c.isConnected){document.removeEventListener("click",D);return}!c.contains(s.target)&&!p.contains(s.target)&&(p.style.display="none")};document.addEventListener("click",D),l()}}function G(a){const k=`
     <form id="clone-form" data-project-id="${i(a.id)}">
       <p style="margin-top:0;margin-bottom:20px;color:var(--ink-soft);font-size:13px">${t("أنت على وشك استنساخ المشروع:","You are about to clone the project:")} <strong style="color:var(--ink)">${i(t(a.nameAr,a.nameEn))}</strong></p>
       <div class="form-grid">
@@ -177,4 +179,4 @@ import{F as O,Ht as B,K as i,Lt as H,P as N,Pt as r,Wt as d,dt as K,lt as u,p as
         <button type="submit" class="btn btn-primary">${u("document",14)} ${t("استنساخ المشروع","Clone Project")}</button>
       </div>
     </form>
-  `;document.getElementById("modal-root").innerHTML=z(t("استنساخ المشروع","Clone Project"),t("أداة إنشاء قوالب المشاريع السريعة","Rapid project templating tool"),k,"clone");const o=document.getElementById("clone-form"),v=o.querySelector('input[name="cloneTasks"]'),b=o.querySelector('input[name="keepAssignees"]');v.addEventListener("change",y=>{b.disabled=!y.target.checked,y.target.checked||(b.checked=!1)}),o.addEventListener("submit",async y=>{y.preventDefault();const $=o.querySelector('button[type="submit"]');$.disabled=!0;try{const h={nameAr:o.nameAr.value,nameEn:o.nameEn?.value||(a.nameEn?`${a.nameEn} (Copy)`:o.nameAr.value),dueDate:o.dueDate?.value||"",cloneTasks:!!o.cloneTasks?.checked,keepAssignees:!!o.keepAssignees?.checked,cloneMembers:!!o.cloneMembers?.checked},j=await q(`/api/projects/${a.id}/clone`,{method:"POST",body:JSON.stringify(h)});H(),j?.project?.id&&(d.view="project-detail",d.activeProjectId=j.project.id),await F(),B(t("تم استنساخ المشروع بنجاح.","Project cloned successfully."))}catch(h){B(h.message,!0),$.disabled=!1}})}export{W as openCloneModal,_ as openProjectModal};
+  `;document.getElementById("modal-root").innerHTML=H(t("استنساخ المشروع","Clone Project"),t("أداة إنشاء قوالب المشاريع السريعة","Rapid project templating tool"),k,"clone");const o=document.getElementById("clone-form"),v=o.querySelector('input[name="cloneTasks"]'),b=o.querySelector('input[name="keepAssignees"]');v.addEventListener("change",y=>{b.disabled=!y.target.checked,y.target.checked||(b.checked=!1)}),o.addEventListener("submit",async y=>{y.preventDefault();const $=o.querySelector('button[type="submit"]');$.disabled=!0;try{const h={nameAr:o.nameAr.value,nameEn:o.nameEn?.value||(a.nameEn?`${a.nameEn} (Copy)`:o.nameAr.value),dueDate:o.dueDate?.value||"",cloneTasks:!!o.cloneTasks?.checked,keepAssignees:!!o.keepAssignees?.checked,cloneMembers:!!o.cloneMembers?.checked},j=await N(`/api/projects/${a.id}/clone`,{method:"POST",body:JSON.stringify(h)});V(),j?.project?.id&&(d.view="project-detail",d.activeProjectId=j.project.id),await _(),q(t("تم استنساخ المشروع بنجاح.","Project cloned successfully."))}catch(h){q(h.message,!0),$.disabled=!1}})}export{G as openCloneModal,Y as openProjectModal};

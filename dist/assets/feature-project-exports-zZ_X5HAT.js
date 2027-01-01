@@ -1,5 +1,5 @@
-import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as z,p as S,q as B,vt as A,z as t}from"./core-boot-CQshSn_H.js";function K(){const d=(f.data?.projects||[]).filter(r=>!r.deletedAt&&!r.deleted_at);if(!d||!d.length){w(t("لا توجد بيانات لتصديرها.","No data to export."),!0);return}const i=T(),l=_(),s=11;let c="<table>";c+=`<tr><td colspan="${s}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
-    ${A(i.logoUrl)?`<img src="${e(i.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />`:""}
+import{$ as U,At as p,Ft as $,J as e,Kt as f,Q as T,V as t,Wt as w,Y as B,bt as _,dt as z,p as A,tt as S,wt as Y}from"./core-boot-CC8fmY_c.js";function K(){const d=(f.data?.projects||[]).filter(r=>!r.deletedAt&&!r.deleted_at);if(!d||!d.length){w(t("لا توجد بيانات لتصديرها.","No data to export."),!0);return}const i=S(),l=T(),s=11;let c="<table>";c+=`<tr><td colspan="${s}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
+    ${_(i.logoUrl)?`<img src="${e(i.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />`:""}
     <span style="vertical-align:middle;">${e(p(i.displayName))}</span>
   </td></tr>`,c+=`<tr><td colspan="${s}" class="subtitle">${t("تقرير حالة مشاريع المحفظة الهندسية","Portfolio Projects Status Report")}</td></tr>`,c+=`<tr><td colspan="${s}" class="meta">${t("تاريخ الإصدار:","Generated on:")} ${l}</td></tr>`,c+=`<tr><td colspan="${s}" style="border:none;"></td></tr>`,c+=`<tr class="header">
     <td>${t("كود المشروع","Code")}</td>
@@ -25,8 +25,8 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
       <td>${e(p(r.dueDate||""))}</td>
       <td>${Number(r.progress)||0}%</td>
       <td>${Number(r.memberCount)||0}</td>
-    </tr>`}),c+="</table>",B(`DARC_Portfolio_Report_${new Date().toISOString().split("T")[0]}`,c),w(t("تم بدء تحميل تقرير المحفظة.","Portfolio report download started.")),S("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",details:{title:t("تقرير حالة مشاريع المحفظة (Excel)","Portfolio Projects Report (Excel)"),count:d.length}})}).catch(()=>{})}function Z(d){const i=(f.data?.projects||[]).find(a=>a.id===d&&!a.deletedAt&&!a.deleted_at);if(!i)return;const l=(f.data?.tasks||[]).filter(a=>a.projectId===d&&!a.deletedAt&&!a.deleted_at);if(!l.length){w(t("لا توجد مهام لهذا المشروع لتصديرها.","No tasks to export."),!0);return}const s=T(),c=f.data?.users||[],r=new Map(c.map(a=>[a.id,a]));function h(a){if(!a)return"—";const x=r.get(a);return x?t(x.name,x.nameEn||x.name):a}const v=_(),y=11;let b="<table>";b+=`<tr><td colspan="${y}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
-    ${A(s.logoUrl)?`<img src="${e(s.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />`:""}
+    </tr>`}),c+="</table>",B(`DARC_Portfolio_Report_${new Date().toISOString().split("T")[0]}`,c),w(t("تم بدء تحميل تقرير المحفظة.","Portfolio report download started.")),A("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",details:{title:t("تقرير حالة مشاريع المحفظة (Excel)","Portfolio Projects Report (Excel)"),count:d.length}})}).catch(()=>{})}function Q(d){const i=(f.data?.projects||[]).find(a=>a.id===d&&!a.deletedAt&&!a.deleted_at);if(!i)return;const l=(f.data?.tasks||[]).filter(a=>a.projectId===d&&!a.deletedAt&&!a.deleted_at);if(!l.length){w(t("لا توجد مهام لهذا المشروع لتصديرها.","No tasks to export."),!0);return}const s=S(),c=f.data?.users||[],r=new Map(c.map(a=>[a.id,a]));function h(a){if(!a)return"—";const x=r.get(a);return x?t(x.name,x.nameEn||x.name):a}const v=T(),y=11;let b="<table>";b+=`<tr><td colspan="${y}" class="title" style="background:#0d6269;color:#ffffff;font-size:18px;font-weight:bold;text-align:center;padding:14px;">
+    ${_(s.logoUrl)?`<img src="${e(s.logoUrl)}" height="42" loading="lazy" decoding="async" style="vertical-align:middle;margin-inline-end:12px;" />`:""}
     <span style="vertical-align:middle;">${e(p(s.displayName))}</span>
   </td></tr>`,b+=`<tr><td colspan="${y}" class="subtitle">${t("تقرير مهام ومخرجات المشروع:","Project Tasks & Deliverables Report:")} ${e(t(i.nameAr,i.nameEn))} (${e(i.code)})</td></tr>`,b+=`<tr><td colspan="${y}" class="meta">${t("العميل / المالك:","Client:")} ${e(t(i.clientAr,i.clientEn))||"—"} | ${t("تاريخ الإصدار:","Generated on:")} ${v}</td></tr>`,b+=`<tr><td colspan="${y}" style="border:none;"></td></tr>`,b+=`<tr class="header">
     <td>${t("كود المخرج","Code")}</td>
@@ -52,7 +52,7 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
       <td>${e(p(a.startDate||""))}</td>
       <td>${e(p(a.dueDate||""))}</td>
       <td style="font-weight:bold;">${Number(a.progress)||0}%</td>
-    </tr>`}),b+="</table>",B(`DARC_Project_${i.code}_${new Date().toISOString().split("T")[0]}`,b),w(t("تم بدء تحميل تقرير المهام.","Report download started.")),S("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"project",entityId:d,details:{title:t(`تقرير مهام مشروع: ${i.nameAr}`,`Project Tasks Report: ${i.nameEn||i.nameAr}`),taskCount:l.length}})}).catch(()=>{})}function Q(d,i=!1){const l=(f.data?.projects||[]).find(o=>o.id===d&&!o.deletedAt&&!o.deleted_at);if(!l)return;const s=(f.data?.tasks||[]).filter(o=>o.projectId===d&&!o.deletedAt&&!o.deleted_at);if(!s.length){w(t("لا توجد مهام لهذا المشروع لطباعة التقرير.","No tasks to print report."),!0);return}const c=T(),r=f.data?.users||[],h=new Map(r.map(o=>[o.id,o]));function v(o){if(!o)return"—";const g=h.get(o);return g?t(g.name,g.nameEn||g.name):o}function y(o){if(!o?.dueDate||["done","completed","canceled"].includes(o.status))return!1;const g=W(o.dueDate);return g?g<new Date:!1}const b=s.length,a=s.filter(o=>["done","completed"].includes(o.status)).length,x=s.filter(o=>["review","approval"].includes(o.status)).length;s.filter(o=>o.status==="in_progress").length;const m=s.filter(o=>y(o)).length,n=new Date,k=_(n),P=U(n),O=new Map;s.forEach(o=>{const g=t(o.categoryAr,o.categoryEn)||t(o.typeAr,o.typeEn)||t("عام","General"),u=O.get(g)||{total:0,completed:0,weight:0,progressSum:0},E=Number(o.weight||1);u.total++,["done","completed"].includes(o.status)&&u.completed++,u.weight+=E,u.progressSum+=(o.progress||0)*E,O.set(g,u)});const R=Array.from(O.entries()).map(([o,g])=>({name:o,percent:g.weight?Math.round(g.progressSum/g.weight):0,completed:g.completed,total:g.total})),N=i?t("تقرير تسليمات ومخرجات المشروع للمالك والعميل","Client Deliverables & Milestone Brief"):t("تقرير الإنجاز التنفيذي والمخرجات والاعتمادات الهندسية","Official Executive Engineering & Deliverables Audit");i?t("ملخص رسمي لمخرجات ومخططات المشروع المعتمدة وتواريخ التسليم التعاقدية.","Official summary of approved architectural drawings, milestones, and deliverables."):t("بيان تفصيلي بمسار التنفيذ ومسؤوليات المراجعة والاعتماد لكافة مخرجات المشروع.","Detailed execution readout with review and approval sign-offs for all project assets.");const G=s.map((o,g)=>{const u=o.templateId?o.templateId.replace("tpl-","#"):o.id?`#${o.id.slice(-6)}`:`#${g+1}`,E=t(o.titleAr,o.titleEn),I=t(o.categoryAr,o.categoryEn)||t(o.typeAr,o.typeEn)||"—",L=$(o.status),j=o.progress||0,F=o.dueDate||"—";if(i)return`
+    </tr>`}),b+="</table>",B(`DARC_Project_${i.code}_${new Date().toISOString().split("T")[0]}`,b),w(t("تم بدء تحميل تقرير المهام.","Report download started.")),A("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"project",entityId:d,details:{title:t(`تقرير مهام مشروع: ${i.nameAr}`,`Project Tasks Report: ${i.nameEn||i.nameAr}`),taskCount:l.length}})}).catch(()=>{})}function V(d,i=!1){const l=(f.data?.projects||[]).find(o=>o.id===d&&!o.deletedAt&&!o.deleted_at);if(!l)return;const s=(f.data?.tasks||[]).filter(o=>o.projectId===d&&!o.deletedAt&&!o.deleted_at);if(!s.length){w(t("لا توجد مهام لهذا المشروع لطباعة التقرير.","No tasks to print report."),!0);return}const c=S(),r=f.data?.users||[],h=new Map(r.map(o=>[o.id,o]));function v(o){if(!o)return"—";const g=h.get(o);return g?t(g.name,g.nameEn||g.name):o}function y(o){if(!o?.dueDate||["done","completed","canceled"].includes(o.status))return!1;const g=Y(o.dueDate);return g?g<new Date:!1}const b=s.length,a=s.filter(o=>["done","completed"].includes(o.status)).length,x=s.filter(o=>["review","approval"].includes(o.status)).length;s.filter(o=>o.status==="in_progress").length;const m=s.filter(o=>y(o)).length,n=new Date,k=T(n),P=U(n),O=new Map;s.forEach(o=>{const g=t(o.categoryAr,o.categoryEn)||t(o.typeAr,o.typeEn)||t("عام","General"),u=O.get(g)||{total:0,completed:0,weight:0,progressSum:0},E=Number(o.weight||1);u.total++,["done","completed"].includes(o.status)&&u.completed++,u.weight+=E,u.progressSum+=(o.progress||0)*E,O.set(g,u)});const R=Array.from(O.entries()).map(([o,g])=>({name:o,percent:g.weight?Math.round(g.progressSum/g.weight):0,completed:g.completed,total:g.total})),C=i?t("تقرير تسليمات ومخرجات المشروع للمالك والعميل","Client Deliverables & Milestone Brief"):t("تقرير الإنجاز التنفيذي والمخرجات والاعتمادات الهندسية","Official Executive Engineering & Deliverables Audit");i?t("ملخص رسمي لمخرجات ومخططات المشروع المعتمدة وتواريخ التسليم التعاقدية.","Official summary of approved architectural drawings, milestones, and deliverables."):t("بيان تفصيلي بمسار التنفيذ ومسؤوليات المراجعة والاعتماد لكافة مخرجات المشروع.","Detailed execution readout with review and approval sign-offs for all project assets.");const J=s.map((o,g)=>{const u=o.templateId?o.templateId.replace("tpl-","#"):o.id?`#${o.id.slice(-6)}`:`#${g+1}`,E=t(o.titleAr,o.titleEn),I=t(o.categoryAr,o.categoryEn)||t(o.typeAr,o.typeEn)||"—",L=$(o.status),j=o.progress||0,F=o.dueDate||"—";if(i)return`
         <tr>
           <td style="text-align:center;font-weight:bold;color:#475569;">${g+1}</td>
           <td style="text-align:center;font-weight:600;color:#0d6269;">${e(u)}</td>
@@ -62,15 +62,15 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
           <td style="text-align:center;direction:ltr;">${e(F)}</td>
           <td style="text-align:center;font-weight:bold;color:${j===100?"#0d6269":"#1e293b"};">${j}%</td>
         </tr>
-      `;const J=v(o.assigneeId||o.assignee_id),X=v(o.reviewerId||o.reviewer_id),q=v(o.approverId||o.approver_id);return`
+      `;const G=v(o.assigneeId||o.assignee_id),W=v(o.reviewerId||o.reviewer_id),X=v(o.approverId||o.approver_id);return`
       <tr>
         <td style="text-align:center;font-weight:bold;color:#475569;">${g+1}</td>
         <td style="text-align:center;font-weight:600;color:#0d6269;">${e(u)}</td>
         <td style="font-weight:600;">${e(E)}</td>
         <td style="text-align:center;">${e(I)}</td>
-        <td>${e(J)}</td>
-        <td style="color:#0369a1;font-weight:600;">${e(X)}</td>
-        <td style="color:#047857;font-weight:600;">${e(q)}</td>
+        <td>${e(G)}</td>
+        <td style="color:#0369a1;font-weight:600;">${e(W)}</td>
+        <td style="color:#047857;font-weight:600;">${e(X)}</td>
         <td style="text-align:center;"><span class="badge ${e(o.status)}">${e(L)}</span></td>
         <td style="text-align:center;direction:ltr;">${e(F)}</td>
         <td style="text-align:center;font-weight:bold;color:${j===100?"#0d6269":"#1e293b"};">${j}%</td>
@@ -358,7 +358,7 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
     <body>
       <div class="no-print-toolbar">
         <div>
-          <strong style="color:#0d6269;font-size:13px;">${e(N)}</strong>
+          <strong style="color:#0d6269;font-size:13px;">${e(C)}</strong>
           <div style="font-size:11px;color:#64748b;">${t("معاينة التقرير جاهزة للطباعة أو الحفظ المباشر كملف PDF رسمي.","Ready for printing or saving directly as an official executive PDF file.")}</div>
         </div>
         <div style="display:flex;gap:8px;">
@@ -373,7 +373,7 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
 
       <header class="report-header">
         <div>
-          ${A(c.logoUrl)?`
+          ${_(c.logoUrl)?`
             <img src="${e(c.logoUrl)}" alt="Logo" loading="lazy" decoding="async" class="brand-logo-img" />
           `:`
             <div class="brand-logo-fallback">D</div>
@@ -382,7 +382,7 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
           <div class="brand-sub">${t("مكتب الاستشارات والتصميم الهندسي","Architecture & Engineering Consultancy")}</div>
         </div>
         <div class="report-meta-box">
-          <div class="report-type-badge">${e(N)}</div>
+          <div class="report-type-badge">${e(C)}</div>
           <div><strong>${t("كود المشروع:","Project Code:")}</strong> ${e(l.code)}</div>
           <div><strong>${t("تاريخ التقرير:","Report Date:")}</strong> ${e(k)} - ${e(P)}</div>
           <div><strong>${t("حالة المشروع:","Project Status:")}</strong> ${e($(l.lifecycle))} (${e($(l.health))})</div>
@@ -464,7 +464,7 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
           </tr>
         </thead>
         <tbody>
-          ${G}
+          ${J}
         </tbody>
       </table>
 
@@ -491,7 +491,7 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
       </footer>
     </body>
     </html>
-  `,D=window.open("","_blank","width=1100,height=900");D?(D.document.open(),D.document.write(M),D.document.close(),C(D)):H(M),w(t("تم تجهيز التقرير الرسمي للطباعة والتصدير PDF.","Executive report ready for Print / PDF export.")),S("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"project",entityId:d,details:{title:N,type:i?"client_pdf":"executive_pdf",taskCount:b}})}).catch(()=>{})}function V(){const d=(f.data?.projects||[]).filter(n=>!n.deletedAt&&!n.deleted_at);if(!d||!d.length){w(t("لا توجد مشاريع لتصدير التقرير.","No projects to export."),!0);return}const i=T(),l=new Date,s=_(l),c=U(l),r=d.length,h=d.filter(n=>n.health==="on_track").length,v=d.filter(n=>n.health==="at_risk").length,y=d.filter(n=>n.health==="off_track").length,b=d.map((n,k)=>{const P=n.manager?t(n.manager.name,n.manager.nameEn||n.manager.name):"—";return`
+  `,D=window.open("","_blank","width=1100,height=900");D?(D.document.open(),D.document.write(M),D.document.close(),N(D)):H(M),w(t("تم تجهيز التقرير الرسمي للطباعة والتصدير PDF.","Executive report ready for Print / PDF export.")),A("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"project",entityId:d,details:{title:C,type:i?"client_pdf":"executive_pdf",taskCount:b}})}).catch(()=>{})}function Z(){const d=(f.data?.projects||[]).filter(n=>!n.deletedAt&&!n.deleted_at);if(!d||!d.length){w(t("لا توجد مشاريع لتصدير التقرير.","No projects to export."),!0);return}const i=S(),l=new Date,s=T(l),c=U(l),r=d.length,h=d.filter(n=>n.health==="on_track").length,v=d.filter(n=>n.health==="at_risk").length,y=d.filter(n=>n.health==="off_track").length,b=d.map((n,k)=>{const P=n.manager?t(n.manager.name,n.manager.nameEn||n.manager.name):"—";return`
       <tr>
         <td style="text-align:center;font-weight:bold;color:#475569;">${k+1}</td>
         <td style="text-align:center;font-weight:700;color:#0d6269;">${e(n.code)}</td>
@@ -623,7 +623,7 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
 
       <header class="report-header">
         <div>
-          ${A(i.logoUrl)?`<img src="${e(i.logoUrl)}" alt="Logo" loading="lazy" decoding="async" class="brand-logo-img" />`:""}
+          ${_(i.logoUrl)?`<img src="${e(i.logoUrl)}" alt="Logo" loading="lazy" decoding="async" class="brand-logo-img" />`:""}
           <h1 class="brand-title">${e(i.displayName)}</h1>
           <div style="font-size:11px;color:#64748b;">${t("الإدارة الهندسية وضبط الجودة والمشاريع","Engineering Operations & Project Portfolio Readout")}</div>
         </div>
@@ -692,7 +692,7 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
       </footer>
     </body>
     </html>
-  `,m=window.open("","_blank","width=1200,height=900");m?(m.document.open(),m.document.write(x),m.document.close(),C(m)):H(x),w(t("تم تجهيز تقرير المحفظة للطباعة والتصدير PDF.","Portfolio report ready for Print / PDF export.")),S("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",details:{title:a,type:"portfolio_pdf",count:r}})}).catch(()=>{})}function C(d,i=null){!d||!d.document||(d.document.querySelector('[data-print-action="print"]')?.addEventListener("click",()=>{d.focus(),d.print()}),d.document.querySelector('[data-print-action="close"]')?.addEventListener("click",()=>{typeof i=="function"?i():d.close()}))}function H(d){let i=document.getElementById("print-modal-overlay");i||(i=document.createElement("div"),i.id="print-modal-overlay",i.style.position="fixed",i.style.inset="0",i.style.zIndex="1400",i.style.background="rgba(0, 0, 0, 0.75)",i.style.backdropFilter="blur(4px)",i.style.display="flex",i.style.flexDirection="column",i.style.alignItems="center",i.style.justifyContent="center",i.style.padding="15px",document.body.appendChild(i)),typeof i._cleanupEsc=="function"&&i._cleanupEsc(),i.innerHTML=`
+  `,m=window.open("","_blank","width=1200,height=900");m?(m.document.open(),m.document.write(x),m.document.close(),N(m)):H(x),w(t("تم تجهيز تقرير المحفظة للطباعة والتصدير PDF.","Portfolio report ready for Print / PDF export.")),A("/api/audit",{method:"POST",body:JSON.stringify({action:"export_report",entityType:"report",details:{title:a,type:"portfolio_pdf",count:r}})}).catch(()=>{})}function N(d,i=null){!d||!d.document||(d.document.querySelector('[data-print-action="print"]')?.addEventListener("click",()=>{d.focus(),d.print()}),d.document.querySelector('[data-print-action="close"]')?.addEventListener("click",()=>{typeof i=="function"?i():d.close()}))}function H(d){let i=document.getElementById("print-modal-overlay");i||(i=document.createElement("div"),i.id="print-modal-overlay",i.style.position="fixed",i.style.inset="0",i.style.zIndex="1400",i.style.background="rgba(0, 0, 0, 0.75)",i.style.backdropFilter="blur(4px)",i.style.display="flex",i.style.flexDirection="column",i.style.alignItems="center",i.style.justifyContent="center",i.style.padding="15px",document.body.appendChild(i)),typeof i._cleanupEsc=="function"&&i._cleanupEsc(),i.innerHTML=`
     <div style="background:var(--surface, #ffffff);color:var(--ink);width:95%;max-width:1150px;height:92vh;border-radius:12px;box-shadow:0 25px 50px rgba(0,0,0,0.4);overflow:hidden;display:flex;flex-direction:column;border:1px solid var(--line);">
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--surface-soft);flex-wrap:wrap;gap:8px;">
         <strong style="color:var(--brand-teal);font-size:14px;">${t("معاينة التقرير الرسمي المعتمد (PDF Preview)","Official Approved Report (PDF Preview)")}</strong>
@@ -707,4 +707,4 @@ import{$ as T,Ht as w,K as e,Nt as $,Ot as p,St as W,Wt as f,X as _,Z as U,lt as
         <iframe id="print-preview-iframe" sandbox="allow-same-origin allow-modals" style="width:100%;height:100%;border:none;background:#ffffff;" srcdoc="${e(d)}"></iframe>
       </div>
     </div>
-  `,i.style.display="flex";let l;const s=()=>{i.style.display="none",i.innerHTML="",window.removeEventListener("keydown",l),i._cleanupEsc=null};l=r=>{r.key==="Escape"&&s()},i._cleanupEsc=()=>{window.removeEventListener("keydown",l),i._cleanupEsc=null},window.addEventListener("keydown",l),document.getElementById("btn-close-print-modal")?.addEventListener("click",s),document.getElementById("btn-print-iframe")?.addEventListener("click",()=>{const r=document.getElementById("print-preview-iframe");r&&r.contentWindow&&(r.contentWindow.focus(),r.contentWindow.print())});const c=document.getElementById("print-preview-iframe");c?.addEventListener("load",()=>{c.contentWindow&&C(c.contentWindow,s)})}export{V as exportPortfolioPDF,K as exportPortfolioXLS,Q as exportProjectPDF,Z as exportProjectXLS,H as renderInPagePrintModal};
+  `,i.style.display="flex";let l;const s=()=>{i.style.display="none",i.innerHTML="",window.removeEventListener("keydown",l),i._cleanupEsc=null};l=r=>{r.key==="Escape"&&s()},i._cleanupEsc=()=>{window.removeEventListener("keydown",l),i._cleanupEsc=null},window.addEventListener("keydown",l),document.getElementById("btn-close-print-modal")?.addEventListener("click",s),document.getElementById("btn-print-iframe")?.addEventListener("click",()=>{const r=document.getElementById("print-preview-iframe");r&&r.contentWindow&&(r.contentWindow.focus(),r.contentWindow.print())});const c=document.getElementById("print-preview-iframe");c?.addEventListener("load",()=>{c.contentWindow&&N(c.contentWindow,s)})}export{Z as exportPortfolioPDF,K as exportPortfolioXLS,V as exportProjectPDF,Q as exportProjectXLS,H as renderInPagePrintModal};

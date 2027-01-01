@@ -286,7 +286,7 @@ app.post('/api/auth/login', async (c) => {
   }
   const { data: users, error } = await supabase
     .from('users')
-    .select('id, name, name_en, email, password_hash, status, role_id, avatar_color, custom_fields')
+    .select('id, name, name_en, email, password_hash, status, role_id, avatar_color, token_version, custom_fields')
     .eq('email', cleanEmail)
     .limit(1);
   if (error || !users || users.length === 0) {
@@ -945,33 +945,7 @@ app.use('/api/*', async (c, next) => {
 });
 
 // Admin-only global protection
-app.use('/api/roles/*', async (c, next) => {
-  if (c.req.method !== 'GET' && c.get('roleId') !== 'admin') {
-    return c.json({ error: 'غير مصرح لك بتعديل الأدوار (تحتاج صلاحية مدير)' }, 403);
-  }
-  await next();
-});
-
-app.use('/api/templates/*', async (c, next) => {
-  if (c.req.method !== 'GET' && c.get('roleId') !== 'admin') {
-    return c.json({ error: 'غير مصرح لك بتعديل القوالب (تحتاج صلاحية مدير)' }, 403);
-  }
-  await next();
-});
-
-app.use('/api/company/*', async (c, next) => {
-  if (c.req.method !== 'GET' && c.get('roleId') !== 'admin') {
-    return c.json({ error: 'غير مصرح لك بتعديل إعدادات الشركة (تحتاج صلاحية مدير)' }, 403);
-  }
-  await next();
-});
-
-app.use('/api/whatsapp/*', async (c, next) => {
-  if (c.req.method !== 'GET' && c.get('roleId') !== 'admin' && c.get('roleId') !== 'account_permissions_manager') {
-    return c.json({ error: 'غير مصرح لك بتعديل إعدادات التنبيهات (تحتاج صلاحية مدير أو مسؤول صلاحيات)' }, 403);
-  }
-  await next();
-});
+// Role, template, company, and WhatsApp routes enforce dynamic RBAC via hasPermission() inside each router.
 
 // Global Cache Invalidator for Mutations
 app.use('/api/*', async (c, next) => {
